@@ -39,6 +39,12 @@ operates its apps for you, in the background, with your own model and keys.
     <td colspan="2"><a href="https://raw.githubusercontent.com/TheEggmanEmpire/Backstage/main/docs/screenshots/Backstage_screenshot_5.jpg"><img src="docs/screenshots/Backstage_screenshot_5.jpg" width="410" alt="In-app, unfolded view"></a></td>
     <td colspan="2"><a href="https://raw.githubusercontent.com/TheEggmanEmpire/Backstage/main/docs/screenshots/Backstage_screenshot_6.jpg"><img src="docs/screenshots/Backstage_screenshot_6.jpg" width="410" alt="Backstage in action"></a></td>
   </tr>
+  <tr>
+    <th colspan="4">Video</th>
+  </tr>
+  <tr>
+    <td colspan="4" align="center"><a href="https://github.com/TheEggmanEmpire/Backstage/blob/main/docs/screenshots/Backstage_demo.mp4"><img src="docs/screenshots/Backstage_demo.jpg" width="830" alt="Backstage video"></a></td>
+  </tr>
 </table>
 
 ## Features
