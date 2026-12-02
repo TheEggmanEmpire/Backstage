@@ -60,6 +60,14 @@ jobs:
       - name: Agent library unit tests
         run: scripts/test.sh --only library
 
+      - name: Build and test the debug companion
+        env:
+          BACKSTAGE_WRITE_SHA256SUMS: '0'
+        run: |
+          scripts/build-companion.sh debug
+          backstage/gradlew -p backstage --console=plain :companion:testDebugUnitTest
+          backstage/gradlew --stop
+
       - name: Agent library Android Lint (errors fail)
         run: scripts/test.sh --only lint
 
@@ -73,7 +81,9 @@ jobs:
         run: scripts/build-apk.sh debug --no-prepare
 
       - name: Verify the debug APK (signing, badging, exported components, FGS types, accessibility configs)
-        run: for apk in dist/backstage-[0-9]*-debug.apk; do scripts/verify-apk.sh "$apk"; done
+        run: |
+          for apk in dist/backstage-[0-9]*-debug.apk; do scripts/verify-apk.sh "$apk"; done
+          (cd dist && sha256sum -- backstage-play-agent-*-debug.apk >> SHA256SUMS)
 
       # The APKs are in dist/; native libraries, dex and APK outputs in the work tree are not needed again.
       - name: Remove build intermediates no later step needs
@@ -100,6 +110,7 @@ jobs:
             build/flutter-test-report.json
             build/work/dextop/build/*/reports/
             backstage/android/build/reports/
+            backstage/companion/build/reports/
           if-no-files-found: ignore
 
       - name: Disk usage
@@ -199,7 +210,17 @@ jobs:
           BACKSTAGE_PLAY_REPORT_ENDPOINT: ${{ vars.BACKSTAGE_PLAY_REPORT_ENDPOINT }}
         run: scripts/build-apk.sh release --flavor play --no-prepare
 
-      - name: Verify Play signing and write APK checksums
+      - name: Free disk space for the companion release
+        run: scripts/ci-free-disk-space.sh --build-outputs
+
+      - name: Build the companion release APK
+        env:
+          BACKSTAGE_KEYSTORE_PASSWORD: ${{ secrets.BACKSTAGE_KEYSTORE_PASSWORD }}
+          BACKSTAGE_KEY_ALIAS: ${{ secrets.BACKSTAGE_KEY_ALIAS }}
+          BACKSTAGE_KEY_PASSWORD: ${{ secrets.BACKSTAGE_KEY_PASSWORD }}
+        run: scripts/build-companion.sh release
+
+      - name: Verify Play and companion signing and write APK checksums
         run: |
           version="${GITHUB_REF_NAME#v}"
           signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
@@ -207,7 +228,8 @@ jobs:
           cd dist
           github="backstage-$version-arm64-v8a-release.apk"
           play="backstage-play-$version-arm64-v8a-release.apk"
-          for apk in "$play"; do
+          companion="backstage-play-agent-$version-release.apk"
+          for apk in "$play" "$companion"; do
             certs=$("$signer" verify --print-certs "$apk")
             actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/ {print $NF}' <<< "$certs")
             if [ "$actual" != "$expected" ]; then
@@ -215,7 +237,7 @@ jobs:
               exit 1
             fi
           done
-          sha256sum -- "$github" "$play" > SHA256SUMS
+          sha256sum -- "$github" "$play" "$companion" > SHA256SUMS
           sha256sum -c SHA256SUMS
 
       - name: Upload the Play AAB

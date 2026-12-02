@@ -181,7 +181,6 @@ class BackstageMcpToolsTest {
 
     /** "All off" empties the set: tools/list shows nothing and tools/call is refused; "All on" lists every tool. */
     @Test fun allOnAllOffSwitchesEveryTool() = runTest {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen or app tools over MCP.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val (tools, _, env) = setup(ScriptedLlm(script(text("done"))))
         env.settings.mcpEnabledTools = emptySet()
         env.settings.mcpExtendedTools = false

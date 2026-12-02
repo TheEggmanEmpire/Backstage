@@ -38,7 +38,7 @@ import com.eggman.backstage.ui.licenses.LicensesScreen
 import com.eggman.backstage.ui.licenses.licenseText
 import com.eggman.backstage.ui.onboarding.AccessibilityDisclosure
 import com.eggman.backstage.ui.onboarding.AccessibilityDisclosureDialog
-import com.eggman.backstage.ui.onboarding.SetupScreen
+import com.eggman.backstage.ui.onboarding.PlaySetupScreen
 import com.eggman.backstage.ui.settings.AccessibilitySection
 import com.eggman.backstage.ui.settings.CoreSettingsStore
 import com.eggman.backstage.ui.settings.MemorySection
@@ -122,7 +122,7 @@ class SettingsSurfacesRobolectricTest {
     }
 
     @Test fun setupRequiresPrivilegeBeforeOfferingProviderSetup() {
-        playContent { SetupScreen(onOpenSettings = {}, onDone = {}) }
+        playContent { PlaySetupScreen(onDone = {}) }
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("Next").assertIsNotEnabled()
         compose.onNodeWithText("Get Stellar").assertExists()
@@ -149,8 +149,7 @@ class SettingsSurfacesRobolectricTest {
             override fun usePrivilegeProvider(provider: String) = false
             override fun desktopAccessibilityComponent() = mirrorService
         }
-        var finished = false
-        playContent { SetupScreen(onOpenSettings = {}, onDone = { finished = true }) }
+        playContent { PlaySetupScreen(onDone = {}) }
         compose.onNodeWithText("Next").performClick()
         ReflectionHelpers.setStaticField(Shizuku::class.java, "binder", Binder())
         ReflectionHelpers.setStaticField(Shizuku::class.java, "permissionGranted", true)
@@ -182,14 +181,12 @@ class SettingsSurfacesRobolectricTest {
             compose.onNodeWithText("Base URL").performTextReplacement(models.url("/").toString())
             compose.onNodeWithText("Next").assertIsEnabled().performScrollTo().performClick()
             compose.onNodeWithText("Choose your model").assertExists()
-            compose.onNodeWithText("Finish setup").assertIsNotEnabled()
+            compose.onNodeWithText("Next").assertIsNotEnabled()
             compose.waitUntil(timeoutMillis = 10_000) {
                 compose.onAllNodesWithText("onboarding-test-model").fetchSemanticsNodes().isNotEmpty()
             }
             compose.onNodeWithText("onboarding-test-model").performClick()
-            // The model is the last step: the Play setup has no agent companion to install.
-            compose.onNodeWithText("Finish setup").assertIsEnabled().performScrollTo().performClick()
-            compose.runOnIdle { assertTrue(finished) }
+            compose.onNodeWithText("Next").assertIsEnabled().performScrollTo().performClick()
         } finally {
             ReflectionHelpers.setStaticField(Shizuku::class.java, "binder", null)
             ReflectionHelpers.setStaticField(Shizuku::class.java, "permissionGranted", false)
@@ -197,6 +194,11 @@ class SettingsSurfacesRobolectricTest {
             Secure.putString(resolver, Secure.ENABLED_ACCESSIBILITY_SERVICES, previousServices)
             Secure.putString(resolver, Secure.ACCESSIBILITY_ENABLED, previousEnabled)
         }
+        compose.onNodeWithText("Let the agent operate apps").assertExists()
+        compose.onNodeWithText("Get Backstage-play-agent").assertExists()
+        compose.onNodeWithText("If Google Play Protect asks before installing, choose to install without scanning.").assertExists()
+        compose.onNodeWithText("I installed it").assertDoesNotExist()
+        compose.onNodeWithText("Finish setup").assertIsNotEnabled()
         SettingsStores.set(null)
         val restarted = AndroidAgentEnvironment(app)
         assertEquals(Provider.ANTHROPIC, restarted.settings.provider)
@@ -204,10 +206,11 @@ class SettingsSurfacesRobolectricTest {
         assertTrue(ReadinessCheck.compute(restarted.readinessInputs()).providerConfigured)
     }
 
-    @Test fun playAccessibilitySettingsOfferOnlyDevicePermissions() {
+    @Test fun accessibilitySettingsExplainThePlayCompanionBoundary() {
         scrolling { AccessibilitySection(store) }
-        compose.onNodeWithText("Device permissions").assertExists()
-        compose.onNodeWithText("Accessibility").assertDoesNotExist()
+        compose.onNodeWithText("Accessibility").assertExists()
+        compose.onNodeWithText("Enable desktop accessibility through Dextop setup. Backstage-play-agent provides AI screen access.")
+            .assertExists()
         assertTrue(compose.onAllNodes(isToggleable()).fetchSemanticsNodes().isEmpty())
         assertFalse(store.accessibilityConsent)
     }

@@ -197,9 +197,7 @@ class McpEndToEndRobolectricTest {
         val list = send(rpc(2, "tools/list").toString(), session = session)
         assertEquals(session, list.header(McpProtocol.SESSION_HEADER))
         val names = list.json().getJSONObject("result").getJSONArray("tools").let { a -> (0 until a.length()).map { a.getJSONObject(it).getString("name") } }
-        val served = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) BackstageMcpTools.DEFAULT_ENABLED - BackstageMcpTools.DEVICE_HIGH_LEVEL
-            else BackstageMcpTools.DEFAULT_ENABLED
-        assertEquals(served, names.toSet())
+        assertEquals(BackstageMcpTools.DEFAULT_ENABLED, names.toSet())
 
         // Batch: answers for the requests only, in order; the notification inside gets none.
         val batch = JSONArray().put(rpc(10, "ping")).put(rpc(null, "notifications/progress")).put(rpc(11, "tools/list")).put(rpc(12, "no/such"))
@@ -256,7 +254,6 @@ class McpEndToEndRobolectricTest {
     }
 
     @Test fun deviceStatusAndScreenStateComeFromTheRealDevice() {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen tools.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val session = initialize()
         val status = call(session, 2, "get_device_status").getJSONObject("structuredContent")
         assertTrue(status.getBoolean("accessibility_enabled"))

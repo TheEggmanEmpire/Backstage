@@ -79,7 +79,7 @@ internal object SettingsSearch {
         agent("Safety limit: actions per task (20–200)", "Maximum number of actions in one task.", "steps limit cap stop budget")
         agent("Time limit per task", "Optional time limit in minutes; waiting for the user does not count.", "timeout duration stop deadline minutes")
         agent("Chat history: chats kept (5–500)", "How many chat threads are retained.", "conversation retention archive messages storage")
-        if (!PLAY_DISTRIBUTION) agent("Where the agent works", "DeX desktop, Phone or Auto chooses the task's screen.", "target dex display workspace location default")
+        agent("Where the agent works", "DeX desktop, Phone or Auto chooses the task's screen.", "target dex display workspace location default")
         agent("Fast mode", "Shorter waits for the screen to settle and no cursor lead.", "speed quick latency performance delay")
         safety("Confirm before irreversible actions", "Sending, posting, buying, deleting or calling waits for your approval.", "approve permission ask safety dangerous confirmation consent")
         safety("When nobody can confirm", "Deny, Ask in a notification or Allow unattended confirmations.", "approve permission ask safety unattended schedules notification automation")
@@ -138,8 +138,7 @@ internal object SettingsSearch {
         bubble("Close the result after 5 seconds", "Dismiss the expanded result automatically.", "timeout auto dismiss result")
         bubble("Result notifications", "Notify when tasks started outside the app finish.", "alert completion notification result")
         connection("Enable MCP server", "Let MCP clients run tasks and read device status over Streamable HTTP.", "server tools connector integration client claude cursor")
-        connection("Tools offered to clients", if (PLAY_DISTRIBUTION) "All on or All off, Run a task (execute_task), Device status (get_device_status)."
-            else "All on or All off, Run a task (execute_task), Read the screen (get_screen_state), Device status (get_device_status).", "mcp server tools connector allowlist integration")
+        connection("Tools offered to clients", "All on or All off, Run a task (execute_task), Read the screen (get_screen_state), Device status (get_device_status).", "mcp server tools connector allowlist integration")
         connection("Experimental: low-level tools", "Show or hide experimental tools, Wake the screen (wake_device), Every low-level tool or individual tool switches.", "mcp tools connector tap_screen click_node shell desktop")
         connection("Allow access from the local network", "Off allows only this phone; use adb forward over USB from a computer.", "mcp lan wifi network remote address")
         connection("Port (1024–65535)", "Set the MCP server port and Apply changes.", "mcp server endpoint listen network")

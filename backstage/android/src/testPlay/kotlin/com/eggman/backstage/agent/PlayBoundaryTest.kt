@@ -1,68 +1,63 @@
 package com.eggman.backstage.agent
 
-import com.eggman.backstage.a11y.DistributionAccessibility
+import com.eggman.backstage.a11y.companion.CompanionProtocol
 import com.eggman.backstage.exec.TargetDecision
-import com.eggman.backstage.testutil.FakeServices
 import com.eggman.backstage.tools.ToolRegistry
 import com.eggman.backstage.ui.settings.ProviderOptions
-import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The Play build's agent is an assistant: it never reads or operates screens, apps or the desktop. */
 class PlayBoundaryTest {
-    private val registry = ToolRegistry.default()
-
-    @Test fun readinessNeedsOnlyAnAiProvider() {
+    @Test fun missingCompanionLeavesProviderAndNonScreenToolsAvailable() {
+        val status = "Install Backstage Agent to use screen tools."
         val inputs = ReadinessInputs(
             providerProblem = null, accessibilityEnabled = false, privilegedAvailable = false,
-            hostPresent = false, desktopActive = false, directDisplay = true, screenOn = true,
-            unlocked = true, sdkInt = 36, accessibilityHost = false, screenlessReason = DistributionAccessibility.status,
+            hostPresent = false, desktopActive = false, directDisplay = true, screenOn = false,
+            unlocked = false, sdkInt = 36, accessibilityHost = false, companionStatus = status,
         )
         val readiness = ReadinessCheck.compute(inputs)
         assertTrue(readiness.providerConfigured)
-        assertTrue(readiness.problems.isEmpty())
+        assertFalse(readiness.accessibilityEnabled)
+        assertTrue(status in readiness.problems)
         assertNull(ReadinessCheck.unattendedProblem(TargetDecision(null, false, "No screen"), inputs))
-        // A desktop host without privilege, the screen off or the phone locked are no problem for a screenless agent.
-        val withHost = inputs.copy(hostPresent = true, desktopActive = false, screenOn = false, unlocked = false)
-        assertTrue(ReadinessCheck.compute(withHost).problems.isEmpty())
-        assertTrue(ReadinessCheck.compute(withHost.copy(desktopActive = true, directDisplay = false)).problems.isEmpty())
+
+        val tools = ToolRegistry.default().forAgent(ToolRegistry.Availability(desktop = true, screen = false))
+            .map { it.name }
+        assertTrue("web_search" in tools)
+        assertTrue("launch_app" in tools)
+        assertTrue("desktop_launch_app" in tools)
+        assertFalse("get_screen" in tools)
+        assertFalse("screenshot" in tools)
     }
 
-    @Test fun thePlayChatAdvertisesNoAppOrScreenOperation() {
-        assertFalse(com.eggman.backstage.ui.chat.CHAT_INTRO.contains("desktop"))
-        assertTrue(com.eggman.backstage.ui.settings.McpToolChoices.recommended.none { it.first == "get_screen_state" })
-        assertTrue(com.eggman.backstage.ui.settings.McpToolChoices.lowLevel.none { it == "tap" || it.startsWith("desktop_") || it == "tap_screen" })
+    @Test fun skillScriptsRequireABoundCompanionWithScriptAndShellSupport() {
+        val registry = ToolRegistry.default()
+        val availability = ToolRegistry.Availability(desktop = false, skills = true)
+        val combined = CompanionProtocol.CAP_SHELL or CompanionProtocol.CAP_SKILL_SCRIPTS
+
+        assertFalse(registry.forAgent(availability.copy(companionCapabilities = CompanionProtocol.CAP_SHELL))
+            .any { it.name == "run_skill_script" })
+        assertFalse(registry.forAgent(availability.copy(skills = false, companionCapabilities = combined))
+            .any { it.name == "run_skill_script" })
+        assertTrue(registry.forAgent(availability.copy(companionCapabilities = combined))
+            .any { it.name == "run_skill_script" })
     }
 
-    @Test fun theProductionAvailabilityOffersNoToolThatOperatesTheDevice() {
-        val availability = ToolRegistry.Availability.of(FakeServices(), desktop = true, vision = true, planMode = true)
-            .copy(phone = true, skills = true, subAgents = true)
-        assertFalse(availability.operatesDevice)
-        for (listed in listOf(registry.forAgent(availability), registry.forMcp(availability))) {
-            val names = listed.map { it.name }.toSet()
-            assertTrue(listed.none(ToolRegistry::operatesDevice))
-            assertTrue(names.none { it.startsWith("desktop_") })
-            assertFalse("launch_app" in names || "open_url" in names || "act_sequence" in names || "tap" in names)
-            assertFalse(names.any { it == "adb_command" || it.startsWith("omp_subagent") || it == "run_skill_script" })
-        }
-        val names = registry.forAgent(availability).map { it.name }.toSet()
-        assertTrue(names.containsAll(listOf("web_search", "fetch_url", "create_calendar_event", "set_alarm", "finish")))
+    @Test fun onlyCompanionCapabilitiesOfferShellAndPackages() {
+        val tools = ToolRegistry.default().forAgent(
+            ToolRegistry.Availability(desktop = true, phone = true, skills = true, adb = true, omp = true)
+        ).map { it.name }
+        assertFalse(tools.any { it == "adb_command" || it.startsWith("omp_subagent") || it == "run_skill_script" })
         assertTrue(ProviderOptions.all.any { it.id == "CUSTOM" })
         assertTrue(ProviderOptions.all.any { it.id == "CHATGPT" })
-    }
 
-    @Test fun thePlayManifestRemovesAllFilesAccessAndHasNoAgentCompanion() {
-        val repo = listOf(".", "..", "../..").map { File(it).absoluteFile.normalize() }
-            .first { File(it, "backstage/overlay-play/AndroidManifest.play.xml").isFile }
-        val manifest = File(repo, "backstage/overlay-play/AndroidManifest.play.xml").readText()
-        assertTrue(Regex("""android\.permission\.MANAGE_EXTERNAL_STORAGE"\s+tools:node="remove"""").containsMatchIn(manifest))
-        assertFalse("com.eggman.backstage.agent" in manifest)
-        val library = File(repo, "backstage/android/src/play/AndroidManifest.xml").readText()
-        val subtype = library.substringAfter("PROPERTY_SPECIAL_USE_FGS_SUBTYPE").substringBefore("/>")
-        assertTrue(subtype, "On-device AI assistant" in subtype && "tools:replace" in subtype)
-        assertFalse(subtype, "automation" in subtype)
+        val companion = ToolRegistry.Availability(desktop = false, screen = false, companionCapabilities = 6)
+        val registry = ToolRegistry.default()
+        val agentTools = registry.forAgent(companion).map { it.name }
+        assertTrue(agentTools.containsAll(listOf("adb_command", "install_apk", "uninstall_app")))
+        assertFalse(registry.forMcp(companion).any { it.name in setOf("adb_command", "install_apk", "uninstall_app") })
     }
 }

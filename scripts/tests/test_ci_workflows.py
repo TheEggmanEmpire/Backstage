@@ -102,12 +102,12 @@ class ReleaseSourcesTest(unittest.TestCase):
 
     def test_release_checks_the_signers_and_checksums_exact_tagged_apks(self):
         steps = load(os.path.join(WORKFLOWS, "build.yml"))["jobs"]["release"]["steps"]
-        self.assertFalse(any("build-companion.sh" in str(s.get("run", "")) for s in steps), "the companion is not released")
-        step = next(s for s in steps if s.get("name") == "Verify Play signing and write APK checksums")
+        step = next(s for s in steps if s.get("name") == "Verify Play and companion signing and write APK checksums")
         with tempfile.TemporaryDirectory() as directory:
             dist = os.path.join(directory, "dist")
             os.mkdir(dist)
-            assets = ["backstage-1.2.3-arm64-v8a-release.apk", "backstage-play-1.2.3-arm64-v8a-release.apk"]
+            assets = ["backstage-1.2.3-arm64-v8a-release.apk", "backstage-play-1.2.3-arm64-v8a-release.apk",
+                      "backstage-play-agent-1.2.3-release.apk"]
             for name in assets:
                 with open(os.path.join(dist, name), "w") as apk:
                     apk.write(name)

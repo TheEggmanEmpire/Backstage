@@ -91,13 +91,10 @@ class SurfacesLogicTest {
 
     @Test fun mcpToolChoicesMatchTheServerAndPersist() {
         val names = com.eggman.backstage.ui.settings.McpToolChoices.recommended.map { it.first }.toSet()
-        val served = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
-            com.eggman.backstage.mcp.BackstageMcpTools.DEFAULT_ENABLED - com.eggman.backstage.mcp.BackstageMcpTools.DEVICE_HIGH_LEVEL
-            else com.eggman.backstage.mcp.BackstageMcpTools.DEFAULT_ENABLED
-        assertEquals(served, names)
+        assertEquals(com.eggman.backstage.mcp.BackstageMcpTools.DEFAULT_ENABLED, names)
         assertTrue(com.eggman.backstage.ui.settings.McpToolChoices.WAKE.first in com.eggman.backstage.mcp.BackstageMcpTools.HIGH_LEVEL)
         val store = memorySettings()
-        assertTrue(store.mcpEnabledTools.containsAll(names))
+        assertEquals(names, store.mcpEnabledTools)
         store.mcpEnabledTools = setOf("execute_task")
         store.mcpExtendedTools = true
         assertEquals(setOf("execute_task"), store.mcpEnabledTools)

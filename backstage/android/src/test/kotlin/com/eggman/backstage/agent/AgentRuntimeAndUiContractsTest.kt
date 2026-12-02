@@ -231,7 +231,6 @@ class AgentRuntimeAndUiContractsTest {
     }
 
     @Test fun builtInRulesAreShownWhenTheAppComesToTheFront() = runTest {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen tools.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val llm = ScriptedLlm(script(call("get_screen"), call("finish", """{"summary":"ok","success":true}""")))
         val env = FakeEnv(this, llm)
         env.phone.capture = Screens.app(Screens.node(text = "Chats", b = Box(0, 0, 500, 100)), pkg = "com.whatsapp")
@@ -358,7 +357,6 @@ class AgentRuntimeAndUiContractsTest {
     }
 
     @Test fun resumeWithInstructionReachesTheModelThroughAgentAccess() = runTest {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen tools.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val env = FakeEnv(this, ScriptedLlm(script(call("wait", """{"seconds":1}"""), call("finish", """{"summary":"ok","success":true}"""))))
         val c = AgentControllerImpl(env, StandardTestDispatcher(testScheduler))
         com.eggman.backstage.entry.AgentAccess.override = c
@@ -396,7 +394,6 @@ class AgentRuntimeAndUiContractsTest {
     }
 
     @Test fun mcpToolSwitchesListEveryLowLevelToolButNoIrreversibleOne() {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen or app tools over MCP.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val names = com.eggman.backstage.ui.settings.McpToolChoices.lowLevel
         assertTrue("tap" in names && "tap_screen" in names && "desktop_status" in names)
         assertFalse("sms_send" in names || "finish" in names)

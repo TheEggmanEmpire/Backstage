@@ -205,7 +205,6 @@ class MiniChatRobolectricTest {
     }
 
     @Test fun thePanelHasTheInAppChatControlsAndSendsWithTheSameTargetAndPlan() {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen to choose (no target chips).", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         open()
         // The same controls as the in-app chat (shared composables), plus the agent Stop while a task runs.
         for (label in listOf("DeX desktop", "Phone", "Auto", "Plan")) compose.onNodeWithText(label).assertExists()
@@ -249,7 +248,6 @@ class MiniChatRobolectricTest {
     }
 
     @Test fun theBubbleOpensTheSameChatWithTheSameControlsLabelledBubble() {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen to choose (no target chips).", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         openFromBubble()
         // Everything the popup chat has (shared composables and view-model)...
         for (label in listOf("DeX desktop", "Phone", "Auto", "Plan")) compose.onNodeWithText(label).assertExists()
@@ -373,7 +371,6 @@ class MiniChatRobolectricTest {
     }
 
     @Test fun whileTheSheetShowsThePhoneChipHidesThePopupAndDexShowsItAgain() {
-        org.junit.Assume.assumeFalse("The Play build's agent has no screen to choose (no target chips).", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         // Also with "Pop out when leaving" off: the sheet is the surface on screen.
         SettingsStores.get(app).popOutOnLeave = false
         openFromBubble()

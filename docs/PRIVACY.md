@@ -14,12 +14,9 @@ communicate directly with providers, websites, other apps, and MCP clients or se
 ### Desktop and optional agent control
 
 In the all-in-one build from GitHub, Backstage's accessibility service provides both the desktop and agent screen
-control, after disclosure and consent.
-
-In the Google Play build, the accessibility service runs the desktop only: it manages the desktop's windows and
-sends keyboard and mouse input to the desktop display. The AI assistant in that build does not read or operate the
-screen or other apps, and no screen content is sent to an AI endpoint. The rest of this section describes the
-all-in-one build.
+control, after disclosure and consent. In the Google Play build, Backstage's accessibility service runs the desktop
+only (window management and keyboard and mouse input); agent screen control comes from the separate
+Backstage-play-agent companion app, which asks for its own disclosure and consent.
 
 When you enable agent control and start a task, the agent can receive visible text, controls, window/app identity,
 and, when vision is enabled, screenshots of the selected display. Screen content may contain messages, contact

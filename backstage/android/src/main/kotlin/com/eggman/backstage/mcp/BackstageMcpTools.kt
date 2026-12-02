@@ -42,8 +42,6 @@ class BackstageMcpTools(
     private val enabledTools: () -> Set<String> = { env.settings.mcpEnabledTools },
     /** Wakes the screen (null in tests / builds without the capability). Returns the screen-on state. */
     private val wake: (suspend () -> Boolean)? = null,
-    /** The agent operates screens, apps and the desktop; without it (the Play build) only assistant tools are served. */
-    private val deviceControl: Boolean = true,
 ) : McpToolProvider {
     /** JSON-RPC request key → task id of a running execute_task, for `notifications/cancelled`. */
     private val runningTasks = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -52,22 +50,17 @@ class BackstageMcpTools(
         const val DEFAULT_TIMEOUT_SEC = 300L
         val HIGH_LEVEL = listOf("execute_task", "get_screen_state", "get_device_status", "wake_device")
         val DEFAULT_ENABLED = setOf("execute_task", "get_screen_state", "get_device_status")
-        /** High-level tools that read or wake the screen. */
-        val DEVICE_HIGH_LEVEL = setOf("get_screen_state", "wake_device")
     }
 
     private val highLevel: List<McpTool> = listOf(
         McpTool(
             "execute_task",
-            if (deviceControl) "Have the phone's AI agent carry out a task described in natural language (e.g. \"reply to Anna on WhatsApp that I'm running late\"). " +
+            "Have the phone's AI agent carry out a task described in natural language (e.g. \"reply to Anna on WhatsApp that I'm running late\"). " +
                 "It operates real apps — in the background on the Dextop desktop when available, otherwise on the phone screen — and returns " +
-                "the agent's final result. Blocks until the task ends (default limit 300 s)."
-            else "Have the phone's AI assistant handle a request in natural language (answers, web lookups, calendar, alarms, reminders) " +
-                "and return its final result. It does not operate apps or the screen. Blocks until the task ends (default limit 300 s).",
+                "the agent's final result. Blocks until the task ends (default limit 300 s).",
             Schema.obj(
                 "task" to Schema.str("What the agent should do, in natural language"),
-                *(if (deviceControl) arrayOf("target" to Schema.enum("Where to act: auto (default), desktop (background desktop) or phone (phone screen)", "auto", "desktop", "phone"))
-                    else emptyArray()),
+                "target" to Schema.enum("Where to act: auto (default), desktop (background desktop) or phone (phone screen)", "auto", "desktop", "phone"),
                 "plan_mode" to Schema.bool("Make the agent keep a step checklist (default: the user's setting)"),
                 "timeout_seconds" to Schema.int("Give up after this many seconds (default 300, max 3600)"),
                 "allow_irreversible" to Schema.bool("Allow sending/paying/deleting without asking the phone's user (default false: such steps are denied)"),
@@ -108,7 +101,6 @@ class BackstageMcpTools(
 
     private fun lowLevelTools(): List<McpTool> {
         val a = ToolRegistry.Availability.of(env.services, desktop = env.services.desktop != null, vision = true, planMode = false)
-            .copy(operatesDevice = deviceControl)
         val own = env.registry.forMcp(a).map { t -> McpTool(t.name, t.description, t.schema, readOnly = !t.mutating, destructive = t.mutating) }
         // interoperability names, listed when every tool they forward to is offered.
         val names = own.mapTo(HashSet()) { it.name }
@@ -124,8 +116,7 @@ class BackstageMcpTools(
     override fun tools(): List<McpTool> {
         val enabled = enabledTools()
         val ext = extended()
-        return HIGH_LEVEL.filter { deviceControl || it !in DEVICE_HIGH_LEVEL }
-            .mapNotNull { n -> highLevel.firstOrNull { it.name == n && n in enabled } } +
+        return HIGH_LEVEL.mapNotNull { n -> highLevel.firstOrNull { it.name == n && n in enabled } } +
             lowLevelTools().filter { ext || it.name in enabled }
     }
 
@@ -133,9 +124,9 @@ class BackstageMcpTools(
 
     override suspend fun call(name: String, arguments: JSONObject, requestKey: String?): McpCallResult = when (name) {
         "execute_task" -> executeTask(arguments, requestKey)
-        "get_screen_state" -> if (deviceControl) screenState(arguments) else throw McpInvalidParams(ToolRegistry.deviceControlUnavailable(name))
+        "get_screen_state" -> screenState(arguments)
         "get_device_status" -> deviceStatus(arguments)
-        "wake_device" -> if (deviceControl) wakeDevice() else throw McpInvalidParams(ToolRegistry.deviceControlUnavailable(name))
+        "wake_device" -> wakeDevice()
         else -> callRegistry(name, arguments)
     }
 
@@ -159,7 +150,7 @@ class BackstageMcpTools(
    */
     private suspend fun preflight(target: Target, task: String): String? {
         var r = controller().readiness()
-        if (PLAY_DISTRIBUTION && env.readinessInputs().screenlessReason != null) return when {
+        if (PLAY_DISTRIBUTION && env.readinessInputs().companionStatus != null) return when {
             !r.providerConfigured -> r.problems.firstOrNull { it.startsWith("AI provider") } ?: "Set up an AI provider."
             busy() -> "Busy: resubmit once the agent is idle."
             else -> null
@@ -266,11 +257,10 @@ class BackstageMcpTools(
         val kind = decision?.kind
         val phoneScreen = ReadinessCheck.needsPhoneScreen(i, kind)
         val screenReady = ReadinessCheck.readyFor(r, i, kind)
-        val ready = if (i.screenlessReason != null) r.providerConfigured else screenReady
+        val ready = if (PLAY_DISTRIBUTION && i.companionStatus != null) r.providerConfigured else screenReady
         val reason = when {
-            i.screenlessReason != null ->
-                if (r.providerConfigured) null else r.problems.firstOrNull { it.startsWith("AI provider") } ?: "No AI provider configured."
-            !r.accessibilityEnabled -> "Accessibility service off: " + (r.problems.firstOrNull { "ccessibility" in it } ?: "enable it on the phone.")
+            !r.accessibilityEnabled -> if (PLAY_DISTRIBUTION) i.companionStatus ?: "Screen access unavailable."
+            else "Accessibility service off: " + (r.problems.firstOrNull { "ccessibility" in it } ?: "enable it on the phone.")
             phoneScreen && !r.screenOn -> "Display off: call wake_device first."
             phoneScreen && !r.unlocked -> "Phone locked: the owner has to unlock it."
             !r.providerConfigured -> r.problems.firstOrNull { it.startsWith("AI provider") } ?: "No AI provider configured."
@@ -332,7 +322,6 @@ class BackstageMcpTools(
     private suspend fun callTool(name: String, a: JSONObject): McpCallResult {
         val tool = env.registry[name] ?: throw McpInvalidParams("Unknown tool $name")
         if (tool.agentOnly) throw McpInvalidParams("$name is not available over MCP")
-        if (!deviceControl && ToolRegistry.operatesDevice(tool)) throw McpInvalidParams(ToolRegistry.deviceControlUnavailable(name))
         // Even read-only registry tools (get_screen, screenshot, …) store what they read in the shared executor,
         // which a running task resolves indices against: all of them need exclusive executor ownership.
         // Refuse instead of queueing: a busy-state check followed by a separate lock races task startup.

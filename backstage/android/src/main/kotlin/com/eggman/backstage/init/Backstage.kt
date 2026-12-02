@@ -1,6 +1,7 @@
 package com.eggman.backstage.init
 
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
+import com.eggman.backstage.a11y.DistributionAccessibility
 import kotlinx.coroutines.launch
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -86,7 +87,8 @@ object Backstage {
         val settings = environment.settings
         settings.initFreeModels()
         settings.observe { key -> if (key in Settings.MCP_SERVER_KEYS) AgentService.mcpSettingsChanged(context, settings.mcpEnabled) }
-        if (!PLAY_DISTRIBUTION) com.eggman.backstage.omp.OmpHarness.initialize(context, settings)
+        if (PLAY_DISTRIBUTION) DistributionAccessibility.connect(context)
+        else com.eggman.backstage.omp.OmpHarness.initialize(context, settings)
         // The selected model's real context window from the provider's model list (network, off the main thread).
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
             com.eggman.backstage.llm.ContextDetect.detectAll(settings)

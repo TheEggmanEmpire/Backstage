@@ -10,13 +10,4 @@
             <data android:scheme="smsto" />
         </intent>
     </queries>
-    <application>
-        <!-- The Play build's agent answers and uses its own tools; it does not operate apps or the screen. -->
-        <service android:name="com.eggman.backstage.agent.AgentService">
-            <property
-                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="On-device AI assistant: finishes the user's requests (answers, calendar, alarms, reminders) and runs an optional local MCP server for the user's own AI clients"
-                tools:replace="android:value" />
-        </service>
-    </application>
 </manifest>

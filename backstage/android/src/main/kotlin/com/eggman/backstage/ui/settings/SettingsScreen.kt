@@ -583,8 +583,6 @@ private fun AgentWorkflowSettings(store: BackstageSettingsStore) {
     NumberSetting("Safety limit: actions per task (20–200)", store.maxSteps, Modifier.fillMaxWidth()) { store.maxSteps = it }
     TimeLimitSetting(store)
     NumberSetting("Chat history: chats kept (5–500)", store.chatThreadsMax, Modifier.fillMaxWidth()) { store.chatThreadsMax = it }
-    // The Play build's assistant acts on no screen, so there is no screen to choose.
-    if (PLAY_DISTRIBUTION) return
     Text("Where the agent works", style = MaterialTheme.typography.labelLarge)
     var target by remember { mutableStateOf(store.defaultTarget) }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -620,13 +618,15 @@ private fun SafetySettings(store: BackstageSettingsStore, showAdbCommands: Boole
     if (showAdbCommands) {
         Text("ADB commands", style = MaterialTheme.typography.labelLarge)
         val adbAutoApprove by rememberAdbAutoApprove(store)
-        val adbAvailable = rememberAdbAvailable().value
+        val adbAvailable = if (PLAY_DISTRIBUTION) true else rememberAdbAvailable().value
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(!adbAutoApprove, { store.adbAutoApprove = false }, { Text("Ask each time") })
             FilterChip(adbAutoApprove, { store.adbAutoApprove = true }, { Text("Auto") })
         }
         Text(
             when {
+                PLAY_DISTRIBUTION && adbAutoApprove -> "Backstage-play-agent asks its owner to approve each command."
+                PLAY_DISTRIBUTION -> "Backstage asks first. Backstage-play-agent then asks its owner to approve the command and runs it as the shell user."
                 adbAutoApprove -> "Commands run without asking, as the shell user. Anything the agent decides to run — uninstalling apps, changing system settings — happens immediately."
                 else -> "The agent can run ADB shell commands (install, uninstall, pm, am, settings …) through Stellar, Shizuku or Dextop's wireless debugging. You approve each command."
             },
@@ -824,8 +824,7 @@ private fun McpSection(store: BackstageSettingsStore, revealTools: Boolean = fal
     var showExperimental by remember(revealTools) { mutableStateOf(extended || revealTools) }
 
     SettingsSection("MCP server", "Lets Claude Code, Claude Desktop, Cursor or any MCP client hand tasks to Backstage " +
-        (if (McpToolChoices.deviceControl) "(execute_task, get_screen_state, get_device_status and more)" else "(execute_task, get_device_status and more)") +
-        " over Streamable HTTP.") {
+        "(execute_task, get_screen_state, get_device_status and more) over Streamable HTTP.") {
         ToggleRow("Enable MCP server", "Runs with a persistent notification", enabled) {
             enabled = it; store.mcpEnabled = it; changed()
             if (it && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
@@ -850,13 +849,11 @@ private fun McpSection(store: BackstageSettingsStore, revealTools: Boolean = fal
             Text(if (showExperimental) "Hide experimental tools" else "Experimental: low-level tools")
         }
         if (showExperimental) {
-            if (McpToolChoices.deviceControl) {
-                ToggleRow(McpToolChoices.WAKE.second, McpToolChoices.WAKE.first, McpToolChoices.WAKE.first in tools) { on ->
-                    tools = if (on) tools + McpToolChoices.WAKE.first else tools - McpToolChoices.WAKE.first
-                    store.mcpEnabledTools = tools
-                }
+            ToggleRow(McpToolChoices.WAKE.second, McpToolChoices.WAKE.first, McpToolChoices.WAKE.first in tools) { on ->
+                tools = if (on) tools + McpToolChoices.WAKE.first else tools - McpToolChoices.WAKE.first
+                store.mcpEnabledTools = tools
             }
-            Text((if (McpToolChoices.deviceControl) "The client drives the screen step by step with these and must read the screen again after each action. " else "") +
+            Text("The client drives the screen step by step with these and must read the screen again after each action. " +
                 "Each tool's description costs the client context tokens.", style = MaterialTheme.typography.bodySmall)
             ToggleRow("Every low-level tool", "All of the tools below, including ones added in later versions", extended) {
                 extended = it; store.mcpExtendedTools = it
@@ -887,8 +884,7 @@ private fun McpSection(store: BackstageSettingsStore, revealTools: Boolean = fal
             OutlinedButton(onClick = { copyToClipboard(context, "Backstage token", token, sensitive = true) }) { Text("Copy") }
             OutlinedButton(onClick = { confirmRotate = true }) { Text("New token") }
         }
-        Text("The token also authorises the broadcast API. Anyone with it can " +
-            (if (McpToolChoices.deviceControl) "control your phone" else "give Backstage tasks") + " — keep it private.",
+        Text("The token also authorises the broadcast API. Anyone with it can control your phone — keep it private.",
             style = MaterialTheme.typography.bodySmall)
         HorizontalDivider()
         val host = if (lan) lanAddress(context) ?: "<phone-ip>" else "127.0.0.1"
@@ -943,14 +939,11 @@ private fun AutomationSection(store: BackstageSettingsStore) {
 
 /** The MCP tool allow-list shown in Settings (names are the MCP tool names the core serves). */
 internal object McpToolChoices {
-    /** The Play build's server serves no tool that reads or operates screens, apps or the desktop. */
-    val deviceControl = !com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
-
     val recommended = listOf(
         "execute_task" to "Run a task",
         "get_screen_state" to "Read the screen",
         "get_device_status" to "Device status",
-    ).filter { deviceControl || it.first !in com.eggman.backstage.mcp.BackstageMcpTools.DEVICE_HIGH_LEVEL }
+    )
     val WAKE = "wake_device" to "Wake the screen"
 
     /**
@@ -959,13 +952,11 @@ internal object McpToolChoices {
      * the device (desktop present, permissions granted).
    */
     /** Every tool the list shows ("All on"). */
-    fun all(): Set<String> = (recommended.map { it.first } + (if (deviceControl) listOf(WAKE.first) else emptyList()) + lowLevel).toSet()
+    fun all(): Set<String> = (recommended.map { it.first } + WAKE.first + lowLevel).toSet()
 
     val lowLevel: List<String> by lazy {
-        val registry = com.eggman.backstage.tools.ToolRegistry.default()
-        val served = registry.tools.filter { !it.agentOnly && !it.irreversible && (deviceControl || !com.eggman.backstage.tools.ToolRegistry.operatesDevice(it)) }
-            .map { it.name }
-        served + com.eggman.backstage.mcp.McpAliases.all.filter { served.containsAll(it.targets) }.map { it.name }
+        com.eggman.backstage.tools.ToolRegistry.default().tools.filter { !it.agentOnly && !it.irreversible }.map { it.name } +
+            com.eggman.backstage.mcp.McpAliases.all.map { it.name }
     }
 }
 
