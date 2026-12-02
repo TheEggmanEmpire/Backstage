@@ -9,13 +9,6 @@ import org.junit.Test
 class DesktopStartGuardTest {
     @Test fun noPrerequisiteMissingStartsWithoutDialog() = assertNull(DesktopStartGuard.message(null))
 
-    @Test fun accessibilityOffOffersAccessibilityAndAppDetailsWithRestrictedSteps() {
-        val blocker = DesktopStartGuard.message(PlayDesktopPrerequisite.ACCESSIBILITY_OFF)!!
-        assertEquals(listOf("Open Accessibility", "Open app details"), blocker.actions.map { it.label })
-        assertTrue(blocker.message.contains("Allow restricted settings"))
-        assertTrue(blocker.message.contains("tap Backstage-play once"))
-    }
-
     @Test fun missingManagerLinksStellarAndShizukuPlus() =
         assertEquals(listOf("Get Stellar", "Get Shizuku Plus"),
             DesktopStartGuard.message(PlayDesktopPrerequisite.MANAGER_MISSING)!!.actions.map { it.label })

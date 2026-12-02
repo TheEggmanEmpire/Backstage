@@ -2,13 +2,10 @@ package moe.n4tsu.dextop
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
-import com.eggman.backstage.a11y.AccessibilityEnabler
 import com.eggman.backstage.host.DesktopHost.Presentation
 import com.eggman.backstage.host.PlayDesktopPrerequisite
 import com.eggman.backstage.privileged.PrivilegeProviders
@@ -25,16 +22,11 @@ internal object PlayDesktopStart {
     private val scope = CoroutineScope(Dispatchers.Main)
     private var starting = false
 
-    fun prerequisite(activity: Activity): Map<String, Any?> {
+    fun prerequisite(activity: Activity, requiresOverlay: Boolean): Map<String, Any?> {
         BackstageDesktopBridge.privilegedAvailable()
-        val blocker = PlayDesktopPrerequisite.check(ShizukuSetup.current(activity)) {
-            val resolver = activity.contentResolver
-            val services = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
-            val service = ComponentName(activity, MirrorService::class.java).flattenToString()
-            AccessibilityEnabler.contains(services, service) &&
-                Settings.Secure.getInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
-        }
-        return mapOf("blocker" to blocker?.name, "restrictedSettingsHint" to (Build.VERSION.SDK_INT >= 33))
+        val blocker = PlayDesktopPrerequisite.check(ShizukuSetup.current(activity))?.name
+            ?: "OVERLAY_PERMISSION".takeIf { requiresOverlay && !Settings.canDrawOverlays(activity) }
+        return mapOf("blocker" to blocker)
     }
 
     fun openManager(activity: Activity): Boolean {
@@ -53,16 +45,11 @@ internal object PlayDesktopStart {
         return true
     }
 
-    fun openAccessibility(activity: Activity): Boolean {
-        val component = ComponentName(activity, MirrorService::class.java).flattenToString()
-        val details = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
-            .putExtra(Intent.EXTRA_COMPONENT_NAME, component)
+    fun openOverlaySettings(activity: Activity): Boolean {
         try {
-            activity.startActivity(details)
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${activity.packageName}")))
         } catch (_: ActivityNotFoundException) {
-            activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (_: SecurityException) {
-            activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
         }
         return true
     }

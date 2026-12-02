@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.eggman.backstage.R
 import com.eggman.backstage.a11y.CompanionConnection
 import com.eggman.backstage.a11y.companion.CompanionProtocol
 import com.eggman.backstage.ui.ToggleRow
@@ -17,7 +19,7 @@ import com.eggman.backstage.ui.ToggleRow
 @Composable
 internal fun AccessibilitySection(store: BackstageSettingsStore) {
     val capabilities by CompanionConnection.capabilities.collectAsState()
-    SettingsSection("Accessibility", "Enable desktop accessibility through Dextop setup. Backstage-play-agent provides AI screen access.") {
+    SettingsSection("Accessibility", stringResource(R.string.play_companion_description)) {
         com.eggman.backstage.ui.onboarding.CompanionSetupStep()
         if (capabilities and CompanionProtocol.CAP_ACCESSIBILITY_SETTINGS != 0) {
             var auto by remember { mutableStateOf(store.autoEnableAccessibility) }

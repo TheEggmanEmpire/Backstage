@@ -14,17 +14,20 @@ communicate directly with providers, websites, other apps, and MCP clients or se
 ### Desktop and optional agent control
 
 In the all-in-one build from GitHub, Backstage's accessibility service provides both the desktop and agent screen
-control, after disclosure and consent. In the Google Play build, Backstage's accessibility service runs the desktop
-only (window management and keyboard and mouse input); agent screen control comes from the separate
-Backstage-play-agent companion app, which asks for its own disclosure and consent.
+control, after disclosure and consent. The Google Play build runs its desktop in a foreground service with Stellar
+or Shizuku Plus. The separate Backstage-play-agent app provides optional desktop input and agent screen control
+through Android Accessibility, with separate consent for each. When you allow desktop input, the companion shares
+physical keyboard input, mouse input and window layout information with Backstage on the device during desktop
+sessions. It can perform Back and Home actions. You can turn off desktop input or revoke screen control consent
+in Backstage-play-agent, or disable its service in Android Accessibility settings.
 
 When you enable agent control and start a task, the agent can receive visible text, controls, window/app identity,
 and, when vision is enabled, screenshots of the selected display. Screen content may contain messages, contact
 details, documents, location, financial or health information, and other sensitive information from other apps.
 The agent sends relevant context to your selected AI endpoint to produce responses and determine actions. You
 choose the desktop or phone target. Turning off the relevant accessibility service stops its screen access.
-Desktop privilege setup prefers Stellar, then Shizuku, then Dextop's embedded wireless debugging; these are local
-privilege mechanisms, not Backstage cloud services.
+Stellar and Shizuku Plus provide local desktop privileges. The GitHub build also supports Dextop's embedded
+wireless debugging.
 
 ### AI providers and user-chosen endpoints
 

@@ -61,8 +61,8 @@ object AccessibilityAutoEnable {
         }
     }
 
-    /** The one accessibility service to switch on, or null when this build has none (no Dextop host). */
-    fun component(context: Context): String? = AccessibilityBridge.hostComponent()
+    /** The local accessibility service selected by the desktop host. */
+    fun component(context: Context): String? = if (PLAY_DISTRIBUTION) null else AccessibilityBridge.hostComponent()
 
     /** The retired separate agent service of [context]'s package (Backstage ). */
     fun retiredComponent(context: Context): String = "${context.packageName}/${AccessibilityBridge.RETIRED_AGENT_SERVICE}"
@@ -90,8 +90,8 @@ object AccessibilityAutoEnable {
     }.getOrDefault(false)
 
     suspend fun ensure(context: Context): AccessibilityEnabler.Outcome {
+        if (PLAY_DISTRIBUTION) return AccessibilityEnabler.Outcome.Failed("Open Backstage-play-agent to set up agent screen control or desktop input.")
         val component = component(context) ?: return AccessibilityEnabler.Outcome.Failed(AccessibilityEnabler.NO_HOST)
-        if (PLAY_DISTRIBUTION) return AccessibilityEnabler.Outcome.Failed("Enable desktop accessibility in Android Settings.")
         if (connected() && enabledInSettings(context)) return AccessibilityEnabler.Outcome.AlreadyEnabled
         if (userOptedOut(context)) {
             return AccessibilityEnabler.Outcome.Failed(

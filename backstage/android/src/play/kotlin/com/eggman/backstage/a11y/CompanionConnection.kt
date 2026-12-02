@@ -122,6 +122,12 @@ object CompanionConnection {
             if (metadata?.has(capability) == true) binding?.remote else null
         }
 
+    internal fun desktopEndpoint(): DesktopCompanionEndpoint? = synchronized(lock) {
+        if (_state.value == CompanionState.CONNECTED && metadata?.has(CompanionProtocol.CAP_DESKTOP_INPUT) == true) {
+            binding?.desktopEndpoint()
+        } else null
+    }
+
     private class Binding(val context: Context, private val uid: Int) : ServiceConnection {
         @Volatile var remote: IAgentCompanion? = null
         @Volatile var gaps: List<String> = emptyList()
@@ -135,6 +141,14 @@ object CompanionConnection {
         private val settingsGeneration = AtomicLong(0)
         private var sentOmpGeneration: Long? = null
         private var stopWatchingSettings: (() -> Unit)? = null
+
+        fun desktopEndpoint(): DesktopCompanionEndpoint? {
+            val endpoint = remote ?: return null
+            return DesktopCompanionEndpoint(endpoint, uid) {
+                binding === this && _state.value == CompanionState.CONNECTED &&
+                    _capabilities.value and CompanionProtocol.CAP_DESKTOP_INPUT != 0
+            }
+        }
 
         @Synchronized fun syncAccessibilitySettings(endpoint: IAgentCompanion) {
             if (binding !== this || CompanionProtocol.CAP_ACCESSIBILITY_SETTINGS and capabilities.value == 0) return
@@ -265,6 +279,14 @@ object CompanionConnection {
         override fun onBindingDied(name: ComponentName) = lost(CompanionState.DISCONNECTED)
         override fun onNullBinding(name: ComponentName) = lost(CompanionState.DISCONNECTED)
     }
+}
+
+internal class DesktopCompanionEndpoint(
+    val remote: IAgentCompanion,
+    private val uid: Int,
+    val isCurrent: () -> Boolean,
+) {
+    fun trustedCallback(): Boolean = Binder.getCallingUid() == uid && isCurrent()
 }
 
 data class CompanionMetadata(val versionCode: Long, val capabilities: Int, val updateAvailable: Boolean) {

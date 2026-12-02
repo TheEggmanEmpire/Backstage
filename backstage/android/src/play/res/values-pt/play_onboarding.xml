@@ -1,0 +1,18 @@
+<resources>
+    <string name="play_onboarding_companion_step">Entrada no ambiente de trabalho e ferramentas do agente (opcional)</string>
+    <string name="play_companion_description">O ambiente de trabalho inicia com o Stellar ou o Shizuku Plus. Adicione o Backstage-play-agent para utilizar um teclado e rato físicos, a disposição das janelas, a navegação do sistema e ferramentas do agente como o controlo do ecrã e os comandos da shell.</string>
+    <string name="play_onboarding_companion_title">Backstage-play-agent</string>
+    <string name="play_companion_resolving_download">A procurar a transferência do agente…</string>
+    <string name="play_companion_not_installed">Não instalado</string>
+    <string name="play_companion_not_enabled">Instalado, controlo do ecrã desativado</string>
+    <string name="play_companion_confirmation_needed">Abra o Backstage-play-agent para confirmar</string>
+    <string name="play_companion_connected">Ligado</string>
+    <string name="play_companion_update_needed">É necessário atualizar o Backstage-play-agent</string>
+    <string name="play_companion_update_available">Está disponível uma atualização do Backstage-play-agent</string>
+    <string name="play_companion_connecting">A ligar</string>
+    <string name="play_companion_disconnected">Desligado</string>
+    <string name="play_companion_permission_missing">Permissão de ligação indisponível. Instale as versões correspondentes das duas aplicações.</string>
+    <string name="play_onboarding_companion_get">Obter o Backstage-play-agent</string>
+    <string name="play_onboarding_companion_open">Abrir o Backstage-play-agent</string>
+    <string name="play_onboarding_companion_bad_signer">Os certificados de assinatura não correspondem. Instale a versão correspondente.</string>
+</resources>

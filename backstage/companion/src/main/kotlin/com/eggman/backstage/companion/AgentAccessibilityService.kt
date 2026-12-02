@@ -1,10 +1,15 @@
 package com.eggman.backstage.companion
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Notification
 import android.content.Intent
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityEvent
 
 /** The companion screen service forwards only the event data requested by its connected client. */
@@ -16,11 +21,62 @@ class AgentAccessibilityService : AccessibilityService() {
         pending.clear()
         events.forEach(CompanionRuntime::event)
     }
+    private var desktopInput: DesktopInputCallbacks? = null
+    private var desktopKeysEnabled = false
+    private var desktopMouseEnabled = false
+    private val pendingWindowDisplays = linkedSetOf<Int>()
+    private val flushDesktopWindows = Runnable {
+        val input = desktopInput
+        val displays = pendingWindowDisplays.toList()
+        pendingWindowDisplays.clear()
+        displays.forEach { input?.windowsChanged(it) }
+    }
+
+    internal fun configureDesktopInput(input: DesktopInputCallbacks?) {
+        val keysEnabled = input != null
+        val mouseEnabled = input?.mouseEnabled == true
+        if (desktopInput === input && desktopKeysEnabled == keysEnabled && desktopMouseEnabled == mouseEnabled) return
+        if (desktopInput !== input) {
+            handler.removeCallbacks(flushDesktopWindows)
+            pendingWindowDisplays.clear()
+        }
+        desktopInput = null
+        val info = serviceInfo ?: return
+        val keyFlag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        info.flags = if (input != null) info.flags or keyFlag else info.flags and keyFlag.inv()
+        if (Build.VERSION.SDK_INT >= 34) {
+            info.motionEventSources = if (mouseEnabled) InputDevice.SOURCE_MOUSE else 0
+        }
+        if (runCatching { serviceInfo = info }.isSuccess) {
+            desktopInput = input
+            desktopKeysEnabled = keysEnabled
+            desktopMouseEnabled = mouseEnabled
+        }
+    }
+
     override fun onServiceConnected() = CompanionRuntime.connected(this)
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        val input = desktopInput ?: return false
+        if (event.device?.isVirtual != false) return false
+        return input.key(event)
+    }
+
+    override fun onMotionEvent(event: MotionEvent) {
+        if (desktopMouseEnabled && event.isFromSource(InputDevice.SOURCE_MOUSE) && event.device?.isVirtual == false) {
+            desktopInput?.motion(event)
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || CompanionRuntime.backend?.service !== this || !CompanionRuntime.consent(this)) return
         val pkg = event.packageName?.toString().orEmpty().take(255)
         if (pkg == packageName) return
+        if (desktopInput != null && event.displayId >= 0 &&
+            (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) && pendingWindowDisplays.size < 32) {
+            if (pendingWindowDisplays.isEmpty()) handler.postDelayed(flushDesktopWindows, 50L)
+            pendingWindowDisplays += event.displayId
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.displayId == android.view.Display.DEFAULT_DISPLAY) {
             CompanionRuntime.onForeground(applicationContext, pkg)
         }
@@ -58,6 +114,14 @@ class AgentAccessibilityService : AccessibilityService() {
     }
     private fun clear() {
         clearPendingEvents()
+        configureDesktopInput(null)
         CompanionRuntime.disconnected(this)
     }
+}
+
+internal interface DesktopInputCallbacks {
+    val mouseEnabled: Boolean
+    fun key(event: KeyEvent): Boolean
+    fun motion(event: MotionEvent)
+    fun windowsChanged(displayId: Int)
 }

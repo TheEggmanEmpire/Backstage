@@ -70,22 +70,29 @@ private enum class OnboardingPage { WELCOME, DESKTOP_ACCESS, DESKTOP_ACCESSIBILI
 internal fun OnboardingWizard(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
-    companionReady: () -> Boolean = { true },
     companionStep: (@Composable () -> Unit)? = null,
     automaticAccessibility: (suspend () -> String)? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val store = remember(context) { SettingsStores.get(context) }
-    val pages = if (companionStep == null) OnboardingPage.entries.dropLast(1) else OnboardingPage.entries
+    val pages = OnboardingPage.entries.filter { page ->
+        when (page) {
+            OnboardingPage.DESKTOP_ACCESSIBILITY -> !BuildConfig.PLAY_DISTRIBUTION
+            OnboardingPage.COMPANION -> companionStep != null
+            else -> true
+        }
+    }
     var refreshKey by remember { mutableIntStateOf(0) }
-    var page by rememberSaveable { mutableStateOf(OnboardingPage.WELCOME) }
+    var selectedPage by rememberSaveable { mutableStateOf(OnboardingPage.WELCOME) }
+    val pageIndex = pages.indexOf(selectedPage).coerceAtLeast(0)
+    val page = pages[pageIndex]
     var choice by rememberSaveable { mutableStateOf<ProviderSetupChoice?>(null) }
     var chosenProvider by rememberSaveable { mutableStateOf<String?>(null) }
     var chosenModel by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun previousPage() {
-        if (page != OnboardingPage.WELCOME) page = pages[page.ordinal - 1]
+        if (pageIndex > 0) selectedPage = pages[pageIndex - 1]
     }
     BackHandler(enabled = page != OnboardingPage.WELCOME || !store.onboardingDone) {
         previousPage()
@@ -114,7 +121,7 @@ internal fun OnboardingWizard(
             unregisterSettings()
         }
     }
-    DisposableEffect(context.contentResolver) {
+    if (!BuildConfig.PLAY_DISTRIBUTION) DisposableEffect(context.contentResolver) {
         val resolver = context.contentResolver
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) { refreshKey++ }
@@ -129,8 +136,9 @@ internal fun OnboardingWizard(
         Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1
 
     val privilegeState = remember(refreshKey) { currentPrivilege() }
-    val accessibilityEnabled = remember(refreshKey) { desktopAccessibilityEnabled() }
+    val accessibilityEnabled = remember(refreshKey) { !BuildConfig.PLAY_DISTRIBUTION && desktopAccessibilityEnabled() }
     val desktopAccessibilityMissing = when {
+        BuildConfig.PLAY_DISTRIBUTION -> null
         !store.accessibilityConsent -> R.string.onboarding_desktop_accessibility_consent
         !accessibilityEnabled -> R.string.onboarding_desktop_accessibility_missing
         else -> null
@@ -155,7 +163,6 @@ internal fun OnboardingWizard(
         desktopAccessibilityMissing != null -> desktopAccessibilityMissing
         !credentialsReady() -> R.string.onboarding_provider_missing
         !modelReady() -> R.string.onboarding_model_missing
-        !companionReady() -> R.string.onboarding_missing_companion
         else -> null
     }
     val finalPage = page == pages.last()
@@ -185,7 +192,7 @@ internal fun OnboardingWizard(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.headlineSmall)
-        LinearProgressIndicator(progress = { (page.ordinal + 1f) / pages.size }, modifier = Modifier.fillMaxWidth())
+        LinearProgressIndicator(progress = { (pageIndex + 1f) / pages.size }, modifier = Modifier.fillMaxWidth())
 
         when (page) {
             OnboardingPage.WELCOME -> Card(Modifier.fillMaxWidth()) {
@@ -249,13 +256,12 @@ internal fun OnboardingWizard(
                     OnboardingPage.MODEL -> modelReady()
                     else -> true
                 }
-                if (ready) page = pages[page.ordinal + 1] else refreshKey++
+                if (ready) selectedPage = pages[pageIndex + 1] else refreshKey++
             }, enabled = missing == null, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.onboarding_next))
             } else Button(onClick = {
-                if (currentPrivilege() == ShizukuState.READY && store.accessibilityConsent &&
-                    desktopAccessibilityEnabled() && credentialsReady() && modelReady() &&
-                    companionReady()) {
+                if (currentPrivilege() == ShizukuState.READY && credentialsReady() && modelReady() &&
+                    (BuildConfig.PLAY_DISTRIBUTION || store.accessibilityConsent && desktopAccessibilityEnabled())) {
                     store.onboardingDone = true
                     context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                         .edit().putBoolean("flutter.setup_completed", true).apply()
@@ -281,8 +287,7 @@ private fun DesktopAccessibilityStep(
     var pendingAction by rememberSaveable { mutableStateOf<AccessibilityAction?>(null) }
     var settingUp by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    val serviceName = stringResource(if (BuildConfig.PLAY_DISTRIBUTION)
-        R.string.onboarding_accessibility_play_service else R.string.onboarding_accessibility_github_service)
+    val serviceName = stringResource(R.string.onboarding_accessibility_github_service)
 
     fun perform(action: AccessibilityAction) {
         when (action) {

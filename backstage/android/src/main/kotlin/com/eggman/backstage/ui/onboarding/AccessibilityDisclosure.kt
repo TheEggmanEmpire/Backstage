@@ -21,12 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.privileged.ShizukuState
 
 /**
- * Disclosure for Backstage's accessibility service. On Play it covers desktop input and windows. On GitHub it
- * also covers agent screen access. Consent is stored in [com.eggman.backstage.data.Settings.accessibilityConsent].
+ * Disclosure for the GitHub build's desktop and agent accessibility service.
+ * Consent is stored in [com.eggman.backstage.data.Settings.accessibilityConsent].
  */
 object AccessibilityDisclosure {
     const val TITLE = "Before Backstage uses Accessibility"
@@ -45,14 +44,6 @@ object AccessibilityDisclosure {
             "You can withdraw this consent at any time in Settings; switching the service off in Android settings is " +
             "respected as well (the desktop and the agent then stop working).",
     )
-
-    private val desktopPoints = listOf(
-        "The Backstage accessibility service manages the desktop window and sends keyboard and mouse input to the desktop.",
-        "Backstage-play-agent asks for its own permission to read and operate apps. The desktop service does not send screen content to your AI provider.",
-        "To turn off desktop accessibility, disable Backstage in Android Accessibility settings. The desktop needs this service to run.",
-    )
-
-    val points: List<String> get() = if (PLAY_DISTRIBUTION) desktopPoints else POINTS
 
     const val CHECKBOX = "I understand and agree"
     const val AGREE = "Agree and continue"
@@ -76,7 +67,7 @@ fun AccessibilityDisclosureDialog(onAgree: () -> Unit, onDecline: () -> Unit) {
         title = { Text(AccessibilityDisclosure.TITLE) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AccessibilityDisclosure.points.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                AccessibilityDisclosure.POINTS.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Row(
                     Modifier.toggleable(value = ticked, role = Role.Checkbox, onValueChange = { ticked = it }),
                     verticalAlignment = Alignment.CenterVertically,

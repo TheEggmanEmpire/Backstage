@@ -12,7 +12,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.R
 import com.eggman.backstage.a11y.CompanionConnection
-import com.eggman.backstage.a11y.CompanionState
 
 @Composable
 fun PlaySetupScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
@@ -21,11 +20,10 @@ fun PlaySetupScreen(onDone: () -> Unit, modifier: Modifier = Modifier) {
     OnboardingWizard(
         onDone = onDone,
         modifier = modifier,
-        companionReady = { companion == CompanionState.CONNECTED &&
-            CompanionConnection.state.value == CompanionState.CONNECTED },
         companionStep = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.play_onboarding_step_four), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.play_onboarding_companion_step), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.play_companion_description))
                 CompanionSetupCard(companion, showHeading = false)
             }
         },

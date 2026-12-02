@@ -106,14 +106,9 @@ internal fun CompanionSetupCard(state: CompanionState, showHeading: Boolean) {
                         Text(stringResource(if (resolving) R.string.play_companion_resolving_download else R.string.play_onboarding_companion_get))
                     }
                     if (resolving) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(stringResource(R.string.play_onboarding_companion_protect_hint), style = MaterialTheme.typography.bodySmall)
                 }
-                CompanionState.CONSENT_NEEDED, CompanionState.SERVICE_OFF, CompanionState.INCOMPATIBLE, CompanionState.DISCONNECTED -> {
-                    OutlinedButton(onClick = ::openVerifiedCompanion) {
-                        Text(stringResource(R.string.play_onboarding_companion_open))
-                    }
-                }
-                CompanionState.CONNECTED -> if (showHeading && updateAvailable) {
+                CompanionState.CONSENT_NEEDED, CompanionState.SERVICE_OFF, CompanionState.INCOMPATIBLE,
+                CompanionState.DISCONNECTED, CompanionState.CONNECTED -> {
                     OutlinedButton(onClick = ::openVerifiedCompanion) {
                         Text(stringResource(R.string.play_onboarding_companion_open))
                     }

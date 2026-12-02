@@ -15,13 +15,15 @@ class PlayBoundaryTest {
         val status = "Install Backstage Agent to use screen tools."
         val inputs = ReadinessInputs(
             providerProblem = null, accessibilityEnabled = false, privilegedAvailable = false,
-            hostPresent = false, desktopActive = false, directDisplay = true, screenOn = false,
+            hostPresent = true, desktopActive = false, directDisplay = true, screenOn = false,
             unlocked = false, sdkInt = 36, accessibilityHost = false, companionStatus = status,
         )
         val readiness = ReadinessCheck.compute(inputs)
         assertTrue(readiness.providerConfigured)
         assertFalse(readiness.accessibilityEnabled)
         assertTrue(status in readiness.problems)
+        assertTrue("Connect Stellar or Shizuku Plus to start the desktop." in readiness.problems)
+        assertEquals(listOf(status), ReadinessCheck.setupProblems(ReadinessCheck.compute(inputs.copy(privilegedAvailable = true))))
         assertNull(ReadinessCheck.unattendedProblem(TargetDecision(null, false, "No screen"), inputs))
 
         val tools = ToolRegistry.default().forAgent(ToolRegistry.Availability(desktop = true, screen = false))

@@ -1,5 +1,6 @@
 package com.eggman.backstage.agent
 
+import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.agent.api.Answers
 
 import com.eggman.backstage.agent.api.Readiness
@@ -43,12 +44,14 @@ object ReadinessCheck {
                 )
             }
             if (i.accessibilityEnabled && i.accessibilityGaps.isNotEmpty()) {
-                add("The accessibility service is missing what the agent needs (${i.accessibilityGaps.joinToString()}); switch it off and on again in Settings → Accessibility after updating ${i.appLabel}.")
+                val service = if (PLAY_DISTRIBUTION) "Backstage-play-agent" else i.appLabel
+                add("The accessibility service is missing what the agent needs (${i.accessibilityGaps.joinToString()}); switch it off and on again in Settings → Accessibility after updating $service.")
             }
             if (!i.screenOn) add(SCREEN_OFF)
             else if (!i.unlocked) add(DEVICE_LOCKED)
             if (i.hostPresent && !i.privilegedAvailable && !i.desktopActive) {
-                add("Background desktop unavailable: connect Dextop's wireless debugging (or Shizuku) so tasks can run on the desktop. Phone-screen control still works.")
+                add(if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
+                    else "Background desktop unavailable: connect Dextop's wireless debugging (or Shizuku) so tasks can run on the desktop. Phone-screen control still works.")
             }
             if (i.hostPresent && i.desktopActive && !i.directDisplay) {
                 add("The desktop runs in overlay-display mode, which the agent cannot read; restart the desktop from ${i.appLabel} to use the direct display.")

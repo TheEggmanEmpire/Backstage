@@ -161,7 +161,10 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         if (geo == null) {
             if (SessionStop.autoStartBlocked()) throw IllegalStateException(SessionStop.BLOCKED)
             if (!settings.autoStartDesktop) throw IllegalStateException("The desktop is not running and auto-start is off. Start it on the Desktop tab first.")
-            if (!privileged()) throw IllegalStateException("The desktop cannot start without Dextop's wireless debugging (or Shizuku) connection.")
+            check(privileged()) {
+                if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
+                else "The desktop cannot start without Dextop's wireless debugging (or Shizuku) connection."
+            }
             geo = host.startDesktop(DesktopLockGate.startPresentation(locked, settings.desktopPresentation))
                 ?: throw IllegalStateException("The desktop did not start in time.")
             // Dextop may rewrite the accessibility list while starting; make sure its service is back and sees the display.
@@ -181,6 +184,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
     }
 
     private suspend fun waitForDisplay(displayId: Int, timeoutMs: Long = 4_000) {
+        if (PLAY_DISTRIBUTION && AgentAccessibility.instance == null) return
         val until = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < until) {
             val s = AgentAccessibility.instance

@@ -190,9 +190,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
                 com.eggman.backstage.entry.AgentAccess.controller(), this,
             )
         }
-        // The app's ONE accessibility service: MirrorService also serves the agent (patches/0001 hands over its
-        // connection, every event and its disconnection; the library's AccessibilityBridge does the rest).
         if (BuildConfig.DISTRIBUTION_CHANNEL == "github") BackstageAccessibilityClient.register(context)
+        if (BuildConfig.DISTRIBUTION_CHANNEL == "play") MirrorService.Backstage.desktopInput = BackstageDesktopInput
         DesktopHosts.current = this
     }
 
@@ -620,8 +619,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
 
     override fun typingRefusal(text: String): String? = DesktopTyping.refusal(text)
 
-    override fun desktopAccessibilityComponent(): String? =
-        appContext?.let { android.content.ComponentName(it, MirrorService::class.java).flattenToString() }
+    override fun desktopAccessibilityComponent(): String? = if (BuildConfig.DISTRIBUTION_CHANNEL == "play") null
+        else appContext?.let { android.content.ComponentName(it, MirrorService::class.java).flattenToString() }
 
     /** The running desktop is accepted with OWN_DISPLAY_GROUP and ALWAYS_UNLOCKED. */
     override fun desktopRunsWhileLocked(): Boolean = MirrorService.Backstage.desktopRunsWhileLocked()

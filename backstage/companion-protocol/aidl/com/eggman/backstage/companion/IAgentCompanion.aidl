@@ -3,6 +3,8 @@ import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.view.accessibility.AccessibilityWindowInfo;
 import com.eggman.backstage.companion.IAgentCallback;
+import com.eggman.backstage.companion.IDesktopInputCallback;
+import com.eggman.backstage.companion.DesktopInputWindow;
 
 interface IAgentCompanion {
     int protocolVersion();
@@ -24,4 +26,9 @@ interface IAgentCompanion {
     Bundle privilegedRequest(in Bundle request);
     boolean updateAccessibilitySettings(in Bundle settings);
     Bundle ompRequest(in Bundle request);
+    boolean startDesktopInput(IDesktopInputCallback callback);
+    void stopDesktopInput(IDesktopInputCallback callback);
+    void setDesktopMouseEnabled(IDesktopInputCallback callback, boolean enabled);
+    List<DesktopInputWindow> desktopInputWindows(IDesktopInputCallback callback, int displayId);
+    boolean desktopInputGlobalAction(IDesktopInputCallback callback, int action);
 }

@@ -10,6 +10,7 @@ object CompanionProtocol {
     const val CAP_ACCESSIBILITY_SETTINGS = 8
     const val CAP_OMP = 16
     const val CAP_SKILL_SCRIPTS = 32
+    const val CAP_DESKTOP_INPUT = 64
     const val MAX_SKILL_ARCHIVE_BYTES = 48 * 1024
     const val MAX_SKILL_UNPACKED_BYTES = 1024 * 1024
 

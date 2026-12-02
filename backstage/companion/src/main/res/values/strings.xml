@@ -5,11 +5,15 @@
     <string name="companion_screen_control_enabled">✓ Enabled</string>
     <string name="companion_screen_control_disabled">Off</string>
     <string name="companion_confirmation_needed">Open Backstage-play-agent to confirm</string>
-    <string name="accessibility_description">Screen and notification access for tasks you request in Backstage-play.</string>
-    <string name="companion_consent_message">Backstage-play-agent uses Accessibility to read screens, take screenshots, read notifications and perform taps, typing and gestures for tasks you request. It shares this data with the matching, same-signed Backstage-play app, which may send it to your AI provider for processing. Access continues while the service is enabled. Turn it off in Accessibility settings or revoke consent here.</string>
+    <string name="accessibility_description">Screen and notification access for tasks you request. Optional desktop input, window layout and navigation.</string>
+    <string name="companion_consent_message">Backstage-play-agent uses Accessibility to read screens, take screenshots, read notifications and perform taps, typing and gestures for tasks you request. It shares this data with the matching, same-signed Backstage-play app, which may send it to your AI provider for processing. Access continues while the service is enabled. Turn it off in Accessibility settings or revoke consent here. Desktop input requires separate consent.</string>
     <string name="companion_consent_allow">Agree and continue</string>
     <string name="companion_consent_decline">Cancel</string>
     <string name="companion_revoke">Revoke screen control consent</string>
+    <string name="companion_desktop_input_title">Desktop input and navigation</string>
+    <string name="companion_desktop_input_enable">Allow desktop input and navigation</string>
+    <string name="companion_desktop_input_disable">Turn off desktop input and navigation</string>
+    <string name="companion_desktop_input_consent">During a Backstage desktop session, Backstage-play-agent uses Accessibility to receive physical keyboard input, including typed keys, and mouse input when the desktop uses it. It shares input and window layout information, such as display IDs, window types and bounds, with Backstage-play on this device. It can also perform Back and Home actions. You can turn off this access here or disable the service in Android Accessibility settings.</string>
     <string name="companion_accessibility_step_one">1. Open Accessibility and tap Backstage-play-agent once.</string>
     <string name="companion_accessibility_step_two">2. Open app details, tap ⋮ and choose Allow restricted settings.</string>
     <string name="companion_accessibility_step_three">3. Open Accessibility again and switch on Backstage-play-agent.</string>

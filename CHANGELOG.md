@@ -3,6 +3,7 @@
 ## 1.0.7
 
 - Google Play build: no "All files access" permission. Linux sees only the folders you pick.
+- The Google Play desktop starts with Stellar or Shizuku Plus. Full-screen and floating views use the Display over other apps permission. Backstage-play-agent can relay physical keyboard and mouse input, window layout and Back and Home actions with separate consent.
 
 ## 1.0.6
 

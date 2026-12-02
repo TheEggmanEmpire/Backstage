@@ -100,8 +100,15 @@ internal object SettingsSearch {
         desktop("Keep the desktop running while locked", "Keep tasks and desktop apps awake while the phone is locked.", "dex lockscreen awake background automation")
         desktop("Locked mode", "Desktop lock diagnostics, Restart the desktop now or Allow waking the desktop.", "lockscreen wake permission repair display")
         desktop("Desktop focus", "Own or Shared keyboard focus, applied the next time the desktop starts.", "keyboard typing dex input quiet")
-        if (!PLAY_DISTRIBUTION) modules("Consent to accessibility use", "Allow or withdraw Backstage accessibility consent.", "service permission disclosure privacy access")
-        entry(SettingsGroup.ACCESSIBILITY, "Turn the service back on automatically", "Re-enable accessibility when the desktop resets the list.", "service restart accessibility stellar shizuku debugging", CompanionSetting.ACCESSIBILITY)
+        if (PLAY_DISTRIBUTION) {
+            modules("Backstage-play-agent", "Set up optional desktop input, window layout, navigation and agent screen control.",
+                "companion accessibility desktop keyboard mouse screen consent permission")
+        } else {
+            modules("Consent to accessibility use", "Allow or withdraw Backstage accessibility consent.", "service permission disclosure privacy access")
+        }
+        entry(SettingsGroup.ACCESSIBILITY, "Turn the service back on automatically",
+            if (PLAY_DISTRIBUTION) "Restore the companion's accessibility service." else "Re-enable accessibility when the desktop resets the list.",
+            "service restart accessibility stellar shizuku debugging", CompanionSetting.ACCESSIBILITY)
         entry(SettingsGroup.ACCESSIBILITY, "Pause while a detector app is in front", "Temporarily switch accessibility off for detector apps.", "service detection accessibility warning banking", CompanionSetting.ACCESSIBILITY)
         entry(SettingsGroup.ACCESSIBILITY, "Re-check seconds", "Detector pause re-check interval.", "poll delay accessibility detection", CompanionSetting.ACCESSIBILITY)
         entry(SettingsGroup.ACCESSIBILITY, "Detector packages", "Package names, colon- or comma-separated.", "app detection accessibility banking", CompanionSetting.ACCESSIBILITY)

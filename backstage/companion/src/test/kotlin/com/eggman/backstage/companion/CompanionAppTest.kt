@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import androidx.appcompat.app.AlertDialog
 import com.eggman.backstage.a11y.companion.CompanionProtocol
@@ -43,6 +45,17 @@ class CompanionAppTest {
         } finally { service.destroy() }
     }
 
+    @Test fun screenAccessDoesNotGrantDesktopInput() {
+        CompanionRuntime.setConsent(app, true)
+        assertFalse(CompanionRuntime.desktopInputConsent(app))
+        assertTrue(CompanionRuntime.setDesktopInputConsent(app, true))
+        assertTrue(CompanionRuntime.desktopInputConsent(app))
+        CompanionRuntime.setConsent(app, false)
+        assertFalse(CompanionRuntime.setDesktopInputConsent(app, true))
+        CompanionRuntime.setConsent(app, true)
+        assertFalse(CompanionRuntime.desktopInputConsent(app))
+    }
+
     @Test fun everyBinderMethodRejectsAnUnapprovedCallerIncludingAForwardedBinder() {
         val service = Robolectric.buildService(CompanionService::class.java).create()
         try {
@@ -52,6 +65,11 @@ class CompanionAppTest {
                 override fun onEvent(event: CompanionEvent?) = Unit
                 override fun onGestureResult(requestId: Long, completed: Boolean) = Unit
             }
+            val desktop = object : IDesktopInputCallback.Stub() {
+                override fun onKey(event: KeyEvent?, deadlineUptimeMs: Long) = false
+                override fun onMotion(event: MotionEvent?) = Unit
+                override fun onWindowsChanged(displayId: Int) = Unit
+            }
             val calls: List<() -> Any?> = listOf(
                 { endpoint.protocolVersion() }, { endpoint.status() }, { endpoint.subscribe(callback) },
                 { endpoint.unsubscribe(callback) }, { endpoint.capabilityGaps() }, { endpoint.trackedDisplays() },
@@ -59,6 +77,9 @@ class CompanionAppTest {
                 { endpoint.nodeAction(0, CompanionProtocol.SET_TEXT, 0, "secret") },
                 { endpoint.imeEnter(0) }, { endpoint.globalAction(1) }, { endpoint.gesture(1, 0, floatArrayOf(0f, 1f, 1f), 60) },
                 { endpoint.metadata() }, { endpoint.privilegedRequest(Bundle()) },
+                { endpoint.startDesktopInput(desktop) }, { endpoint.stopDesktopInput(desktop) },
+                { endpoint.setDesktopMouseEnabled(desktop, true) }, { endpoint.desktopInputWindows(desktop, 0) },
+                { endpoint.desktopInputGlobalAction(desktop, 1) },
             )
             calls.forEachIndexed { index, call ->
                 val failure = runCatching { call() }.exceptionOrNull()
@@ -136,6 +157,29 @@ class CompanionAppTest {
             val intent = shadowOf(activity).nextStartedActivity
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, intent.action)
             assertEquals("package:${activity.packageName}", intent.dataString)
+        }
+    }
+
+    @Test fun desktopInputCanBeGrantedAndRevokedSeparatelyFromScreenControl() {
+        Robolectric.buildActivity(CompanionActivity::class.java).setup().use { controller ->
+            val activity = controller.get()
+            val desktopInput = activity.findViewById<TextView>(R.id.companion_desktop_input)
+            assertEquals(View.GONE, desktopInput.visibility)
+
+            CompanionRuntime.setConsent(activity, true)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(activity.getString(R.string.companion_desktop_input_enable), desktopInput.text)
+            desktopInput.performClick()
+            assertFalse(CompanionRuntime.desktopInputConsent(activity))
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue(CompanionRuntime.desktopInputConsent(activity))
+
+            assertEquals(activity.getString(R.string.companion_desktop_input_disable), desktopInput.text)
+            desktopInput.performClick()
+            assertFalse(CompanionRuntime.desktopInputConsent(activity))
+            assertTrue(CompanionRuntime.consent(activity))
         }
     }
 }

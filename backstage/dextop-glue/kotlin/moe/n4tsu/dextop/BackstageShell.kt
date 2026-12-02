@@ -137,13 +137,13 @@ internal object BackstageShell {
                         (call.argument<Number>("x") ?: 0).toFloat(), (call.argument<Number>("y") ?: 0).toFloat()))
                     "start" -> result.success(SettingsStores.get(activity).onboardingDone && start(call.argument<String>("presentation")))
                     "desktopStartPrerequisite", "openDesktopManager", "openDesktopManagerDownload",
-                    "openDesktopAccessibility", "startPlayDesktop" -> {
+                    "openDesktopOverlaySettings", "startPlayDesktop" -> {
                         if (BuildConfig.DISTRIBUTION_CHANNEL != "play" || !session.phoneUi) result.notImplemented()
                         else when (call.method) {
-                            "desktopStartPrerequisite" -> result.success(PlayDesktopStart.prerequisite(activity))
+                            "desktopStartPrerequisite" -> result.success(PlayDesktopStart.prerequisite(activity, call.argument<Boolean>("requiresOverlay") == true))
                             "openDesktopManager" -> result.success(PlayDesktopStart.openManager(activity))
                             "openDesktopManagerDownload" -> result.success(PlayDesktopStart.openDownload(activity, call.argument<String>("manager")))
-                            "openDesktopAccessibility" -> result.success(PlayDesktopStart.openAccessibility(activity))
+                            "openDesktopOverlaySettings" -> result.success(PlayDesktopStart.openOverlaySettings(activity))
                             else -> PlayDesktopStart.launch(call.argument<String>("presentation"), result)
                         }
                     }

@@ -47,6 +47,9 @@ fun PlayPermissionChecklist(modifier: Modifier = Modifier) {
     val items = remember(probe) {
         PermissionChecklist.build(probe).filterNot {
             it.id in setOf(ItemId.ACCESSIBILITY, ItemId.SMS, ItemId.PROVIDER, ItemId.PRIVILEGED)
+        }.map { item ->
+            if (item.id == ItemId.OVERLAY) item.copy(why = "Allows desktop pop-outs and the floating agent bubble.")
+            else item
         }
     }
 

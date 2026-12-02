@@ -1,0 +1,18 @@
+<resources>
+    <string name="play_onboarding_companion_step">デスクトップ入力とエージェントツール（任意）</string>
+    <string name="play_companion_description">デスクトップは Stellar または Shizuku Plus で起動します。物理キーボードとマウスの入力、ウィンドウ配置、端末のナビゲーション、画面操作やシェルコマンドなどのエージェント機能を利用するには、Backstage-play-agent を追加してください。</string>
+    <string name="play_onboarding_companion_title">Backstage-play-agent</string>
+    <string name="play_companion_resolving_download">エージェントのダウンロード先を検索中…</string>
+    <string name="play_companion_not_installed">未インストール</string>
+    <string name="play_companion_not_enabled">インストール済み、画面操作は無効</string>
+    <string name="play_companion_confirmation_needed">Backstage-play-agent を開いて確認してください</string>
+    <string name="play_companion_connected">接続済み</string>
+    <string name="play_companion_update_needed">Backstage-play-agent の更新が必要です</string>
+    <string name="play_companion_update_available">Backstage-play-agent の更新があります</string>
+    <string name="play_companion_connecting">接続中</string>
+    <string name="play_companion_disconnected">未接続</string>
+    <string name="play_companion_permission_missing">接続権限がありません。対応するリリースのアプリを両方インストールしてください。</string>
+    <string name="play_onboarding_companion_get">Backstage-play-agent を入手</string>
+    <string name="play_onboarding_companion_open">Backstage-play-agent を開く</string>
+    <string name="play_onboarding_companion_bad_signer">署名証明書が一致しません。対応するリリースをインストールしてください。</string>
+</resources>

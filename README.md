@@ -106,7 +106,7 @@ Android 13+, arm64.
 | APK | What it is |
 |---|---|
 | `backstage-<version>-arm64-v8a-release.apk` | **All-in-one.** Desktop and the full agent in one app. Use this one unless you need the Play build. |
-| `backstage-play-<version>-arm64-v8a-release.apk` | **Play build.** Needs the companion app **Backstage-play-agent** (`backstage-play-agent-<version>-release.apk`) installed to work: the agent's screen control, shell and app installs run in the companion. Its setup links straight to the companion download. The companion updates itself from this repository's releases. |
+| `backstage-play-<version>-arm64-v8a-release.apk` | **Play build.** The desktop starts with Stellar or Shizuku Plus. Full-screen and floating views use Android’s Display over other apps permission. The optional **Backstage-play-agent** companion (`backstage-play-agent-<version>-release.apk`) provides physical keyboard and mouse input, window layout, global navigation, and agent tools such as screen control, shell commands, app installs, skill scripts and OMP. Setup links to the companion download. The companion checks this repository's releases for updates. |
 
 ## Compatibility
 

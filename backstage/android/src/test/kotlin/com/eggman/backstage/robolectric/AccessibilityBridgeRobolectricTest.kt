@@ -128,12 +128,15 @@ class AccessibilityBridgeRobolectricTest {
         assertEquals(listOf("gestures", "screenshots", "view ids", "accessibility tool"), AccessibilityBridge.missingCapabilities(upstream))
     }
 
-    @Test fun theOneComponentToEnableIsTheHostsAndWithoutAHostThereIsNone() = runBlocking {
+    @Test fun localComponentRequiresTheGithubHost() = runBlocking {
         assertNull(AccessibilityBridge.hostComponent())
         assertNull(AccessibilityAutoEnable.component(app))
         val outcome = AccessibilityAutoEnable.ensure(app)
         assertTrue(outcome is AccessibilityEnabler.Outcome.Failed)
-        assertEquals(AccessibilityEnabler.NO_HOST, (outcome as AccessibilityEnabler.Outcome.Failed).reason)
+        val play = com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
+        val reason = (outcome as AccessibilityEnabler.Outcome.Failed).reason
+        if (play) assertTrue(reason.contains("Backstage-play-agent"))
+        else assertEquals(AccessibilityEnabler.NO_HOST, reason)
         DesktopHosts.current = object : com.eggman.backstage.host.DesktopHost by FakeDesktopHost(), DesktopHostExtras {
             override fun setMiniStatus(text: String?) = Unit
             override fun setMiniShape(shape: String): Boolean = true
@@ -141,7 +144,8 @@ class AccessibilityBridgeRobolectricTest {
             override fun usePrivilegeProvider(provider: String): Boolean = false
             override fun desktopAccessibilityComponent(): String = "${app.packageName}/moe.n4tsu.dextop.MirrorService"
         }
-        assertEquals("${app.packageName}/moe.n4tsu.dextop.MirrorService", AccessibilityAutoEnable.component(app))
+        val localComponent = "${app.packageName}/moe.n4tsu.dextop.MirrorService".takeUnless { play }
+        assertEquals(localComponent, AccessibilityAutoEnable.component(app))
         assertEquals("${app.packageName}/${AccessibilityBridge.RETIRED_AGENT_SERVICE}", AccessibilityAutoEnable.retiredComponent(app))
     }
 

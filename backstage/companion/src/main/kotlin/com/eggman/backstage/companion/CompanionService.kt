@@ -1,13 +1,20 @@
 package com.eggman.backstage.companion
 
+import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Service
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Binder
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import com.eggman.backstage.a11y.LocalAccessibilityBackend
@@ -31,7 +38,19 @@ import java.util.concurrent.Semaphore
 class CompanionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sessions = ConcurrentHashMap<Int, Session>()
+    private val desktopLock = Any()
+    private val desktopHandler = Handler(Looper.getMainLooper())
+    private val desktopKeyDecision = DesktopKeyDecision(SystemClock::uptimeMillis)
+    @Volatile private var desktopInput: DesktopSubscription? = null
+    private var desktopService: AgentAccessibilityService? = null
+    private val syncDesktopHooks = Runnable {
+        val service = CompanionRuntime.backend?.service as? AgentAccessibilityService
+        if (desktopService !== service) desktopService?.configureDesktopInput(null)
+        desktopService = service
+        service?.configureDesktopInput(desktopInput?.takeIf { it.canSend() })
+    }
     private val changed: () -> Unit = {
+        syncDesktopInput()
         sessions.values.forEach { session ->
             session.handles.clear()
             session.send { onStateChanged(CompanionRuntime.status(this@CompanionService)) }
@@ -50,6 +69,22 @@ class CompanionService : Service() {
     private fun backend(): LocalAccessibilityBackend? =
         if (!CompanionRuntime.protectCompanionUi && CompanionRuntime.status(this) == CompanionProtocol.READY) CompanionRuntime.backend else null
 
+    private fun desktopInputAvailable() = CompanionRuntime.backend != null && CompanionRuntime.desktopInputConsent(this)
+
+    private fun syncDesktopInput() {
+        desktopHandler.removeCallbacks(syncDesktopHooks)
+        desktopHandler.post(syncDesktopHooks)
+    }
+
+    private fun removeDesktopInput(subscription: DesktopSubscription) {
+        synchronized(desktopLock) {
+            if (desktopInput !== subscription) return
+            desktopInput = null
+        }
+        subscription.unlink()
+        syncDesktopInput()
+    }
+
     private val endpoint = object : IAgentCompanion.Stub() {
         override fun protocolVersion(): Int { caller(); return CompanionProtocol.VERSION }
         override fun metadata(): Bundle {
@@ -58,6 +93,7 @@ class CompanionService : Service() {
             try {
                 val context = this@CompanionService
                 val screen = if (backend() != null) CompanionProtocol.CAP_SCREEN else 0
+                val desktop = if (desktopInputAvailable()) CompanionProtocol.CAP_DESKTOP_INPUT else 0
                 val accessibility = if (CompanionRuntime.consent(context) && CompanionPrivilege.canUseShell()) {
                     CompanionProtocol.CAP_ACCESSIBILITY_SETTINGS
                 } else 0
@@ -65,7 +101,7 @@ class CompanionService : Service() {
                     putLong("versionCode", BuildConfig.VERSION_CODE.toLong())
                     putInt("protocolVersion", CompanionProtocol.VERSION)
                     putInt(
-                        "capabilities", screen or accessibility or CompanionPrivilege.capabilities(context) or
+                        "capabilities", screen or desktop or accessibility or CompanionPrivilege.capabilities(context) or
                             CompanionOmpRuntime.capabilities(context),
                     )
                     putBoolean("updateAvailable", CompanionUpdates.available(context))
@@ -218,6 +254,91 @@ class CompanionService : Service() {
                 } finally { session.gesturePermit.release() }
             }
         }
+
+        override fun startDesktopInput(callback: IDesktopInputCallback): Boolean {
+            val owner = session()
+            if (!desktopInputAvailable()) return false
+            val subscription = DesktopSubscription(owner, callback)
+            val binder = callback.asBinder()
+            try {
+                binder.linkToDeath(subscription.death, 0)
+            } catch (_: android.os.RemoteException) {
+                return false
+            }
+            val previous = synchronized(desktopLock) {
+                if (!owner.active || !binder.isBinderAlive || !desktopInputAvailable()) {
+                    subscription.unlink()
+                    return false
+                }
+                desktopInput.also { desktopInput = subscription }
+            }
+            previous?.unlink()
+            syncDesktopInput()
+            return true
+        }
+
+        override fun stopDesktopInput(callback: IDesktopInputCallback) {
+            desktopSubscription(session(), callback)?.let(::removeDesktopInput)
+        }
+
+        override fun setDesktopMouseEnabled(callback: IDesktopInputCallback, enabled: Boolean) {
+            val subscription = desktopSubscription(session(), callback) ?: return
+            subscription.mouseEnabled = enabled
+            syncDesktopInput()
+        }
+
+        override fun desktopInputWindows(callback: IDesktopInputCallback, displayId: Int): List<DesktopInputWindow> {
+            val subscription = desktopSubscription(session(), callback) ?: return emptyList()
+            if (displayId < 0 || !subscription.canSend()) return emptyList()
+            val windows = backend()?.windowsOn(displayId).orEmpty().asSequence()
+                .filter { it.displayId == displayId }.take(128).map { window ->
+                    DesktopInputWindow().apply {
+                        type = window.type
+                        bounds = Rect().also(window::getBoundsInScreen)
+                    }
+                }.toList()
+            return windows.takeIf { subscription.canSend() }.orEmpty()
+        }
+
+        override fun desktopInputGlobalAction(callback: IDesktopInputCallback, action: Int): Boolean {
+            val subscription = desktopSubscription(session(), callback) ?: return false
+            if (action != AccessibilityService.GLOBAL_ACTION_BACK && action != AccessibilityService.GLOBAL_ACTION_HOME) return false
+            return subscription.canSend() && backend()?.global(action) == true
+        }
+    }
+
+    private fun desktopSubscription(owner: Session, callback: IDesktopInputCallback): DesktopSubscription? =
+        desktopInput?.takeIf { it.owner === owner && it.callback.asBinder() == callback.asBinder() }
+
+    private inner class DesktopSubscription(val owner: Session, val callback: IDesktopInputCallback) : DesktopInputCallbacks {
+        @Volatile override var mouseEnabled = false
+        val death = IBinder.DeathRecipient { removeDesktopInput(this) }
+
+        fun canSend(): Boolean = desktopInput === this && owner.active &&
+            !CompanionRuntime.protectCompanionUi && desktopInputAvailable()
+
+        fun unlink() {
+            runCatching { callback.asBinder().unlinkToDeath(death, 0) }
+        }
+
+        override fun key(event: KeyEvent): Boolean {
+            if (!canSend()) return false
+            val deadline = SystemClock.uptimeMillis() + DESKTOP_KEY_DECISION_MS
+            val callbackDeadline = deadline - DESKTOP_KEY_REPLY_MARGIN_MS
+            val copy = KeyEvent(event)
+            return desktopKeyDecision.decide(deadline) {
+                canSend() && SystemClock.uptimeMillis() < callbackDeadline &&
+                    runCatching { callback.onKey(copy, callbackDeadline) }.getOrDefault(false)
+            } && canSend()
+        }
+
+        override fun motion(event: MotionEvent) {
+            if (mouseEnabled && canSend()) runCatching { callback.onMotion(event) }
+        }
+
+        override fun windowsChanged(displayId: Int) {
+            if (canSend()) runCatching { callback.onWindowsChanged(displayId) }
+        }
     }
 
     private inner class Session(val uid: Int, val callback: IAgentCallback) {
@@ -241,6 +362,7 @@ class CompanionService : Service() {
         }
         @Synchronized fun close() {
             active = false
+            desktopInput?.takeIf { it.owner === this }?.let(::removeDesktopInput)
             CompanionRuntime.clientDisconnected(this)
             CompanionPrivilege.cancelOwner(this)
             CompanionOmpRuntime.cancelOwner(this)
@@ -255,7 +377,13 @@ class CompanionService : Service() {
         CompanionRuntime.stateListeners -= changed
         CompanionRuntime.eventListeners -= event
         sessions.values.toList().forEach(::remove)
+        desktopKeyDecision.close()
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val DESKTOP_KEY_DECISION_MS = 48L
+        const val DESKTOP_KEY_REPLY_MARGIN_MS = 8L
     }
 }

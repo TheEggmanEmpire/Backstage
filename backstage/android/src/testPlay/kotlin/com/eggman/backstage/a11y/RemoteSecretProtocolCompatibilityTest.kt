@@ -6,6 +6,8 @@ import com.eggman.backstage.a11y.companion.CaptureCodec
 import com.eggman.backstage.a11y.companion.CompanionProtocol
 import com.eggman.backstage.companion.IAgentCallback
 import com.eggman.backstage.companion.IAgentCompanion
+import com.eggman.backstage.companion.IDesktopInputCallback
+import com.eggman.backstage.companion.DesktopInputWindow
 import com.eggman.backstage.exec.*
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.testutil.FakeDesktopHost
@@ -94,6 +96,11 @@ class RemoteSecretProtocolCompatibilityTest {
         override fun ompRequest(request: android.os.Bundle) = android.os.Bundle()
         override fun metadata() = android.os.Bundle()
         override fun privilegedRequest(request: android.os.Bundle) = android.os.Bundle()
+        override fun startDesktopInput(callback: IDesktopInputCallback) = false
+        override fun stopDesktopInput(callback: IDesktopInputCallback) = Unit
+        override fun setDesktopMouseEnabled(callback: IDesktopInputCallback, enabled: Boolean) = Unit
+        override fun desktopInputWindows(callback: IDesktopInputCallback, displayId: Int): List<DesktopInputWindow> = emptyList()
+        override fun desktopInputGlobalAction(callback: IDesktopInputCallback, action: Int) = false
         val actions = mutableListOf<Int>()
         override fun protocolVersion(): Int {
             if (versionUnavailable) throw UnsupportedOperationException("Version unavailable")

@@ -1,0 +1,18 @@
+<resources>
+    <string name="play_onboarding_companion_step">Ввод для рабочего стола и инструменты агента (необязательно)</string>
+    <string name="play_companion_description">Рабочий стол запускается с помощью Stellar или Shizuku Plus. Установите Backstage-play-agent для ввода с физической клавиатуры и мыши, доступа к расположению окон, системной навигации и работы инструментов агента, например управления экраном и выполнения команд оболочки.</string>
+    <string name="play_onboarding_companion_title">Backstage-play-agent</string>
+    <string name="play_companion_resolving_download">Поиск ссылки для скачивания агента…</string>
+    <string name="play_companion_not_installed">Не установлено</string>
+    <string name="play_companion_not_enabled">Установлено, управление экраном отключено</string>
+    <string name="play_companion_confirmation_needed">Откройте Backstage-play-agent для подтверждения</string>
+    <string name="play_companion_connected">Подключено</string>
+    <string name="play_companion_update_needed">Требуется обновление Backstage-play-agent</string>
+    <string name="play_companion_update_available">Доступно обновление Backstage-play-agent</string>
+    <string name="play_companion_connecting">Подключение</string>
+    <string name="play_companion_disconnected">Отключено</string>
+    <string name="play_companion_permission_missing">Нет разрешения на подключение. Установите соответствующие версии обоих приложений.</string>
+    <string name="play_onboarding_companion_get">Скачать Backstage-play-agent</string>
+    <string name="play_onboarding_companion_open">Открыть Backstage-play-agent</string>
+    <string name="play_onboarding_companion_bad_signer">Сертификаты подписи не совпадают. Установите соответствующую версию.</string>
+</resources>

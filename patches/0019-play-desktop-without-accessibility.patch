@@ -1,0 +1,1226 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 13:50:00 +0000
+Subject: [PATCH] play-desktop-without-accessibility
+
+---
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
+index 6bd63335d020e4ede881104c28082d1d23b5c770..bacd33f72f93b8cb610ea8fddc2eddcc625343a9 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
+@@ -54,19 +54,20 @@ internal class DeviceDiagnostics(private val context: Context) {
+         } else {
+             "shizuku"
+         }
+-        val managerEnabled = context.getSystemService(AccessibilityManager::class.java)
+-            .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+-            .any { it.resolveInfo.serviceInfo.packageName == context.packageName }
++        val managerEnabled = !MirrorService.playDistribution &&
++            context.getSystemService(AccessibilityManager::class.java)
++                .getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
++                .any { it.resolveInfo.serviceInfo.packageName == context.packageName }
+         val component = ComponentName(context, MirrorService::class.java).flattenToString()
+         val enabledServices = Settings.Secure.getString(
+             context.contentResolver,
+             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+         ).orEmpty().split(':')
+-        val accessibility = managerEnabled || enabledServices.any {
++        val accessibility = !MirrorService.playDistribution && (managerEnabled || enabledServices.any {
+             ComponentName.unflattenFromString(it)?.let { name ->
+                 name.packageName == context.packageName && name.className == MirrorService::class.java.name
+             } == true || it == component
+-        }
++        })
+         val secureSettings = context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) ==
+             android.content.pm.PackageManager.PERMISSION_GRANTED
+         val embeddedRuntime = DistributionPrivilegeRuntime.available
+@@ -92,9 +93,9 @@ internal class DeviceDiagnostics(private val context: Context) {
+         }.getOrDefault(false)
+         val canManageAccessibility = secureSettings || shizukuGranted || embeddedRuntime
+         val accessibilityCapable = serviceDeclared && (accessibility || canManageAccessibility)
+-        val overlayCapable = accessibilityCapable
++        val overlayCapable = if (MirrorService.playDistribution) Settings.canDrawOverlays(context) else accessibilityCapable
+         val displayCapable = Build.VERSION.SDK_INT >= 29 && canManageAccessibility
+-        val sessionCapable = accessibilityCapable && displayCapable
++        val sessionCapable = (MirrorService.playDistribution || accessibilityCapable) && displayCapable
+         val hasMouse = InputDevice.getDeviceIds().any { id ->
+             InputDevice.getDevice(id)?.sources?.and(InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+         }
+@@ -126,7 +127,7 @@ internal class DeviceDiagnostics(private val context: Context) {
+             "secureSettings" to secureSettings,
+             "accessibility" to accessibilityCapable,
+             "accessibilityEnabled" to accessibility,
+-            "overlayWritable" to overlayCapable,
++            (if (MirrorService.playDistribution) "applicationOverlay" else "overlayWritable") to overlayCapable,
+             "mouse" to hasMouse,
+             "keyboard" to hasKeyboard,
+             "externalDisplayConnected" to externalDisplays.connected,
+@@ -148,7 +149,7 @@ internal class DeviceDiagnostics(private val context: Context) {
+             "embeddedBinderConnected" to embeddedConnected,
+             "embeddedBinderNotifications" to embeddedNotificationsGranted,
+             "sdk" to Build.VERSION.SDK_INT
+-        )
++        ).let { if (MirrorService.playDistribution) it - "accessibility" - "accessibilityEnabled" else it }
+     }
+ 
+     fun metrics(inputMode: String, fps: Double): Map<String, Any> {
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd9c343d61 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+@@ -689,7 +689,10 @@ open class MainActivity : FlutterActivity() {
+                 }
+                 "recovery" -> result.success(SessionJournal(this).snapshot())
+                 "clearRecovery" -> discardRecovery(result)
+-                "openAccessibility" -> openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, result)
++                "openAccessibility" -> {
++                    if (MirrorService.playDistribution) result.notImplemented()
++                    else openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS, result)
++                }
+                 "openWirelessDebugging" -> openWirelessDebuggingSettings(result)
+                 "openWirelessDebuggingSettingsOnly" -> openSystemWirelessDebuggingSettings(result)
+                 "requestEmbeddedNotificationPermission" -> requestEmbeddedNotificationPermission(result)
+@@ -810,7 +813,7 @@ open class MainActivity : FlutterActivity() {
+         val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+         val accessibilityComponent = ComponentName(this, MirrorService::class.java)
+-        val accessibilityEnabled = Settings.Secure.getString(
++        val accessibilityEnabled = !MirrorService.playDistribution && Settings.Secure.getString(
+             contentResolver,
+             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+         ).orEmpty().split(':').any { raw ->
+@@ -1145,10 +1148,6 @@ open class MainActivity : FlutterActivity() {
+                 PhoneRotationController.restoreRecorded(this, PrivilegedAccess(logTag), journal)
+             }.onFailure { Log.e(logTag, "discard recovery rotation restoration failed", it) }
+             journal.restoreSystemSettings()
+-            // Recovery restores Dextop-owned display and system settings only.
+-            // Accessibility is a user-managed permission; removing this app
+-            // from ENABLED_ACCESSIBILITY_SERVICES is especially disruptive on
+-            // Play builds, where the user must enable it again manually.
+             runCatching {
+                 PrivilegedAccess(logTag).execute(
+                     "cmd", "statusbar", "send-disable-flag", "none"
+@@ -1172,7 +1171,7 @@ open class MainActivity : FlutterActivity() {
+ 
+     private fun repairState(): Map<String, Any> {
+         val component = ComponentName(this, MirrorService::class.java)
+-        val enabled = Settings.Secure.getString(
++        val enabled = !MirrorService.playDistribution && Settings.Secure.getString(
+             contentResolver,
+             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+         ).orEmpty().split(':').any {
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
+index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97a6961d5d 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
+@@ -3,6 +3,10 @@ package moe.n4tsu.dextop
+ import android.accessibilityservice.AccessibilityService
+ import android.app.ActivityOptions
+ import android.app.KeyguardManager
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
+ import android.media.AudioManager
+ import android.content.ComponentName
+ import android.content.ClipData
+@@ -13,6 +17,7 @@ import android.content.Intent
+ import android.content.IntentFilter
+ import android.content.BroadcastReceiver
+ import android.content.pm.PackageManager
++import android.content.pm.ServiceInfo
+ import android.graphics.Canvas
+ import android.graphics.Color
+ import android.graphics.Matrix
+@@ -102,6 +107,8 @@ import com.google.android.gms.cast.framework.CastSession
+ import com.google.android.gms.cast.framework.CastContext
+ import com.google.android.gms.cast.framework.SessionManagerListener
+ import java.util.concurrent.Executors
++import java.util.concurrent.FutureTask
++import java.util.concurrent.TimeUnit
+ import java.util.concurrent.ConcurrentHashMap
+ import java.util.concurrent.atomic.AtomicBoolean
+ import java.util.concurrent.atomic.AtomicInteger
+@@ -301,21 +308,37 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+ 
+     private fun backstageProbeMiniObstacles() {
+         if (backstagePresentation != BackstagePresentation.MINI || instance !== this) return
+-        val next = backstageReadMiniObstacles()
++        if (playDistribution) {
++            if (playObstacleQueryRunning) return
++            playObstacleQueryRunning = true
++            backstageWorker.execute {
++                val next = backstageReadMiniObstacles()
++                Handler(mainLooper).post {
++                    playObstacleQueryRunning = false
++                    if (instance === this && backstagePresentation == BackstagePresentation.MINI) {
++                        backstageApplyMiniObstacles(next)
++                    }
++                }
++            }
++        } else {
++            backstageApplyMiniObstacles(backstageReadMiniObstacles())
++        }
++    }
++
++    private var playObstacleQueryRunning = false
++
++    private fun backstageApplyMiniObstacles(next: BackstageMiniObstacles.State) {
+         if (next == backstageMiniObstacles) return
+         backstageMiniObstacles = next
+         backstageShowMiniTile()
+     }
+ 
+-    /** The phone display's keyboard and system UI, from this accessibility service's interactive windows. */
++    /** Interactive windows on the phone display that can obstruct the mini desktop. */
+     private fun backstageReadMiniObstacles(): BackstageMiniObstacles.State {
+-        val windows = runCatching { getWindowsOnAllDisplays().get(Display.DEFAULT_DISPLAY).orEmpty() }.getOrDefault(emptyList())
+-        val boxes = windows.mapNotNull { window ->
+-            runCatching {
+-                val bounds = Rect().also(window::getBoundsInScreen)
+-                BackstageMiniObstacles.Window(window.type, bounds.left, bounds.top, bounds.right, bounds.bottom)
+-            }.getOrNull()
+-        }
++        val boxes = runCatching { desktopWindows(Display.DEFAULT_DISPLAY) }.getOrDefault(emptyList())
++            .map { (type, bounds) ->
++                BackstageMiniObstacles.Window(type, bounds.left, bounds.top, bounds.right, bounds.bottom)
++            }
+         val screenHeight = runCatching { windowManager?.currentWindowMetrics?.bounds?.height() }.getOrNull()
+             ?: resources.displayMetrics.heightPixels
+         return BackstageMiniObstacles.from(boxes, screenHeight, Backstage.miniPanelTop)
+@@ -372,7 +395,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+ 
+     /** onUnbind/onDestroy: no listener may outlive the service; the sink is closed once the service is gone. */
+     private fun backstageReleaseServiceResources(destroyed: Boolean) {
+-        Backstage.accessibilityDisconnected(this)
++        if (!playDistribution) Backstage.accessibilityDisconnected(this)
+         backstageKeyguardWatchGeneration += 1
+         if (backstageDisplayListenerRegistered) {
+             runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(backstageDisplayListener) }
+@@ -469,6 +492,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     }
+ 
+     private fun backstageOnDesktopAttached() {
++        if (playDistribution) syncDesktopMouseCapture()
+         backstagePhoneScreenWasOn = backstagePhoneScreenOn()
+         if (!backstageDisplayListenerRegistered) {
+             runCatching {
+@@ -503,7 +527,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+      */
+     private fun backstageBeginBackgroundStart(): BackstagePresentation? {
+         backstageBackgroundSession = false
+-        if (autoOnlySession || !backstageUseDirectDisplay() || !Backstage.pendingStartIsBackground()) return null
++        if (autoOnlySession || !Backstage.pendingStartIsBackground()) return null
++        if (!backstageUseDirectDisplay() && !(playDistribution && Backstage.pendingStartIsHostless())) return null
+         val target = Backstage.takePendingStartPresentation() ?: return null
+         backstageBackgroundSession = true
+         backstagePhoneFrontTask = null
+@@ -678,6 +703,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     private fun backstageApplyPresentation(next: BackstagePresentation, reason: String): Boolean {
+         val current = backstagePresentation
+         if (next == current) return backstageSessionActive()
++        if (playDistribution && !BackstagePresentationPolicy.hostless(next) && !Settings.canDrawOverlays(this)) return false
+         backstagePresentationBlocker()?.let { blocker ->
+             OperationLog.w(this, "Backstage", "presentation ${current.name} -> ${next.name} refused: $blocker reason=$reason", null)
+             return false
+@@ -696,6 +722,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             backstageRecover(current, next)
+         }.getOrDefault(false)
+         if (applied) {
++            if (playDistribution) syncDesktopMouseCapture()
+             OperationLog.i(this, "Backstage", "presentation ${current.name} -> ${next.name} display=$targetDisplayId reason=$reason")
+         }
+         backstageNotifyListeners()
+@@ -775,7 +802,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val home = backstageInitialTile()
+         backstageMiniHome = home
+         // The user may be typing (a background start): the tile never appears over the keyboard.
+-        backstageMiniObstacles = backstageReadMiniObstacles()
++        backstageMiniObstacles = if (playDistribution) BackstageMiniObstacles.NONE else backstageReadMiniObstacles()
+         val shown = backstageAvoidObstacles(home)
+         val tile = shown ?: home
+         val params = backstageMiniWindowParams(tile, hidden = shown == null)
+@@ -990,7 +1017,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     private fun backstageCursorWindowParams() = WindowManager.LayoutParams(
+         -1,
+         -1,
+-        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++        overlayWindowType,
+         WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+@@ -1014,7 +1041,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val params = backstageMiniParams ?: WindowManager.LayoutParams(
+             tile.width,
+             tile.height,
+-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            overlayWindowType,
+             // NOT_FOCUSABLE implies NOT_TOUCH_MODAL: touches outside the tile reach the phone.
+             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+@@ -1986,6 +2013,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             pendingStartPresentation.also { pendingStartPresentation = null }
+ 
+         /** The next session is requested for background work (MINI/HIDDEN): see BackstageDisplayFlags.ladder. */
++        internal fun pendingStartIsHostless(): Boolean =
++            pendingStartPresentation?.let(BackstagePresentationPolicy::hostless) == true
++
+         internal fun pendingStartIsBackground(): Boolean =
+             pendingStartPresentation.let { it != null && it != BackstagePresentation.FULL }
+ 
+@@ -2017,6 +2047,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             fun onDisconnected(service: AccessibilityService)
+         }
+ 
++        interface DesktopInput {
++            fun attach(
++                context: Context,
++                onKey: (KeyEvent, Long) -> Boolean,
++                onMotion: (MotionEvent) -> Unit,
++                onWindowsChanged: (Int) -> Unit,
++            ): AutoCloseable
++            fun windows(displayId: Int): List<Pair<Int, Rect>>
++            fun globalAction(action: Int): Boolean
++            fun setMouseEnabled(enabled: Boolean)
++        }
++
++        @Volatile var desktopInput: DesktopInput? = null
++
+         @Volatile internal var accessibilityClient: AccessibilityClient? = null
+             private set
+ 
+@@ -2112,7 +2156,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 }
+                 if (!requested) latch.countDown()
+             }
+-            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
++            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+             return result.get()
+         }
+ 
+@@ -2249,6 +2293,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         private const val STATUS_BAR_INTERFACE = "com.android.internal.statusbar.IStatusBarService"
+         private const val PHONE_NAVIGATION_DISABLE_FLAGS =
+             0x00200000 or 0x00400000 or 0x01000000
++        internal val playDistribution = BuildConfig.DISTRIBUTION_CHANNEL == "play"
++        internal val overlayWindowType = if (playDistribution) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
++            else WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
++        private const val DESKTOP_NOTIFICATION_CHANNEL = "backstage_desktop"
++        private const val DESKTOP_NOTIFICATION_ID = 4171
++        private const val ACTION_STOP_DESKTOP = "moe.n4tsu.dextop.action.STOP_DESKTOP"
+         private var instance: MirrorService? = null
+         private var pending: Config? = null
+         private var pendingAutoSurface: Surface? = null
+@@ -2275,7 +2325,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 return
+             }
+             val running = instance
+-            if (running?.stopping == true) {
++            if (running?.stopping == true || running?.playStopRequested == true) {
+                 completion(Result.failure(IllegalStateException("Dextop is still finishing its previous session")))
+                 return
+             }
+@@ -2311,6 +2361,29 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 }
+                 return
+             }
++            if (playDistribution) {
++                val requested = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
++                if (pending != null) {
++                    completion(Result.failure(IllegalStateException("The desktop is already starting.")))
++                    return
++                }
++                if (!Backstage.pendingStartIsHostless() && !Settings.canDrawOverlays(context)) {
++                    completion(Result.failure(IllegalStateException(context.getString(R.string.backstage_overlay_permission))))
++                    return
++                }
++                pending = requested
++                pendingStartResult = completion
++                if (running != null) {
++                    running.startPlaySession(requested)
++                } else {
++                    runCatching { context.startForegroundService(Intent(context, MirrorService::class.java)) }
++                        .onFailure {
++                            pending = null
++                            completeStart(Result.failure(it))
++                        }
++                }
++                return
++            }
+             val component = ComponentName(context, MirrorService::class.java).flattenToString()
+             val current = Settings.Secure.getString(
+                 context.contentResolver,
+@@ -2360,24 +2433,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 }
+                 return
+             }
+-            if (!enabled) {
+-                completion(Result.failure(IllegalStateException(
+-                    "Enable Dextop in Android Accessibility settings before starting"
+-                )))
+-                return
+-            }
+-            val connected = instance
+-            if (connected == null) {
+-                completion(Result.failure(IllegalStateException(
+-                    "Dextop Accessibility is enabled but not connected. Open Accessibility settings and reconnect Dextop"
+-                )))
+-                return
+-            }
+-            pendingStartResult?.invoke(Result.failure(IllegalStateException("A Dextop start is already in progress")))
+-            pendingStartResult = completion
+-            pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
+-            pendingAutoSurface = autoSurface?.takeIf { autoOnly }
+-            connected.start(pending!!)
+         }
+ 
+         private fun completeStart(value: Result<Map<String, Any>>) {
+@@ -2550,7 +2605,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         fun showLaptopDemo(context: Context) {
+             pendingDemo = true
+             pendingLaptopDemo = true
+-            instance?.showDemoWindow()
++            showPendingDemo(context)
+         }
+ 
+         fun setPendingLaptopPreviewTheme(themeId: String?) {
+@@ -2579,6 +2634,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         fun setOverlayHiddenForSettings(hidden: Boolean) {
+             instance?.root?.post {
+                 instance?.root?.visibility = if (hidden) View.GONE else View.VISIBLE
++                if (playDistribution) instance?.syncDesktopMouseCapture()
+             }
+         }
+ 
+@@ -2769,7 +2825,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         fun measuredFps(): Double = instance?.performanceHud?.fps() ?: 0.0
+ 
+         fun stopActive() {
+-            instance?.stop()
++            val service = instance
++            if (service != null) service.stop()
++            else if (playDistribution) {
++                pending = null
++                completeStart(Result.failure(IllegalStateException("Desktop startup cancelled.")))
++            }
+         }
+ 
+         /** Called by the physical cover-display button activity. */
+@@ -2979,7 +3040,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 "home" -> GLOBAL_ACTION_HOME
+                 else -> return false
+             }
+-            return service.performGlobalAction(globalAction)
++            return if (playDistribution) Backstage.desktopInput?.globalAction(globalAction) == true
++            else service.performGlobalAction(globalAction)
+         }
+ 
+         fun cardexWorkspaces(): String = instance?.workspaceJson()?.toString() ?: "[]"
+@@ -3002,7 +3064,32 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+ 
+         fun showOverlayDemo(context: Context) {
+             pendingDemo = true
+-            instance?.showDemoWindow()
++            showPendingDemo(context)
++        }
++
++            private fun showPendingDemo(context: Context) {
++            if (!playDistribution) {
++                instance?.showDemoWindow()
++                return
++            }
++            if (!Settings.canDrawOverlays(context)) {
++                pendingDemo = false
++                pendingLaptopDemo = false
++                Toast.makeText(context, R.string.backstage_overlay_permission, Toast.LENGTH_LONG).show()
++                return
++            }
++            runCatching {
++                val service = instance
++                if (service == null) context.startForegroundService(Intent(context, MirrorService::class.java))
++                else {
++                    check(!service.playStopRequested)
++                    service.showDemoWindow()
++                }
++            }.onFailure {
++                pendingDemo = false
++                pendingLaptopDemo = false
++                Log.w("BackstageDesktop", "desktop preview could not start", it)
++            }
+         }
+ 
+         fun hideOverlayDemo() {
+@@ -4087,7 +4174,88 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }
+     }
+ 
++    private var playStopRequested = false
++    private var desktopInputRegistration: AutoCloseable? = null
++
++    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        if (!playDistribution) return super.onStartCommand(intent, flags, startId)
++        if (intent?.action == ACTION_STOP_DESKTOP && instance === this) {
++            if (demoMode) hideDemoWindow() else stop()
++            return START_NOT_STICKY
++        }
++        runCatching {
++            promoteDesktopService()
++            if (instance !== this) initializeDesktopService()
++            val config = pending
++            when {
++                config != null -> startPlaySession(config)
++                pendingDemo -> showDemoWindow()
++                !active && !stopping && !demoMode -> stopPlayService()
++                else -> Unit
++            }
++        }.onFailure { error ->
++            pending = null
++            completeStart(Result.failure(error))
++            if (instance === this) stop() else stopPlayService()
++        }
++        return START_NOT_STICKY
++    }
++
++    private fun promoteDesktopService() {
++        getSystemService(NotificationManager::class.java).createNotificationChannel(
++            NotificationChannel(DESKTOP_NOTIFICATION_CHANNEL, getString(R.string.backstage_desktop_service),
++                NotificationManager.IMPORTANCE_LOW),
++        )
++        val stop = PendingIntent.getService(this, 0, Intent(this, MirrorService::class.java)
++            .setAction(ACTION_STOP_DESKTOP), PendingIntent.FLAG_IMMUTABLE)
++        val notification = Notification.Builder(this, DESKTOP_NOTIFICATION_CHANNEL)
++            .setSmallIcon(android.R.drawable.ic_menu_view)
++            .setContentTitle(getString(R.string.backstage_desktop_service))
++            .setOngoing(true)
++            .addAction(Notification.Action.Builder(null, getString(R.string.backstage_stop_desktop), stop).build())
++            .apply {
++                packageManager.getLaunchIntentForPackage(packageName)?.let {
++                    setContentIntent(PendingIntent.getActivity(this@MirrorService, 0, it, PendingIntent.FLAG_IMMUTABLE))
++                }
++            }
++            .build()
++        if (Build.VERSION.SDK_INT >= 34) {
++            startForeground(DESKTOP_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
++        } else {
++            startForeground(DESKTOP_NOTIFICATION_ID, notification)
++        }
++    }
++
++    private fun startPlaySession(config: Config) {
++        hideDemoWindow(stopService = false)
++        runCatching { start(config) }.onFailure { error ->
++            pending = null
++            completeStart(Result.failure(error))
++            stop()
++        }
++        if (active) {
++            if (desktopInputRegistration == null) {
++                desktopInputRegistration = runCatching {
++                    Backstage.desktopInput?.attach(this, ::relayDesktopKey, ::relayDesktopMotion, ::relayDesktopWindowsChanged)
++                }.onFailure { Log.w(logTag, "desktop input relay unavailable", it) }.getOrNull()
++            }
++            syncDesktopMouseCapture()
++        } else if (!stopping && pending == null) {
++            stopPlayService()
++        }
++    }
++
++    private fun stopPlayService() {
++        playStopRequested = true
++        stopForeground(STOP_FOREGROUND_REMOVE)
++        stopSelf()
++    }
++
+     override fun onServiceConnected() {
++        if (!playDistribution) initializeDesktopService()
++    }
++
++    private fun initializeDesktopService() {
+         if (serviceDestroyed) {
+             Log.w(logTag, "Ignoring accessibility connection delivered after service destruction")
+             return
+@@ -4113,8 +4281,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         runCatching { physicalInputRouter.restore() }
+         experimentalMultiTouch = true
+         instance = this
+-        backstageAccessibilityConnected()
+-        windowManager = getSystemService(WindowManager::class.java)
++        if (!playDistribution) backstageAccessibilityConnected()
++        windowManager = if (playDistribution) {
++            val phoneDisplay = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
++                ?: error("The phone display is unavailable.")
++            createDisplayContext(phoneDisplay).createWindowContext(overlayWindowType, null)
++                .getSystemService(WindowManager::class.java)
++        } else {
++            getSystemService(WindowManager::class.java)
++        }
+         inputManager = getSystemService(InputManager::class.java).also {
+             it.registerInputDeviceListener(inputDeviceListener, null)
+         }
+@@ -4142,10 +4317,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             )
+             screenReceiverRegistered = true
+         }
+-        Log.i(logTag, "accessibility connected")
+-        if (pendingDemo) {
++        Log.i(logTag, if (playDistribution) "desktop service initialized" else "accessibility connected")
++        if (!playDistribution && pendingDemo) {
+             showDemoWindow()
+-        } else pending?.let { start(it) } ?: run {
++        } else if (!playDistribution && pending != null) {
++            pending?.let { start(it) }
++        } else if (pending == null) {
+             // Restore only settings owned by an interrupted Dextop transaction.
+             // Never delete an arbitrary overlay configured by the user or another app.
+             if (sessionJournal.snapshot()["transactionOpen"] == true) {
+@@ -4159,7 +4336,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     }
+ 
+     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+-        if (backstageOnAccessibilityEvent(event)) return
++        if (playDistribution || backstageOnAccessibilityEvent(event)) return
+         if (!active || targetDisplayId < 0 || event == null) return
+         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+@@ -4683,24 +4860,21 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }
+     }
+ 
+-    private fun queryImeTouchRegion(displayId: Int): ImeTouchRegion? {
+-        val candidates = mutableListOf<Rect>()
+-        val windows = getWindowsOnAllDisplays().get(displayId).orEmpty()
+-        for (window in windows) {
++    private fun desktopWindows(displayId: Int): List<Pair<Int, Rect>> {
++        if (playDistribution) return Backstage.desktopInput?.windows(displayId).orEmpty()
++        return getWindowsOnAllDisplays().get(displayId).orEmpty().mapNotNull { window ->
+             try {
+-                // The per-display list exposes the currently visible
+-                // interactive windows; AccessibilityWindowInfo has no
+-                // visibility flag.
+-                if (window.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD ||
+-                    window.displayId != displayId
+-                ) continue
+-                val bounds = Rect()
+-                window.getBoundsInScreen(bounds)
+-                if (!bounds.isEmpty) candidates += Rect(bounds)
++                if (window.displayId != displayId) null else window.type to Rect().also(window::getBoundsInScreen)
+             } finally {
+                 window.recycle()
+             }
+         }
++    }
++
++    private fun queryImeTouchRegion(displayId: Int): ImeTouchRegion? {
++        val candidates = desktopWindows(displayId).mapNotNull { (type, bounds) ->
++            bounds.takeIf { type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && !it.isEmpty }
++        }
+         var selected: Rect? = null
+         for (candidate in candidates) {
+             val current = selected
+@@ -4717,6 +4891,67 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }
+     }
+ 
++    private fun relayDesktopKey(event: KeyEvent, deadline: Long): Boolean {
++        val task = FutureTask {
++            instance === this && active && !stopping && !suspendedForLockScreen &&
++                SystemClock.uptimeMillis() < deadline && handleDesktopKey(event)
++        }
++        val handler = Handler(mainLooper)
++        if (!handler.post(task)) return false
++        return try {
++            task.get((deadline - SystemClock.uptimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
++        } catch (_: Exception) {
++            task.cancel(false)
++            handler.removeCallbacks(task)
++            false
++        }
++    }
++
++    private fun relayDesktopMotion(event: MotionEvent) {
++        val posted = Handler(mainLooper).post {
++            try {
++                if (instance !== this || !canCaptureDesktopMouse() || isVirtualMouseEvent(event)) return@post
++                handleDesktopMotion(event)
++                if (event.getAxisValue(MotionEvent.AXIS_RELATIVE_X) != 0f ||
++                    event.getAxisValue(MotionEvent.AXIS_RELATIVE_Y) != 0f
++                ) {
++                    forwardCapturedMouseButtonsAndWheel(event)
++                } else {
++                    surfaceView?.let { forwardMouseEvent(event, it) }
++                }
++            } finally {
++                event.recycle()
++            }
++        }
++        if (!posted) event.recycle()
++    }
++
++    private fun relayDesktopWindowsChanged(displayId: Int) {
++        Handler(mainLooper).post {
++            if (instance !== this || !active || stopping) return@post
++            if (displayId == Display.DEFAULT_DISPLAY) backstageOnWindowsChanged()
++            if (displayId == targetDisplayId) {
++                requestImeRegionProbe("companion_windows")
++                plasmaShell?.onWindowsChanged()
++            }
++        }
++    }
++
++    private fun canCaptureDesktopMouse(): Boolean =
++        active && !stopping && !suspendedForLockScreen && targetDisplayId >= 0 &&
++            !backstageDetached() && routePhysicalMouseToDextop && !isMenuOverlayVisible() &&
++            !virtualMouseInputActive() && root?.isShown == true
++
++    private fun syncDesktopMouseCapture() {
++        Backstage.desktopInput?.setMouseEnabled(canCaptureDesktopMouse())
++    }
++
++    private fun closeDesktopInput() {
++        Backstage.desktopInput?.setMouseEnabled(false)
++        desktopInputRegistration?.close()
++        desktopInputRegistration = null
++    }
++
+     override fun onInterrupt() = Unit
+ 
+     override fun onConfigurationChanged(newConfig: Configuration) {
+@@ -4741,7 +4976,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }, 120L)
+     }
+ 
+-    override fun onKeyEvent(event: KeyEvent): Boolean {
++    override fun onKeyEvent(event: KeyEvent): Boolean = !playDistribution && handleDesktopKey(event)
++
++    private fun handleDesktopKey(event: KeyEvent): Boolean {
+         if (backstageDetached()) return false
+         if (active && moe.n4tsu.dextop.plasma.PlasmaVolumeKeys.handle(this, event)) {
+             if (event.action == KeyEvent.ACTION_DOWN) plasmaShell?.onVolumeChanged()
+@@ -4751,6 +4988,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     }
+ 
+     override fun onMotionEvent(event: MotionEvent) {
++        if (!playDistribution) handleDesktopMotion(event)
++    }
++
++    private fun handleDesktopMotion(event: MotionEvent) {
+         // Events emitted by our uinput device already travel through
+         // InputReader/InputDispatcher (and therefore display topology). Do
+         // not feed them back through Dextop's target-display injector or they
+@@ -4799,6 +5040,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     }
+ 
+     override fun onDestroy() {
++        if (playDistribution) {
++            closeDesktopInput()
++            hideDemoWindow(stopService = false)
++            if (instance === this && active) stop()
++            if (screenReceiverRegistered) unregisterReceiver(screenReceiver)
++            inputManager?.unregisterInputDeviceListener(inputDeviceListener)
++            sensorManager?.unregisterListener(hingeListener)
++            getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
++        }
+         serviceDestroyed = true
+         backstageReleaseServiceResources(destroyed = true)
+         stopPlasmaShell(restoreWindows = false)
+@@ -5125,7 +5375,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             .getString("flutter.android_auto_shell", "dextop") == "dextop"
+         if (!active || (autoOnlySession && !carShell) || targetDisplayId < 0) return false
+         val selection = moe.n4tsu.dextop.plasma.WindowManagerSelection.current(this)
+-        val wantPlasma = carShell || selection != moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM
++        val wantPlasma = (!playDistribution || Settings.canDrawOverlays(this)) &&
++            (carShell || selection != moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM)
+         val wantBook = !carShell && selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_BOOK
+         val wantV2 = carShell || wantBook || selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_PLASMA_V2
+         val existing = plasmaShell
+@@ -5151,7 +5402,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                     fullscreenAppDisplays = true,
+                     passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
+                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
+-                    applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
++                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
+                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
+                 )
+             } else if (wantBook) {
+@@ -5160,7 +5411,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                     fullscreenAppDisplays = desktopEnvironment.fullscreenApplicationDisplays,
+                     passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
+                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
+-                    applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
++                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
+                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
+                 )
+             } else if (wantV2) {
+@@ -5169,7 +5420,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                     fullscreenAppDisplays = carShell || desktopEnvironment.fullscreenApplicationDisplays,
+                     passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
+                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
+-                    applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
++                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
+                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
+                 )
+             } else {
+@@ -5214,7 +5465,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                 .getString("flutter.android_auto_shell", "dextop") == "dextop"
+         } else moe.n4tsu.dextop.plasma.WindowManagerSelection.isPlasma(this)
+-        return if (plasmaSelected) {
++        return if (plasmaSelected && (!playDistribution || Settings.canDrawOverlays(this))) {
+             applyWindowManagerSelection(reason)
+         } else {
+             launchHome()
+@@ -5313,7 +5564,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val params = WindowManager.LayoutParams(
+             -1,
+             -1,
+-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            overlayWindowType,
+             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+@@ -5381,7 +5632,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val cursorParams = WindowManager.LayoutParams(
+             -1,
+             -1,
+-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            overlayWindowType,
+             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+@@ -9065,6 +9316,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     }
+ 
+     private fun focusedLaptopEditor(): AccessibilityNodeInfo? {
++        if (playDistribution) return null
+         val preferred = windows.asSequence()
+             .filter { targetDisplayId < 0 || it.displayId == targetDisplayId }
+             .mapNotNull { it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+@@ -9590,7 +9842,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+ 
+     private fun showDemoWindow() {
+         if (active) return
+-        hideDemoWindow()
++        hideDemoWindow(stopService = false)
+         pendingDemo = false
+         demoMode = true
+         val bounds = windowManager?.currentWindowMetrics?.bounds
+@@ -9688,7 +9940,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val params = WindowManager.LayoutParams(
+             -1,
+             -1,
+-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            overlayWindowType,
+             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+@@ -9711,11 +9963,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }
+     }
+ 
+-    private fun hideDemoWindow() {
++    private fun hideDemoWindow(stopService: Boolean = true) {
+         if (!demoMode) return
+         removeWindow()
+         laptopModeActive = false
+         demoMode = false
++        if (playDistribution && stopService && !active && pending == null) stopPlayService()
+     }
+ 
+     private fun demoExplanation(message: String) {
+@@ -9791,6 +10044,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 toggleWorkspacePanel()
+             })
+         addCustomControls(panel, overlayButtonOrder())
++        if (playDistribution && !demoMode && physicalInputRoutingSupported) {
++            panel.addView(choiceButton(getString(R.string.backstage_route_keyboard), routePhysicalKeyboardToDextop) {
++                setPhysicalInputRouting(keyboard = !routePhysicalKeyboardToDextop)
++            })
++            if (Build.VERSION.SDK_INT >= 34) {
++                panel.addView(choiceButton(getString(R.string.backstage_route_mouse), routePhysicalMouseToDextop) {
++                    setPhysicalInputRouting(mouse = !routePhysicalMouseToDextop)
++                })
++            }
++        }
+         panel.addView(
+             actionButton(
+                 if (overlayLayoutEditing) R.drawable.ic_chevron else R.drawable.ic_edit,
+@@ -10000,7 +10263,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             apps.put(packageName)
+             bounds.put(packageName, JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
+         }
+-        if (apps.length() == 0) {
++        if (!playDistribution && apps.length() == 0) {
+             windows.orEmpty().forEach { window ->
+                 if (Build.VERSION.SDK_INT >= 30 && window.displayId != targetDisplayId) return@forEach
+                 val packageName = window.root?.packageName?.toString() ?: return@forEach
+@@ -10458,7 +10721,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             val detach = Runnable {
+                 pauseDisableSelfRunnable = null
+                 if (pausedForAndroid && !active && !stopping) {
+-                    disableSelf()
++                    if (playDistribution) stopPlayService() else disableSelf()
+                 } else {
+                     Log.i(
+                         logTag,
+@@ -11548,6 +11811,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         }
+         routePhysicalMouseToDextop = mouse ?: routePhysicalMouseToDextop
+         routePhysicalKeyboardToDextop = keyboard ?: routePhysicalKeyboardToDextop
++        if (playDistribution) syncDesktopMouseCapture()
+         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+             .putBoolean(KEY_ROUTE_MOUSE, routePhysicalMouseToDextop)
+             .putBoolean(KEY_ROUTE_KEYBOARD, routePhysicalKeyboardToDextop)
+@@ -11648,7 +11912,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             }
+             val params = WindowManager.LayoutParams(
+                 -1, -1,
+-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++                overlayWindowType,
+                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                     WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+@@ -12738,7 +13002,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         val params = WindowManager.LayoutParams(
+             WindowManager.LayoutParams.MATCH_PARENT,
+             WindowManager.LayoutParams.MATCH_PARENT,
+-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++            overlayWindowType,
+             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                     WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+@@ -13114,6 +13378,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         suspendedConfig = Config(targetWidth, targetHeight, density, secureDisplay, showSystemDecorations)
+         suspendedKeyboardDeckStyle = keyboardDeckStyle.takeIf { laptopModeActive }
+         suspendedForLockScreen = true
++        if (playDistribution) syncDesktopMouseCapture()
+         stopHostDisplayMonitor()
+         setPhoneNavigationDisabled(false)
+         releasePhoneRotation()
+@@ -13260,6 +13525,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 animate().alpha(1f).setDuration(240).start()
+             }
+             panel.visibility = View.VISIBLE
++            if (playDistribution) syncDesktopMouseCapture()
+             updateVirtualCursorVisibility()
+             refreshPrivilegedInputConfig("menu_opened")
+             panel.alpha = 0f
+@@ -13304,6 +13570,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 setOverlayFocusable(false)
+                 panel.visibility = View.GONE
+                 menuScrim?.visibility = View.GONE
++                if (playDistribution) syncDesktopMouseCapture()
+                 // Keep direct routing enabled after the closing animation. The
+                 // transparent overlay hierarchy must never regain input while
+                 // it is hidden.
+@@ -15620,6 +15887,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+     private fun stop() {
+         if (stopping) return
+         stopping = true
++        if (playDistribution) {
++            pending = null
++            closeDesktopInput()
++        }
+         backstageResetPresentation("stop")
+         if (coverDisplayController.state().backButtonsActive) {
+             coverDisplayController.stopBackButtonMode { }
+@@ -15780,31 +16051,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         AutoSplitPlacement.clear()
+         completeStart(Result.failure(IllegalStateException("Dextop was stopped before startup completed")))
+         Log.i(logTag, "stopped; cleanup ready for a new session")
+-    }
+-
+-    private fun disableDextopAccessibilityService() {
+-        runCatching {
+-            val own = ComponentName(this, MirrorService::class.java)
+-            val remaining = Settings.Secure.getString(
+-                contentResolver,
+-                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+-            ).orEmpty().split(':').filter { raw ->
+-                raw.isNotBlank() && ComponentName.unflattenFromString(raw)?.let { component ->
+-                    component != own
+-                } != false
+-            }
+-            check(
+-                Settings.Secure.putString(
+-                    contentResolver,
+-                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+-                    remaining.joinToString(":")
+-                )
+-            ) { "Unable to detach the Dextop accessibility service" }
+-            if (remaining.isEmpty()) {
+-                Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+-            }
+-            Log.i(logTag, "Dextop accessibility service detached; remaining=${remaining.size}")
+-        }.onFailure { Log.e(logTag, "accessibility service detachment failed", it) }
++        if (playDistribution) stopPlayService()
+     }
+ 
+     private fun removeWindow() {
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
+index 6b41f58dfea41f383b283be296d77ceacc9705e4..8085582cafff0e8498d00cbb5a7313a1d006ac6c 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
+@@ -109,9 +109,9 @@ internal abstract class CompositedWindowShell(
+         if (applicationOverlay) {
+             android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+         } else {
+-            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
++            moe.n4tsu.dextop.MirrorService.overlayWindowType
+         },
+-        displayOverlayService = if (autoMode) service as? android.accessibilityservice.AccessibilityService else null,
++        displayOverlayService = if (autoMode && !moe.n4tsu.dextop.MirrorService.playDistribution) service as? android.accessibilityservice.AccessibilityService else null,
+     )
+     private val bridge = TaskBridge(host::privilegedService, TAG)
+     private val appRepository = PlasmaAppRepository(service)
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/PlasmaOverlays.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/PlasmaOverlays.kt
+index 5a4eb1f8c0c12c742c375d0b72d952015b1aacc6..c92369fcbd7b4a8d2f52b61bdf780dd0846254d8 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/PlasmaOverlays.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/PlasmaOverlays.kt
+@@ -30,10 +30,14 @@ import java.util.concurrent.Executors
+ internal class OverlayLayer(
+     val context: Context,
+     private val tag: String,
+-    private val windowType: Int = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
++    private val windowType: Int = moe.n4tsu.dextop.MirrorService.overlayWindowType,
+     private val displayOverlayService: android.accessibilityservice.AccessibilityService? = null,
+ ) {
+-    private val windowManager = context.getSystemService(WindowManager::class.java)
++    private val windowManager = if (moe.n4tsu.dextop.MirrorService.playDistribution) {
++        context.createWindowContext(windowType, null).getSystemService(WindowManager::class.java)
++    } else {
++        context.getSystemService(WindowManager::class.java)
++    }
+     private val attached = HashMap<View, WindowManager.LayoutParams>()
+ 
+     private data class HostedOverlay(
+diff --git a/android/app/src/main/res/values/backstage_desktop_service.xml b/android/app/src/main/res/values/backstage_desktop_service.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..66f8d49c41e90d11237086f213fdfe7ecaf3e2ae
+--- /dev/null
++++ b/android/app/src/main/res/values/backstage_desktop_service.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="backstage_desktop_service" translatable="false">Backstage desktop</string>
++    <string name="backstage_stop_desktop" translatable="false">Stop desktop</string>
++    <string name="backstage_route_keyboard" translatable="false">Route keyboard to desktop</string>
++    <string name="backstage_route_mouse" translatable="false">Route mouse to desktop</string>
++    <string name="backstage_overlay_permission" translatable="false">Allow Backstage to display over other apps for this desktop view.</string>
++</resources>
+diff --git a/lib/features_page.dart b/lib/features_page.dart
+index 9aec841c9faed2e247191aab23db6a2ae4a08cb2..c46829ff451c9a743aa9f244d46a8e636b78c449 100644
+--- a/lib/features_page.dart
++++ b/lib/features_page.dart
+@@ -1248,6 +1248,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
+           'secureSettings': currentLocalizations().uiSecureSettingsPermission,
+           'accessibility': currentLocalizations().uiAccessibilityServices,
+           'overlayWritable': currentLocalizations().uiAccessibilityOverlay,
++          'applicationOverlay': 'Display over other apps',
+           'mouse': currentLocalizations().uiPhysicalMouse,
+           'keyboard': currentLocalizations().uiPhysicalKeyboard,
+           'secondaryIme': currentLocalizations().uiSecondaryIme,
+@@ -1270,6 +1271,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
+   static final _availabilityDiagnostics = {
+     'accessibility',
+     'overlayWritable',
++    'applicationOverlay',
+     'sessionActive',
+     'virtualDisplay',
+     'embeddedBinderIncluded',
+diff --git a/lib/home_screen.dart b/lib/home_screen.dart
+index b75585c10bae18239411f4b9e076ac977e44208e..979a5cb8f062451aa1db184c2fb5a0f4b41cc88a 100644
+--- a/lib/home_screen.dart
++++ b/lib/home_screen.dart
+@@ -1216,7 +1216,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       PlayDesktopStart.run(context, () async {
+         await startPhoneDisplay();
+         if (mounted) unawaited(refresh());
+-      });
++      }, requiresOverlay: true);
+ 
+   Future<void> toggleDisplay() async {
+     if (loading || stopping) return;
+diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
+index f7085d8a754e30f9b0b6a3def742afeeb101b4fd..c33dbd521a2d66781bdc471e55f75c89f41d9347 100644
+--- a/lib/play_desktop_start.dart
++++ b/lib/play_desktop_start.dart
+@@ -22,8 +22,9 @@ class PlayDesktopStart {
+ 
+   static Future<void> run(
+     BuildContext context,
+-    Future<void> Function() start,
+-  ) async {
++    Future<void> Function() start, {
++    bool requiresOverlay = false,
++  }) async {
+     if (_busy) return;
+     _busy = true;
+     try {
+@@ -43,7 +44,9 @@ class PlayDesktopStart {
+       Map<String, Object?> prerequisites;
+       try {
+         final status = await _channel
+-            .invokeMapMethod<String, Object?>('desktopStartPrerequisite')
++            .invokeMapMethod<String, Object?>('desktopStartPrerequisite', {
++              'requiresOverlay': requiresOverlay,
++            })
+             .timeout(const Duration(seconds: 3));
+         if (status == null) {
+           throw PlatformException(
+@@ -134,29 +137,14 @@ class PlayDesktopStart {
+         )) {
+           await NativeBridge().requestShizuku();
+         }
+-      case 'ACCESSIBILITY_OFF':
+-        final strings = AppLocalizations.of(context);
+-        final preferences = await SharedPreferences.getInstance();
+-        if (!context.mounted) return;
+-        const consentKey = 'accessibility_disclosure_accepted_v1';
+-        final accepted = preferences.getBool(consentKey) ?? false;
+-        final hint = status['restrictedSettingsHint'] == true
+-            ? '\n\nIf the switch is greyed out, open Backstage’s App info → ⋮ → Allow restricted settings, then return to Accessibility.'
+-            : '';
+-        const missing =
+-            'The Backstage desktop accessibility service (MirrorService) is off.';
++      case 'OVERLAY_PERMISSION':
+         if (await _confirm(
+           context,
+-          accepted
+-              ? 'Desktop accessibility is off'
+-              : strings.accessibilityDisclosureTitle,
+-          '$missing${accepted ? '' : '\n\n${strings.accessibilityDisclosureBody}'}$hint',
+-          accepted
+-              ? strings.setupTutorialAccessibilityButton
+-              : strings.accessibilityDisclosureAgree,
++          'Display over other apps',
++          'Allow Backstage to display over other apps for the full-screen or floating desktop.',
++          'Open settings',
+         )) {
+-          if (!accepted) await preferences.setBool(consentKey, true);
+-          await _channel.invokeMethod<bool>('openDesktopAccessibility');
++          await _channel.invokeMethod<bool>('openDesktopOverlaySettings');
+         }
+       default:
+         throw PlatformException(
+diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
+index 28bc1b3f4b3e87abefa3fb879886f44c02a81744..83cfa31af45573ddaff6a8e9897dc5e51253b452 100644
+--- a/lib/settings_screen.dart
++++ b/lib/settings_screen.dart
+@@ -831,12 +831,20 @@ extension _SettingsContent on _HomeScreenState {
+         Divider(height: 1),
+         _KeepAwakeTile(),
+         Divider(height: 1),
+-        actionTile(
+-          Icons.accessibility_new_rounded,
+-          l.accessibilitySettings,
+-          l.accessibilityDescription,
+-          bridge.openAccessibility,
+-        ),
++        if (PlayDesktopStart.enabled)
++          actionTile(
++            Icons.devices_outlined,
++            'Backstage companion',
++            'Set up desktop input and window support',
++            () => BackstageShellBridge.openAgent(settings: true),
++          )
++        else
++          actionTile(
++            Icons.accessibility_new_rounded,
++            l.accessibilitySettings,
++            l.accessibilityDescription,
++            bridge.openAccessibility,
++          ),
+       ]),
+     ],
+   );
+diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
+index 5bd410e89fbb398d6f0c35f816d4f112f00b9616..4a89b54590ca605440e8832ffcf687c6ad13de65 100644
+--- a/test/play_desktop_start_test.dart
++++ b/test/play_desktop_start_test.dart
+@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:free_dextop/l10n/app_localizations.dart';
+ import 'package:free_dextop/main.dart';
+-import 'package:shared_preferences/shared_preferences.dart';
+ 
+ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+@@ -20,14 +19,10 @@ void main() {
+     calls = [];
+     blocker = null;
+     nativeStart = () async => true;
+-    SharedPreferences.setMockInitialValues({});
+     messenger.setMockMethodCallHandler(shell, (call) async {
+       calls.add(call);
+       return switch (call.method) {
+-        'desktopStartPrerequisite' => {
+-          'blocker': blocker,
+-          'restrictedSettingsHint': true,
+-        },
++        'desktopStartPrerequisite' => {'blocker': blocker},
+         'startPlayDesktop' => await nativeStart(),
+         _ => true,
+       };
+@@ -36,7 +31,10 @@ void main() {
+ 
+   tearDown(() => messenger.setMockMethodCallHandler(shell, null));
+ 
+-  Future<void> tapStart(WidgetTester tester) async {
++  Future<void> tapStart(
++    WidgetTester tester, {
++    bool requiresOverlay = false,
++  }) async {
+     await tester.pumpWidget(
+       MaterialApp(
+         localizationsDelegates: AppLocalizations.localizationsDelegates,
+@@ -48,6 +46,7 @@ void main() {
+               onPressed: () => PlayDesktopStart.run(
+                 context,
+                 () => PlayDesktopStart.startPlayer('in_app'),
++                requiresOverlay: requiresOverlay,
+               ),
+             ),
+           ),
+@@ -75,21 +74,19 @@ void main() {
+     expect(calls.last.arguments, {'manager': 'stellar'});
+   });
+ 
+-  testWidgets('accessibility setup records consent before opening settings', (
+-    tester,
+-  ) async {
+-    blocker = 'ACCESSIBILITY_OFF';
+-    await tapStart(tester);
+-    await tester.pumpAndSettle();
+-    expect(find.text('Accessibility service disclosure'), findsOneWidget);
+-    expect(find.textContaining('Allow restricted settings'), findsOneWidget);
+-    expect(calls.map((call) => call.method), ['desktopStartPrerequisite']);
+-    await tester.tap(find.text('Agree and open settings'));
+-    await tester.pumpAndSettle();
+-    final preferences = await SharedPreferences.getInstance();
+-    expect(preferences.getBool('accessibility_disclosure_accepted_v1'), isTrue);
+-    expect(calls.last.method, 'openDesktopAccessibility');
+-  });
++  testWidgets(
++    'full desktop opens settings when overlay permission is missing',
++    (tester) async {
++      blocker = 'OVERLAY_PERMISSION';
++      await tapStart(tester, requiresOverlay: true);
++      await tester.pumpAndSettle();
++      expect(find.text('Display over other apps'), findsOneWidget);
++      expect(calls.single.arguments, {'requiresOverlay': true});
++      await tester.tap(find.text('Open settings'));
++      await tester.pumpAndSettle();
++      expect(calls.last.method, 'openDesktopOverlaySettings');
++    },
++  );
+ 
+   testWidgets('native launch failure replaces progress with its message', (
+     tester,
+@@ -98,6 +95,7 @@ void main() {
+     nativeStart = () => pending.future;
+     await tapStart(tester);
+     expect(find.text('Starting desktop…'), findsOneWidget);
++    expect(calls.first.arguments, {'requiresOverlay': false});
+     expect(calls.last.arguments, {'presentation': 'in_app'});
+     pending.completeError(
+       PlatformException(

@@ -21,6 +21,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 class CompanionActivity : AppCompatActivity() {
     private lateinit var screenControlStatus: TextView
     private lateinit var connectionStatus: TextView
+    private lateinit var desktopInput: MaterialButton
     private lateinit var more: LinearLayout
     private lateinit var moreToggle: MaterialButton
     private lateinit var revoke: MaterialButton
@@ -37,6 +38,15 @@ class CompanionActivity : AppCompatActivity() {
         }
         screenControlStatus = findViewById(R.id.companion_screen_control_status)
         connectionStatus = findViewById(R.id.companion_connection_status)
+        desktopInput = findViewById(R.id.companion_desktop_input)
+        desktopInput.setOnClickListener {
+            if (CompanionRuntime.desktopInputConsent(this)) {
+                CompanionRuntime.setDesktopInputConsent(this, false)
+                refreshStatus()
+            } else {
+                showDesktopInputConsent()
+            }
+        }
         more = findViewById(R.id.companion_more)
         moreToggle = findViewById(R.id.companion_more_toggle)
         moreToggle.setOnClickListener { expandMore(more.visibility != View.VISIBLE) }
@@ -108,6 +118,18 @@ class CompanionActivity : AppCompatActivity() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
     }
 
+    private fun showDesktopInputConsent() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.companion_desktop_input_title)
+            .setMessage(R.string.companion_desktop_input_consent)
+            .setNegativeButton(R.string.companion_consent_decline, null)
+            .setPositiveButton(R.string.companion_consent_allow) { _, _ ->
+                CompanionRuntime.setDesktopInputConsent(this, true)
+                refreshStatus()
+            }
+            .show()
+    }
+
     private fun expandMore(expanded: Boolean) {
         more.visibility = if (expanded) View.VISIBLE else View.GONE
         moreToggle.setText(if (expanded) R.string.companion_less else R.string.companion_more)
@@ -127,6 +149,10 @@ class CompanionActivity : AppCompatActivity() {
                 else R.string.companion_screen_control_disabled
         })
         connectionStatus.setText(if (CompanionRuntime.hasBackstageClient) R.string.companion_connected else R.string.companion_disconnected)
-        revoke.visibility = if (CompanionRuntime.consent(this)) View.VISIBLE else View.GONE
+        val consentVisibility = if (CompanionRuntime.consent(this)) View.VISIBLE else View.GONE
+        revoke.visibility = consentVisibility
+        desktopInput.visibility = consentVisibility
+        desktopInput.setText(if (CompanionRuntime.desktopInputConsent(this)) R.string.companion_desktop_input_disable
+            else R.string.companion_desktop_input_enable)
     }
 }

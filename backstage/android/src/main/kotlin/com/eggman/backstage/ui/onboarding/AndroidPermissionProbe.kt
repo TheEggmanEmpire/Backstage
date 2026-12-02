@@ -31,7 +31,7 @@ object AndroidPermissionProbe {
             providerConfigured = providerOk,
             hostAvailable = host != null,
             privileged = runCatching { Privileged.available() }.getOrDefault(false),
-            accessibility = readiness?.accessibilityEnabled ?: accessibilityListed(context),
+            accessibility = readiness?.accessibilityEnabled ?: (!PLAY_DISTRIBUTION && accessibilityListed(context)),
             overlay = Overlay.canDraw(context),
             notifications = granted(context, Manifest.permission.POST_NOTIFICATIONS),
             microphone = granted(context, Manifest.permission.RECORD_AUDIO),

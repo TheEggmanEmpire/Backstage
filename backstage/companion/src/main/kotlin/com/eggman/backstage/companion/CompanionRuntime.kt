@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger
 internal object CompanionRuntime {
     private const val PREFS = "companion_consent"
     private const val CONSENT = "screen_and_notifications_v1"
+    private const val DESKTOP_INPUT_CONSENT = "desktop_input_v1"
     private const val ACCESSIBILITY_PREFS = "companion_accessibility"
     private const val KEY_AUTO_ENABLE = "auto_enable"
     private const val KEY_PAUSE_DETECTOR = "pause_detector"
@@ -60,7 +61,10 @@ internal object CompanionRuntime {
     fun consent(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(CONSENT, false)
     @SuppressLint("ApplySharedPref") // Durably record the user's decision before handing them to Android Settings.
     fun setConsent(context: Context, accepted: Boolean) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(CONSENT, accepted).commit()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply {
+            putBoolean(CONSENT, accepted)
+            if (!accepted) remove(DESKTOP_INPUT_CONSENT)
+        }.commit()
         if (!accepted) {
             connectedService?.clearPendingEvents()
             a11yExecutor.execute {
@@ -72,6 +76,18 @@ internal object CompanionRuntime {
         }
         updateBackend(context)
         if (accepted && autoEnable(context) && connectedService == null) scheduleAutoEnable(context)
+    }
+
+    fun desktopInputConsent(context: Context): Boolean = consent(context) &&
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(DESKTOP_INPUT_CONSENT, false)
+
+    @SuppressLint("ApplySharedPref") // Both services must see the persisted choice before enabling input.
+    fun setDesktopInputConsent(context: Context, accepted: Boolean): Boolean {
+        val granted = accepted && consent(context)
+        val committed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(DESKTOP_INPUT_CONSENT, granted).commit()
+        stateListeners.forEach { it() }
+        return committed && desktopInputConsent(context)
     }
 
     fun status(context: Context): Int = when {

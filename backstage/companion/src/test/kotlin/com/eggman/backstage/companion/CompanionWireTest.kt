@@ -1,5 +1,6 @@
 package com.eggman.backstage.companion
 
+import android.graphics.Rect
 import android.os.Parcel
 import com.eggman.backstage.a11y.companion.CaptureCodec
 import com.eggman.backstage.a11y.companion.RemoteNodeHandle
@@ -50,6 +51,22 @@ class CompanionWireTest {
             expected.writeToParcel(parcel, 0)
             parcel.setDataPosition(0)
             assertEquals(expected, CompanionEvent.CREATOR.createFromParcel(parcel))
+            assertEquals(0, parcel.dataAvail())
+        } finally { parcel.recycle() }
+    }
+
+    @Test fun desktopWindowParcelPreservesTypeAndBounds() {
+        val expected = DesktopInputWindow().apply {
+            type = 2
+            bounds = Rect(0, 42, 1919, 1079)
+        }
+        val parcel = Parcel.obtain()
+        try {
+            expected.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            val actual = DesktopInputWindow.CREATOR.createFromParcel(parcel)
+            assertEquals(expected.type, actual.type)
+            assertEquals(expected.bounds, actual.bounds)
             assertEquals(0, parcel.dataAvail())
         } finally { parcel.recycle() }
     }

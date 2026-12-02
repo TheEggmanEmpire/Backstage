@@ -35,6 +35,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.host.DesktopHost.Presentation
 import com.eggman.backstage.ui.Section
@@ -75,8 +76,12 @@ fun DesktopScreen(modifier: Modifier = Modifier) {
         }
         Section("Session", if (status.active) "Running · ${DesktopStatus.label(status.presentation)}" +
             (status.geometry?.let { " · ${it.width}×${it.height} @${it.densityDpi}dpi" } ?: "") else "Not running") {
-            if (!status.privileged) Text("No privileged access yet: start Stellar (with Shizuku compatibility), Shizuku, or set up the wireless-debugging fallback " +
-                "in ${DesktopSettings.LABEL}.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            if (!status.privileged) Text(
+                if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
+                else "No privileged access yet: start Stellar (with Shizuku compatibility), Shizuku, or set up the wireless-debugging fallback in ${DesktopSettings.LABEL}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
             if (!status.active) {
                 Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     busy = true

@@ -431,12 +431,18 @@ class ContextAndGuardsTest {
         val ok = ReadinessCheck.compute(ReadinessInputs(null, true, true, true, true, true, true, true, 34))
         assertTrue(ReadinessCheck.ready(ok))
         assertTrue(ok.problems.isEmpty())
-        val bad = ReadinessCheck.compute(ReadinessInputs("No API key", false, false, true, false, true, false, false, 34))
+        val play = com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
+        val companionStatus = "Open Backstage-play-agent to confirm".takeIf { play }
+        val bad = ReadinessCheck.compute(ReadinessInputs(
+            "No API key", false, false, true, false, true, false, false, 34,
+            accessibilityHost = !play, companionStatus = companionStatus,
+        ))
         assertFalse(ReadinessCheck.ready(bad))
         assertTrue(bad.problems.any { it.contains("No API key") })
-        assertTrue(bad.problems.any { it.contains("Allow restricted settings") })
+        assertTrue(bad.problems.any { it.contains(companionStatus ?: "Allow restricted settings") })
         assertTrue(bad.problems.any { it.contains("screen is off") })
-        assertTrue(bad.problems.any { it.contains("wireless debugging") })
+        val privilegeHint = if (play) "Connect Stellar or Shizuku Plus" else "wireless debugging"
+        assertTrue(bad.problems.any { it.contains(privilegeHint) })
         val locked = ReadinessCheck.compute(ReadinessInputs(null, true, true, false, false, true, true, false, 34))
         assertTrue(locked.problems.single().contains("locked"))
 
