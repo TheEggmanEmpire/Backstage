@@ -77,12 +77,23 @@ import com.eggman.backstage.agent.api.Answers
 import com.eggman.backstage.ui.AgentViewModel
 import com.eggman.backstage.ui.StatusText
 
-private val examples = listOf(
+private val examples = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) listOf(
+    "What's on my calendar this week?",
+    "Remind me tomorrow at 9 to call the dentist",
+    "Turn on Do Not Disturb until 8 am",
+    "Summarise today's news about electric cars",
+) else listOf(
     "Open YouTube on the desktop and play some lo-fi music",
     "Check my unread messages and summarise them",
     "Turn on Do Not Disturb until 8 am",
     "Find a 2-person table for Friday 7 pm near me",
 )
+
+/** The empty chat's first line. The Play build's assistant answers and uses its own tools; it does not operate apps. */
+internal val CHAT_INTRO = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
+    "Ask Backstage anything. It answers, searches the web and handles your calendar, alarms and reminders."
+else "Tell Backstage what to do. It can work on the desktop in the background, so your phone stays yours."
+
 
 @Composable
 fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier = Modifier) {
@@ -130,7 +141,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
         ) {
             if (transcript.entries.isEmpty()) item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Tell Backstage what to do. It can work on the desktop in the background, so your phone stays yours.",
+                    Text(CHAT_INTRO,
                         style = MaterialTheme.typography.bodyLarge)
                     val quick = remember { com.eggman.backstage.automation.QuickActionStore.get(context).list() }
                     if (quick.isNotEmpty()) Text("Quick actions", style = MaterialTheme.typography.labelLarge)
@@ -174,7 +185,8 @@ internal fun ChatTargetRow(vm: AgentViewModel, modifier: Modifier = Modifier) {
     val adbAutoApprove by com.eggman.backstage.ui.settings.rememberAdbAutoApprove(vm.settings)
     val adbAvailable by com.eggman.backstage.ui.settings.rememberAdbAvailable()
     FlowRow(modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        com.eggman.backstage.ui.settings.TARGET_ORDER.forEach { t ->
+        // Where the agent acts: the Play build's assistant acts on no screen, so it has no target to choose.
+        if (!com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) com.eggman.backstage.ui.settings.TARGET_ORDER.forEach { t ->
             FilterChip(selected = target == t, onClick = { vm.setTarget(t) },
                 modifier = Modifier.semantics { contentDescription = targetDescription(t) },
                 label = { Text(com.eggman.backstage.ui.settings.targetLabel(t), fontSize = 12.sp) })
@@ -183,8 +195,7 @@ internal fun ChatTargetRow(vm: AgentViewModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.size(4.dp))
             FilterChip(selected = adbAutoApprove, onClick = { vm.settings.adbAutoApprove = !adbAutoApprove },
                 modifier = Modifier.semantics { contentDescription =
-                    if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) "ADB auto: approve in Backstage-play-agent"
-                    else "ADB auto: run shell commands without asking" },
+                    "ADB auto: run shell commands without asking" },
                 label = { Text("ADB auto", fontSize = 12.sp) })
         }
         FilterChip(

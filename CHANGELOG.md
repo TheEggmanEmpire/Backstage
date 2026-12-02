@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.7
+
+- Google Play build: the agent is an AI assistant that answers and uses its own tools (web search, calendar, alarms, reminders, device settings). It no longer reads or operates apps, the screen or the desktop, and the Backstage-play-agent companion is no longer used or released.
+- Google Play build: the desktop's accessibility service only manages the desktop's windows and its keyboard and mouse input.
+- Google Play build: no "All files access" permission. Linux sees only the folders you pick.
+
 ## 1.0.6
 
 - **Subagents:** for requests with parts that can run side by side, the agent starts helpers that work in parallel and report back. It gives each its own task, sends them instructions, waits for their results and combines them in its answer. Up to 4 run at once. Not available with the omp engine.

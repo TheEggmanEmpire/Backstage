@@ -571,6 +571,7 @@ class AgentControllerImpl(
                     deviceName = env.deviceName(),
                     memoryDigest = memoryAsync.await(),
                     phoneAllowed = phoneAllowed,
+                    operatesDevice = !PLAY_DISTRIBUTION,
                     deviceBlock = runCatching { DeviceContext.deviceBlock(env.deviceFacts()) }.getOrDefault(""),
                     desktopBlock = if (!hostPresent) "" else runCatching {
                         DeviceContext.desktopFacts(env.services.desktop, com.eggman.backstage.tools.desktopShortcutEnv(env.services.desktop).label)
@@ -578,11 +579,7 @@ class AgentControllerImpl(
                     }.getOrNull().orEmpty(),
                     defaultApps = defaultAppsAsync.await(),
                     skills = skillsAsync.await(),
-                    ompHint = if (PLAY_DISTRIBUTION) {
-                        if (com.eggman.backstage.a11y.DistributionAccessibility.companionOmp)
-                            "Companion OMP subagents are available; the OMP chat engine is not proxied."
-                        else ""
-                    } else com.eggman.backstage.omp.OmpHarness.startUnavailableReason() ?: "Ready; omp_subagent, omp_subagent_status and omp_subagent_cancel are available.",
+                    ompHint = if (PLAY_DISTRIBUTION) "" else com.eggman.backstage.omp.OmpHarness.startUnavailableReason() ?: "Ready; omp_subagent, omp_subagent_status and omp_subagent_cancel are available.",
                     desktopShortcuts = if (PLAY_DISTRIBUTION || !hostPresent) "" else runCatching {
                         com.eggman.backstage.exec.DesktopShortcuts.promptLine(com.eggman.backstage.tools.desktopShortcutEnv(env.services.desktop))
                     }.getOrDefault(""),
@@ -590,7 +587,7 @@ class AgentControllerImpl(
             )
             val registry = env.registry.plus(remoteToolsAsync.await())
             val loopConfig = LoopConfig(
-                    system = if (manager != null) prompt + "\n\n" + SubAgentPrompt.MAIN else prompt,
+                    system = if (manager != null) prompt + "\n\n" + SubAgentPrompt.main(!PLAY_DISTRIBUTION) else prompt,
                     maxActions = settings.maxSteps,
                     planMode = planMode,
                     maxTokens = settings.maxOutputTokens,
@@ -735,7 +732,7 @@ class AgentControllerImpl(
                         turns = { if (screenShared.get()) screenTurns else null })
                 }
                 val childConfig = loopConfig.copy(
-                    system = prompt + "\n\n" + SubAgentPrompt.child(r),
+                    system = prompt + "\n\n" + SubAgentPrompt.child(r, !PLAY_DISTRIBUTION),
                     maxActions = r.maxActions,
                     planMode = false,
                     primary = false,
@@ -782,7 +779,8 @@ class AgentControllerImpl(
                 contextManager = ContextManager(keepImages = settings.keepScreenshots, collapseBatch = 4),
                 listener = loopListener,
             )
-            val initial = initialScreen(decision)
+            // Without device control the task never looks at a screen, so nothing reads one (or wakes the desktop) for it.
+            val initial = if (loopConfig.availability.operatesDevice) initialScreen(decision) else null
             conv.messages += if (engineChoice == com.eggman.backstage.data.AgentEngine.OMP) {
                 val attachments = com.eggman.backstage.omp.engine.OmpAttachments.parse(request.attachments.filterKeys { it !in CONTROL_KEYS })
                 val message = userMessage(request.copy(attachments = request.attachments + attachments.context), initial)

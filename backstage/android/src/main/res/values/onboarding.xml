@@ -34,7 +34,6 @@
     <string name="onboarding_reload_models">Reload models</string>
     <string name="onboarding_custom_model">Custom model ID</string>
     <string name="onboarding_use_model">Use</string>
-    <string name="onboarding_missing_companion">Connect Backstage-play-agent to finish setup.</string>
     <string name="onboarding_back">Back</string>
     <string name="onboarding_next">Next</string>
     <string name="onboarding_finish">Finish setup</string>

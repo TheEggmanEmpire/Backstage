@@ -1,7 +1,6 @@
 package com.eggman.backstage.tools
 
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
-import com.eggman.backstage.a11y.DistributionAccessibility
 import com.eggman.backstage.exec.TargetKind
 import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
@@ -43,9 +42,11 @@ class ToolRegistry(val tools: List<Tool>) {
         /** Shell identity through Shizuku/Stellar or Dextop wireless debugging. */
         val adb: Boolean = false,
         val omp: Boolean = false,
-        val screen: Boolean = true,
-        val companionCapabilities: Int = 0,
-        val localPrivilege: Boolean = false,
+        /**
+         * The agent may read and operate screens, apps and the desktop. Off in the Play build, whose agent is an
+         * assistant without device control: no tool that [operatesDevice] is offered.
+         */
+        val operatesDevice: Boolean = true,
         /** The main agent may start subagents (spawn_subagent and its companions). */
         val subAgents: Boolean = false,
         /** The agent is a subagent (message_parent). */
@@ -56,10 +57,8 @@ class ToolRegistry(val tools: List<Tool>) {
             fun of(s: DeviceServices, desktop: Boolean, vision: Boolean, planMode: Boolean) = Availability(
                 desktop = desktop, vision = vision, planMode = planMode,
                 omp = !PLAY_DISTRIBUTION && com.eggman.backstage.omp.OmpHarness.unavailableReason() == null,
+                operatesDevice = !PLAY_DISTRIBUTION,
                 adb = !PLAY_DISTRIBUTION && com.eggman.backstage.privileged.Privileged.available(),
-                screen = DistributionAccessibility.screenAvailable,
-                companionCapabilities = DistributionAccessibility.companionCapabilities,
-                localPrivilege = PLAY_DISTRIBUTION && com.eggman.backstage.privileged.Privileged.available(),
                 calendar = s.calendar != null, alarms = s.alarms != null,
                 weather = s.modules().weatherApiKey.isNotBlank(),
                 memory = s.memory != null && s.modules().memoryEnabled,
@@ -73,10 +72,7 @@ class ToolRegistry(val tools: List<Tool>) {
     }
 
     private fun usable(t: Tool, a: Availability): Boolean {
-        if (PLAY_DISTRIBUTION) {
-            DistributionTools.available(t, a)?.let { return it }
-            if (t.name in SCREEN_TOOLS && !a.screen) return false
-        }
+        if (!a.operatesDevice && operatesDevice(t)) return false
         if (t.targets.isNotEmpty()) {
             val ok = (TargetKind.DESKTOP in t.targets && a.desktop) || (TargetKind.PHONE in t.targets && a.phone)
             if (!ok) return false
@@ -115,9 +111,6 @@ class ToolRegistry(val tools: List<Tool>) {
    */
     suspend fun execute(ctx: ToolContext, name: String, args: JSONObject): ToolResult {
         val tool = byName[name] ?: return ToolResult.error("Unknown tool '$name'. Available: ${tools.joinToString { it.name }}")
-        if (PLAY_DISTRIBUTION && name in SCREEN_TOOLS && !DistributionAccessibility.screenAvailable) {
-            return ToolResult.error(requireNotNull(DistributionAccessibility.status))
-        }
         if (args.has("_raw")) return ToolResult.error("Arguments for $name were not valid JSON: ${args.optString("_raw").take(200)}")
         return try {
             val a = Args(args)
@@ -150,6 +143,13 @@ class ToolRegistry(val tools: List<Tool>) {
         /** Tools without a screen target that still act on or hand over a screen. */
         val SCREEN_ADJACENT = setOf("window_control", "window_state", "pending_user_action", "switch_screen")
         val SKILL_TOOLS = setOf("list_skills", "use_skill", "read_skill_file", "run_skill_script")
+
+        /** Reads or acts on a screen, opens or controls apps, or drives the desktop. */
+        fun operatesDevice(t: Tool): Boolean =
+            t.targets.isNotEmpty() || t.name in SCREEN_TOOLS || t.name in SCREEN_ADJACENT || t.name.startsWith("desktop_") || t.name == "act_sequence"
+
+        fun deviceControlUnavailable(name: String) =
+            "$name is not available: this build's agent does not operate screens, apps or the desktop."
 
         fun noApprover(name: String) = "Refused: $name cannot be undone and needs the phone user's approval, which a direct MCP call " +
             "cannot get. Use execute_task instead: the phone asks its user (or the caller passes allow_irreversible)."

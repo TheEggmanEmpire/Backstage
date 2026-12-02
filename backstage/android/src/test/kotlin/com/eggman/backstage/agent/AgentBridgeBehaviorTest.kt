@@ -156,6 +156,7 @@ class AgentBridgeBehaviorTest {
     }
 
     @Test fun initialScreenIsAttachedToTheRequest() = runTest {
+        org.junit.Assume.assumeFalse("The Play build's agent has no screen to attach.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val llm = ScriptedLlm(script(text("ok")))
         val env = FakeEnv(this, llm)
         env.phone.capture = Screens.buttons("Search flights")

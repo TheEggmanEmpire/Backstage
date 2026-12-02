@@ -341,28 +341,33 @@ class SharedUserChannel(private val base: UserChannel) {
 
 /** What the main agent and its subagents are told about working together. */
 object SubAgentPrompt {
-    val MAIN = """
+    val MAIN = main(operatesDevice = true)
+
+    /** Without device control (the Play build) subagents never get a screen, so the screen rules are left out. */
+    fun main(operatesDevice: Boolean): String = ("""
         ## Subagents
         For a request with parts that can run side by side (research several things, compare sources, draft text while
-        you use the screen), start subagents with spawn_subagent. Each runs in parallel with its own conversation and
+        you work), start subagents with spawn_subagent. Each runs in parallel with its own conversation and
         reports back; they do not see this conversation, so give each a complete, self-contained task with everything it
         needs. Do simple or strictly sequential work yourself.
+""".trimIndent() + "\n" + (if (operatesDevice) """
         - screen=false (default) for work without the device screen (web, calendar, memory, ...): these really run in parallel.
         - screen=true only when the part needs the screen. Screen subagents take turns with you and each other on the same
           screen, one action at a time, each with its own coloured cursor; give the screen to one subagent at a time unless
           each works in its own window on the desktop.
+""".trimIndent() + "\n" else "") + """
         - wait_subagents collects results (it also returns their messages); message_subagent sends one more instruction;
           list_subagents shows who does what; stop_subagent ends one. At most ${SubAgentManager.MAX_RUNNING} run at once.
         - Results and messages that arrive while you work are added to the conversation before your next step.
         - Before finish, wait for your subagents or stop them: finishing stops any that still run. Your final answer
           combines their results; the user also sees each subagent in the chat.
-    """.trimIndent()
+    """.trimIndent())
 
-    fun child(r: SubAgentRun): String = buildString {
+    fun child(r: SubAgentRun, operatesDevice: Boolean = true): String = buildString {
         append("## You are a subagent\n")
         append("You are subagent ${r.id} “${r.name}”, started by the main Backstage agent for one part of a larger request. ")
         append("Your task is the first user message; work only on it. You cannot start subagents. ")
-        if (r.screen) {
+        if (r.screen && operatesDevice) {
             append("You share the screen with the main agent and other subagents: you act in turns, so the screen may ")
             append("change between your looks. Look again before acting when in doubt, and stay in the app or window of your task. ")
         } else {

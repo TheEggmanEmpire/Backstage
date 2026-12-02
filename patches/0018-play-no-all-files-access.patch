@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Wed, 2 Dec 2026 19:30:28 +0900
+Subject: [PATCH] play-no-all-files-access
+
+The Play build declares no MANAGE_EXTERNAL_STORAGE, so the Linux settings hide the whole-storage switch on that channel.
+---
+ .../src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt   | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
+index 6c872704b705241d56f4406799753d03e5b99375..b36c56700b420be19d28622e716d93f203d4ea8e 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
+@@ -7,6 +7,7 @@ import android.content.Intent
+ import android.content.pm.PackageManager
+ import android.net.Uri
+ import android.provider.Settings
++import moe.n4tsu.dextop.BuildConfig
+ 
+ /**
+  * Linux settings → Compatibility and permissions: the Android limits and grants that decide
+@@ -22,8 +23,9 @@ internal object LinuxCompat {
+             PackageManager.PERMISSION_GRANTED || LinuxContainerClient.privilegeAvailable(context)),
+         "camera" to granted(context, Manifest.permission.CAMERA),
+         "microphone" to granted(context, Manifest.permission.RECORD_AUDIO),
+-        // The whole shared storage may be shown too, besides the picked folders.
+-        "wholeStorageAvailable" to true,
++        // The whole shared storage may be shown too, besides the picked folders. The Play build has no
++        // all-files access: Linux sees only the folders the user picks.
++        "wholeStorageAvailable" to (BuildConfig.DISTRIBUTION_CHANNEL != "play"),
+         "wholeStorage" to android.os.Environment.isExternalStorageManager(),
+     )
+ 

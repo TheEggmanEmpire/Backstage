@@ -7,12 +7,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" tools:node="remove" />
     <uses-permission android:name="android.permission.SEND_SMS" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
-    <!-- Both apps must share a signer to use the companion service. -->
-    <permission android:name="com.eggman.backstage.agent.permission.CONTROL"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="com.eggman.backstage.agent.permission.CONTROL" />
+    <!-- Linux in the Play build sees only the folders the user picks (patch 0018 hides the whole-storage switch). -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <queries>
-        <package android:name="com.eggman.backstage.agent" />
         <intent>
             <action android:name="android.intent.action.SENDTO" />
             <data android:scheme="smsto" />
@@ -42,7 +39,7 @@
             android:label="@string/app_name"
             tools:replace="android:label" />
 
-        <!-- Screen access for the agent comes from the companion. -->
+        <!-- The desktop engine only: the Play build's agent has no screen tools. -->
         <service
             android:name="moe.n4tsu.dextop.MirrorService"
             android:label="@string/backstage_accessibility_label" />

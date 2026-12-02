@@ -124,7 +124,8 @@ class AgentService : Service() {
         val restarting = cur != null
         stopMcp()
         val env = Backstage.environment
-        val protocol = McpProtocol(BackstageMcpTools({ Backstage.controller }, env, wake = { env.wakeIfNeeded() }), serverVersion = versionName())
+        val protocol = McpProtocol(BackstageMcpTools({ Backstage.controller }, env, wake = { env.wakeIfNeeded() },
+            deviceControl = !com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION), serverVersion = versionName())
         val server = McpHttpServer(port, lan, { settings.mcpToken }, protocol,
             bindRetryDelaysMs = if (restarting) RESTART_BIND_RETRY_MS else emptyList())
         try {

@@ -14,9 +14,12 @@ class GlobalInstructionsAndModelsTest {
         val storage = MemoryStore()
         val s = Settings(storage)
         val default = s.effectiveGlobalInstructions()
-        for (term in listOf("desktop", "phone", "window_state", "desktop_launch_app", "left", "right", "maximize", "restore", "minimize",
-            "desktop_close_windows", "desktop_presentation", "recents", "two or three", "web_search", "fetch_url", "browser_search", "open_url",
-            "data", "primary", "independent", "units", "sources")) assertTrue(term, default.contains(term))
+        val research = listOf("two or three", "web_search", "fetch_url", "data", "primary", "independent", "units", "sources")
+        val device = listOf("desktop", "phone", "window_state", "desktop_launch_app", "left", "right", "maximize", "restore", "minimize",
+            "desktop_close_windows", "desktop_presentation", "recents", "browser_search", "open_url")
+        for (term in research) assertTrue(term, default.contains(term))
+        // The Play build's assistant gets no desktop or screen guidance.
+        for (term in device) assertEquals(term, !com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION, default.contains(term))
         s.globalInstructions = "Always check the source date."
         assertEquals(s.globalInstructions, Settings(storage).effectiveGlobalInstructions())
         val prompt = SystemPrompt.build(PromptContext(null, null, false, false, true, true, true, 0,

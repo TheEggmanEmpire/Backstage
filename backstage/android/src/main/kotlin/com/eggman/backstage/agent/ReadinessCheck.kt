@@ -27,17 +27,17 @@ data class ReadinessInputs(
     val accessibilityHost: Boolean = true,
     /** What the connected accessibility service's configuration does not grant the agent (AccessibilityBridge). */
     val accessibilityGaps: List<String> = emptyList(),
-    val companionStatus: String? = null,
+    /** Set when this build's agent has no screen access by design: readiness then needs only an AI provider. */
+    val screenlessReason: String? = null,
 )
 
 object ReadinessCheck {
     fun compute(i: ReadinessInputs): Readiness {
         val problems = buildList {
             i.providerProblem?.let { add("AI provider not configured: $it") }
-            if (!i.accessibilityEnabled) {
+            if (!i.accessibilityEnabled && i.screenlessReason == null) {
                 add(
-                    if (i.companionStatus != null) i.companionStatus
-                    else if (!i.accessibilityHost) AccessibilityEnabler.NO_HOST
+                    if (!i.accessibilityHost) AccessibilityEnabler.NO_HOST
                     else if (i.privilegedAvailable) "Accessibility service is off; ${i.appLabel} will switch it on automatically — or enable it in Settings → Accessibility."
                     else AccessibilityEnabler.manualGuidance(i.appLabel, i.sdkInt),
                 )
@@ -45,12 +45,14 @@ object ReadinessCheck {
             if (i.accessibilityEnabled && i.accessibilityGaps.isNotEmpty()) {
                 add("The accessibility service is missing what the agent needs (${i.accessibilityGaps.joinToString()}); switch it off and on again in Settings → Accessibility after updating ${i.appLabel}.")
             }
-            if (!i.screenOn) add(SCREEN_OFF)
-            else if (!i.unlocked) add(DEVICE_LOCKED)
-            if (i.hostPresent && !i.privilegedAvailable && !i.desktopActive) {
+            if (i.screenlessReason == null) {
+                if (!i.screenOn) add(SCREEN_OFF)
+                else if (!i.unlocked) add(DEVICE_LOCKED)
+            }
+            if (i.screenlessReason == null && i.hostPresent && !i.privilegedAvailable && !i.desktopActive) {
                 add("Background desktop unavailable: connect Dextop's wireless debugging (or Shizuku) so tasks can run on the desktop. Phone-screen control still works.")
             }
-            if (i.hostPresent && i.desktopActive && !i.directDisplay) {
+            if (i.screenlessReason == null && i.hostPresent && i.desktopActive && !i.directDisplay) {
                 add("The desktop runs in overlay-display mode, which the agent cannot read; restart the desktop from ${i.appLabel} to use the direct display.")
             }
         }
@@ -79,7 +81,7 @@ object ReadinessCheck {
     fun setupProblems(r: Readiness): List<String> = r.problems.filterNot { it == SCREEN_OFF || it == DEVICE_LOCKED }
 
     fun unattendedProblem(decision: com.eggman.backstage.exec.TargetDecision, i: ReadinessInputs): String? = when {
-        i.companionStatus != null -> null
+        i.screenlessReason != null -> null
         decision.kind == null -> "Not started: ${decision.reason}"
         !i.accessibilityEnabled -> "Not started: the agent cannot see or operate any screen. " +
             (compute(i).problems.firstOrNull { "ccessibility" in it } ?: "Turn on Backstage's accessibility service.")

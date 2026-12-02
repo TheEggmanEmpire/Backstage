@@ -277,16 +277,11 @@ class DesktopWindowsAndShortcutsTest {
         assertTrue(host.base.calls.isEmpty())
     }
 
-    @Test fun deterministicDesktopWindowToolsReachAgentAndMcpWithoutScreenAccess() {
-        val available = ToolRegistry.Availability(desktop = true, screen = false)
-        val deterministic = setOf("desktop_window_list", "desktop_close_windows", "desktop_launch_app")
-        val keyboard = setOf("desktop_shortcut", "desktop_key_combo")
+    @Test fun desktopToolsReachNeitherTheAgentNorMcpInPlay() {
+        val available = ToolRegistry.Availability.of(com.eggman.backstage.testutil.FakeServices(), desktop = true, vision = true, planMode = false)
         for (listed in listOf(reg.forAgent(available), reg.forMcp(available))) {
-            val names = listed.map { it.name }.toSet()
-            assertTrue(names.containsAll(deterministic))
-            assertTrue(names.intersect(keyboard).isEmpty())
+            assertTrue(listed.none { it.name.startsWith("desktop_") })
         }
-        assertTrue(reg.forAgent(ToolRegistry.Availability(desktop = false)).none { it.name in deterministic })
         assertTrue(reg["desktop_close_windows"]!!.description.contains("never use Close all"))
     }
 

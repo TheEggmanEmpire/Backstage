@@ -48,7 +48,7 @@ object AccessibilityDisclosure {
 
     private val desktopPoints = listOf(
         "The Backstage accessibility service manages the desktop window and sends keyboard and mouse input to the desktop.",
-        "Backstage-play-agent asks for its own permission to read and operate apps. The desktop service does not send screen content to your AI provider.",
+        "The AI assistant does not use this service: it does not read or operate apps or the screen, and no screen content is sent to your AI provider.",
         "To turn off desktop accessibility, disable Backstage in Android Accessibility settings. The desktop needs this service to run.",
     )
 

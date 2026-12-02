@@ -39,6 +39,8 @@ while read -r c subject; do
   git -C "$repo" format-patch -q -1 --zero-commit --no-signature --no-numbered --full-index \
     --start-number "$n" -o "$tmp" "$c"
 done < <(git -C "$repo" log --reverse --format='%H %s' upstream..HEAD)
+# Patches are published: one project identity, never the local git author.
+for f in "$tmp"/*.patch; do [ -e "$f" ] && sed -i '2s/^From: .*/From: TheEggmanEmpire <backstage@users.noreply.github.com>/' "$f"; done
 # Check before copying OR deleting: a truncated tree must leave the whole series intact.
 mapfile -t ps < <(patches)
 if ((n < ${#ps[@]})) && ! $force; then

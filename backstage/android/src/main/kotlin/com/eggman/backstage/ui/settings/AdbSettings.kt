@@ -25,10 +25,7 @@ internal fun rememberAdbAutoApprove(store: BackstageSettingsStore): State<Boolea
 /** Shizuku sends permission events; Dextop's wireless connection can also change silently. */
 @Composable
 internal fun rememberAdbAvailable(): State<Boolean> {
-    if (PLAY_DISTRIBUTION) {
-        val available = CompanionSetting.SHELL in availableCompanionSettings()
-        return remember(available) { mutableStateOf(available) }
-    }
+    if (PLAY_DISTRIBUTION) return remember { mutableStateOf(false) }
     return rememberLocalAdbAvailable()
 }
 

@@ -49,6 +49,7 @@ class OmpToolsTest {
         assertEquals(0, calls)
     }
     @Test fun unavailableNeverAsksAndAllToolsMutate() {
+        org.junit.Assume.assumeFalse("The Play build's agent has no OMP tools.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val hooks = RecordingHooks()
         assertTrue(run(tool("Install OMP first"), hooks).text.contains("Install OMP"))
         assertTrue(hooks.asked.isEmpty())

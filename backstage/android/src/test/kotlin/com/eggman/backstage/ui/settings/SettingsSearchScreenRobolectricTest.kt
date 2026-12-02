@@ -99,6 +99,7 @@ class SettingsSearchScreenRobolectricTest {
     }
 
     @Test fun registeredToolResultExpandsExperimentalMcpControls() {
+        org.junit.Assume.assumeFalse("The Play build's agent has no screen or app tools over MCP.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         compose.setContent { SettingsScreen(store, {}, {}) }
         compose.onNodeWithText("Search settings").performTextInput("tap_screen")
         compose.onNode(hasText("tap_screen") and !hasSetTextAction()).performScrollTo().performClick()

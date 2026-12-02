@@ -64,20 +64,18 @@ import com.eggman.backstage.ui.settings.ProviderSection
 import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.launch
 
-private enum class OnboardingPage { WELCOME, DESKTOP_ACCESS, DESKTOP_ACCESSIBILITY, AI_PROVIDER, MODEL, COMPANION }
+private enum class OnboardingPage { WELCOME, DESKTOP_ACCESS, DESKTOP_ACCESSIBILITY, AI_PROVIDER, MODEL }
 
 @Composable
 internal fun OnboardingWizard(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
-    companionReady: () -> Boolean = { true },
-    companionStep: (@Composable () -> Unit)? = null,
     automaticAccessibility: (suspend () -> String)? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val store = remember(context) { SettingsStores.get(context) }
-    val pages = if (companionStep == null) OnboardingPage.entries.dropLast(1) else OnboardingPage.entries
+    val pages = OnboardingPage.entries
     var refreshKey by remember { mutableIntStateOf(0) }
     var page by rememberSaveable { mutableStateOf(OnboardingPage.WELCOME) }
     var choice by rememberSaveable { mutableStateOf<ProviderSetupChoice?>(null) }
@@ -155,7 +153,6 @@ internal fun OnboardingWizard(
         desktopAccessibilityMissing != null -> desktopAccessibilityMissing
         !credentialsReady() -> R.string.onboarding_provider_missing
         !modelReady() -> R.string.onboarding_model_missing
-        !companionReady() -> R.string.onboarding_missing_companion
         else -> null
     }
     val finalPage = page == pages.last()
@@ -164,7 +161,7 @@ internal fun OnboardingWizard(
         OnboardingPage.DESKTOP_ACCESSIBILITY -> desktopAccessibilityMissing
         OnboardingPage.AI_PROVIDER -> if (credentialsReady()) null else R.string.onboarding_provider_missing
         OnboardingPage.MODEL -> if (modelReady()) null else R.string.onboarding_model_missing
-        OnboardingPage.WELCOME, OnboardingPage.COMPANION -> null
+        OnboardingPage.WELCOME -> null
     }
 
     fun openPrivilegeManager() {
@@ -234,7 +231,6 @@ internal fun OnboardingWizard(
                     chosenModel = model
                 }
             }
-            OnboardingPage.COMPANION -> companionStep?.invoke()
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -254,8 +250,7 @@ internal fun OnboardingWizard(
                 Text(stringResource(R.string.onboarding_next))
             } else Button(onClick = {
                 if (currentPrivilege() == ShizukuState.READY && store.accessibilityConsent &&
-                    desktopAccessibilityEnabled() && credentialsReady() && modelReady() &&
-                    companionReady()) {
+                    desktopAccessibilityEnabled() && credentialsReady() && modelReady()) {
                     store.onboardingDone = true
                     context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
                         .edit().putBoolean("flutter.setup_completed", true).apply()

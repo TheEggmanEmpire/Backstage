@@ -207,7 +207,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
             providerProblem = settings.providerConfig().problem(),
             accessibilityEnabled = AgentAccessibility.instance != null,
             accessibilityHost = DistributionAccessibility.hostAvailable,
-            companionStatus = DistributionAccessibility.status,
+            screenlessReason = DistributionAccessibility.status,
             accessibilityGaps = DistributionAccessibility.gaps(),
             privilegedAvailable = privileged,
             hostPresent = host != null,

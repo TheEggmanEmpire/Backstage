@@ -52,7 +52,7 @@ internal object AdbCommand {
         val secureContentWrite = Regex("""\bcontent\b""").containsMatchIn(plain) &&
             "content://settings/secure" in plain && write
         if (settings && (key && write || resetsSecure || secureContentWrite)) {
-            throw ToolArgumentException("Accessibility settings cannot be changed through ADB commands. Enable or disable accessibility services yourself in Android Settings; Backstage never enables the companion.")
+            throw ToolArgumentException("Accessibility settings cannot be changed through ADB commands. Enable or disable accessibility services yourself in Android Settings; Backstage never changes them through the shell.")
         }
     }
 

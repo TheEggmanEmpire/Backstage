@@ -172,6 +172,7 @@ class AdbCommandTest {
         assertEquals("confirm:Run ADB command as shell: `" + ("echo " + "x".repeat(350)) + "`?", hooks.asked.single())
     }
     @Test fun registryAvailabilityFiltersAgentAndMcp() {
+        org.junit.Assume.assumeFalse("The Play build's agent has no shell tools.", com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION)
         val registry = ToolRegistry.default()
         val unavailable = ToolRegistry.Availability(desktop = false, overlay = false, adb = false)
         val available = unavailable.copy(adb = true)

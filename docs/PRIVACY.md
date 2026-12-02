@@ -1,6 +1,6 @@
 # Backstage privacy policy
 
-Last updated: 21 November 2026. Applies to Backstage.
+Last updated: 2 December 2026. Applies to Backstage.
 Publisher: TheEggmanEmpire. Source and contact: [project repository](https://github.com/TheEggmanEmpire/Backstage).
 Do not post private information in a public GitHub issue.
 
@@ -13,7 +13,13 @@ communicate directly with providers, websites, other apps, and MCP clients or se
 
 ### Desktop and optional agent control
 
-Backstage's accessibility service provides both the desktop and agent screen control, after disclosure and consent.
+In the all-in-one build from GitHub, Backstage's accessibility service provides both the desktop and agent screen
+control, after disclosure and consent.
+
+In the Google Play build, the accessibility service runs the desktop only: it manages the desktop's windows and
+sends keyboard and mouse input to the desktop display. The AI assistant in that build does not read or operate the
+screen or other apps, and no screen content is sent to an AI endpoint. The rest of this section describes the
+all-in-one build.
 
 When you enable agent control and start a task, the agent can receive visible text, controls, window/app identity,
 and, when vision is enabled, screenshots of the selected display. Screen content may contain messages, contact
