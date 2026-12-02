@@ -121,6 +121,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
             ) else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (current != null && current.plan.isNotEmpty() && (active || current.status == TaskStatus.SUCCEEDED)) PlanCard(current.plan)
+        if (current != null && current.subAgents.isNotEmpty() && (active || current.finishedAtMs != null)) SubAgentsCard(current.subAgents)
 
         val showThreads by vm.showThreads.collectAsState()
         if (showThreads) ThreadList(vm, Modifier.weight(1f)) else LazyColumn(

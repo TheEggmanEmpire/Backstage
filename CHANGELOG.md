@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.6
+
+- **Subagents:** for requests with parts that can run side by side, the agent starts helpers that work in parallel and report back. It gives each its own task, sends them instructions, waits for their results and combines them in its answer. Up to 4 run at once. Not available with the omp engine.
+- The chat shows a **Subagents** card while they work: each helper's name and colour, whether it is working, waiting or done, and its latest step. Tap a helper to see its task and every step. The card stays in the task's history.
+- Subagents that need the screen take turns with the main agent on it, one action at a time, each with a cursor of its own colour and name. Questions and approvals from a subagent show its name.
+- New free models without an account: Pollinations (openai-fast) and LLM7 (gpt-oss 20B, Mistral Nemo, Codestral). They are added to existing Free models selections.
+- Free Auto ranks by the Artificial Analysis Intelligence Index v5 and gives less weight to context size and vision. A free model that has used up its allowance is treated as rate limited.
+
 ## 1.0.5
 
 - Free Auto no longer hangs on a model that does not answer: after 60 s it moves to the next model and benches the silent one for 5 minutes.

@@ -34,6 +34,7 @@ import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.ui.AgentViewModel
 import com.eggman.backstage.ui.StatusText
 import com.eggman.backstage.ui.chat.PlanCard
+import com.eggman.backstage.ui.chat.SubAgentsCard
 import com.eggman.backstage.ui.chat.sourceLabel
 import java.text.DateFormat
 import java.util.Date
@@ -78,6 +79,7 @@ fun HistoryScreen(vm: AgentViewModel, modifier: Modifier = Modifier) {
                             }
                             if (expanded == s.id) {
                                 if (s.plan.isNotEmpty()) PlanCard(s.plan)
+                                if (s.subAgents.isNotEmpty()) SubAgentsCard(s.subAgents)
                                 Text("${s.step} steps", style = MaterialTheme.typography.labelSmall)
                                 // where the time went (measured on this phone, never sent anywhere).
                                 s.timing?.summary()?.takeIf { it.isNotEmpty() }?.let { Text("Time: $it", style = MaterialTheme.typography.labelSmall) }

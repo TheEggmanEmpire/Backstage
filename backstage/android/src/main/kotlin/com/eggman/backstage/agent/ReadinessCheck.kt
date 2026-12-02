@@ -119,16 +119,16 @@ class ActiveTimer(startMs: Long) {
     private var activeAccum = 0L
     private var runningSince: Long? = startMs
 
-    fun pause(now: Long) {
+    @Synchronized fun pause(now: Long) {
         runningSince?.let { activeAccum += now - it }
         runningSince = null
     }
 
-    fun resume(now: Long) {
+    @Synchronized fun resume(now: Long) {
         if (runningSince == null) runningSince = now
     }
 
-    fun activeMs(now: Long): Long = activeAccum + (runningSince?.let { now - it } ?: 0)
+    @Synchronized fun activeMs(now: Long): Long = activeAccum + (runningSince?.let { now - it } ?: 0)
     val paused: Boolean get() = runningSince == null
 }
 

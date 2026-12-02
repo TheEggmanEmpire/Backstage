@@ -23,9 +23,10 @@ internal object Observe {
     const val MAX_SUPPRESSED = 2
     private val unchangedStreak = java.util.WeakHashMap<Executor, Int>()
     private val diffStreak = java.util.WeakHashMap<Executor, Int>()
-    private data class Shown(val state: ScreenState, val task: java.lang.ref.WeakReference<AgentHooks>?)
+    /** [task]: the task's root (shared by its subagents, owns the secrets); [agent]: who saw this listing. */
+    private data class Shown(val state: ScreenState, val task: java.lang.ref.WeakReference<Any>?, val agent: java.lang.ref.WeakReference<Any>? = task)
     private val lastShown = java.util.WeakHashMap<Executor, Shown>()
-    private data class Secrets(val task: java.lang.ref.WeakReference<AgentHooks>?, val values: MutableSet<String> = LinkedHashSet())
+    private data class Secrets(val task: java.lang.ref.WeakReference<Any>?, val values: MutableSet<String> = LinkedHashSet())
     private val secrets = java.util.WeakHashMap<Executor, Secrets>()
     private val hidden = java.util.WeakHashMap<Executor, Int>()
     const val FULL_EVERY = 6
@@ -52,8 +53,13 @@ internal object Observe {
             return null
         }
         val owner = if (previous != null) previous.task?.get() else registered?.task?.get()
-        if ((previous != null || registered != null) && owner !== ctx.hooks) {
+        if ((previous != null || registered != null) && owner !== ctx.taskKey) {
             reset(exec)
+            return null
+        }
+        // Another agent of the same task saw the last listing: this one gets a full listing, the task keeps its secrets.
+        if (previous != null && previous.agent?.get() !== ctx.hooks) {
+            invalidate(exec)
             return null
         }
         return previous?.state
@@ -62,15 +68,15 @@ internal object Observe {
     private fun remember(ctx: ToolContext?, exec: Executor, state: ScreenState) {
         if (ctx is FullScreenListingContext) { invalidate(exec); return }
         if (synchronized(hidden) { (hidden[exec] ?: 0) > 0 }) return
-        synchronized(lastShown) { lastShown[exec] = Shown(state, ctx?.hooks?.let { java.lang.ref.WeakReference(it) }) }
+        synchronized(lastShown) { lastShown[exec] = Shown(state, ctx?.taskKey?.let { java.lang.ref.WeakReference(it) }, ctx?.hooks?.let { java.lang.ref.WeakReference<Any>(it) }) }
     }
 
     fun registerSecret(ctx: ToolContext, exec: Executor, text: String) {
         if (text.length < 2) return
         shown(ctx, exec) // Discard a previous task's registrations before creating this task's set.
         synchronized(secrets) {
-            val existing = secrets[exec]?.takeIf { it.task?.get() === ctx.hooks }
-            val registered = existing ?: Secrets(ctx.hooks?.let { java.lang.ref.WeakReference(it) }).also { secrets[exec] = it }
+            val existing = secrets[exec]?.takeIf { it.task?.get() === ctx.taskKey }
+            val registered = existing ?: Secrets(ctx.taskKey?.let { java.lang.ref.WeakReference(it) }).also { secrets[exec] = it }
             registered.values += text
         }
     }
@@ -79,7 +85,7 @@ internal object Observe {
     fun redactText(exec: Executor, text: String, ctx: ToolContext? = null): String {
         val shownTask = synchronized(lastShown) { lastShown[exec]?.task?.get() }
         val values = synchronized(secrets) {
-            val task = ctx?.hooks ?: shownTask ?: secrets[exec]?.task?.get()
+            val task = ctx?.taskKey ?: shownTask ?: secrets[exec]?.task?.get()
             if (task != null) secrets.values.filter { it.task?.get() === task }.flatMap { it.values }.distinct()
             else secrets[exec]?.values?.toList().orEmpty()
         }

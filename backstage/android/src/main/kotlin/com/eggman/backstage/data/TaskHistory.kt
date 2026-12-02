@@ -104,6 +104,15 @@ object TaskRecordCodec {
         .put("startedAtMs", s.startedAtMs)
         .putOpt("finishedAtMs", s.finishedAtMs)
         .putOpt("timing", s.timing?.toJson())
+        .putOpt("subAgents", s.subAgents.takeIf { it.isNotEmpty() }?.let { list ->
+            JSONArray().apply {
+                list.forEach { v ->
+                    put(JSONObject().put("id", v.id).put("name", v.name).put("color", v.color).put("task", v.task)
+                        .put("status", v.status.name).put("screen", v.screen).put("actions", v.actions)
+                        .putOpt("lastAction", v.lastAction).putOpt("result", v.result).put("log", JSONArray(v.log)))
+                }
+            }
+        })
 
     fun decodeSnapshot(o: JSONObject): TaskSnapshot = TaskSnapshot(
         id = o.getString("id"),
@@ -122,6 +131,19 @@ object TaskRecordCodec {
         startedAtMs = o.optLong("startedAtMs"),
         finishedAtMs = if (o.has("finishedAtMs") && !o.isNull("finishedAtMs")) o.optLong("finishedAtMs") else null,
         timing = com.eggman.backstage.agent.api.TaskTiming.fromJson(o.optJSONObject("timing")),
+        subAgents = o.optJSONArray("subAgents")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { v ->
+                com.eggman.backstage.agent.api.SubAgentView(
+                    id = v.optString("id"), name = v.optString("name"), color = v.optInt("color"), task = v.optString("task"),
+                    status = runCatching { com.eggman.backstage.agent.api.SubAgentStatus.valueOf(v.optString("status")) }
+                        .getOrDefault(com.eggman.backstage.agent.api.SubAgentStatus.STOPPED),
+                    screen = v.optBoolean("screen"), actions = v.optInt("actions"),
+                    lastAction = if (v.isNull("lastAction")) null else v.optString("lastAction"),
+                    result = if (v.isNull("result")) null else v.optString("result"),
+                    log = v.optJSONArray("log")?.let { l -> (0 until l.length()).map { l.optString(it) } } ?: emptyList(),
+                )
+            }
+        } ?: emptyList(),
     )
 }
 

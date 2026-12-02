@@ -4,6 +4,7 @@ import com.eggman.backstage.agent.api.Answers
 import com.eggman.backstage.agent.api.Source
 import com.eggman.backstage.agent.api.TaskSnapshot
 import com.eggman.backstage.agent.api.TaskStatus
+import com.eggman.backstage.ui.chat.SubAgentText
 
 /** Pure description of the notification for a task snapshot (rendered by [Notifications]). */
 data class TaskNotificationModel(
@@ -83,8 +84,9 @@ data class TaskNotificationModel(
                         if (s.plan.isNotEmpty()) append("Step ${minOf(done + 1, s.plan.size)}/${s.plan.size}: ${current ?: "working"}")
                         else append(s.lastAction ?: "Working…")
                     }
+                    val subAgentSummary = SubAgentText.notificationLine(s.subAgents)?.let { " · $it" }.orEmpty()
                     TaskNotificationModel(
-                        NotifyChannels.STATUS, "Working: $prompt", detail.take(MAX_TEXT), ongoing = true,
+                        NotifyChannels.STATUS, "Working: $prompt", detail.take(MAX_TEXT - subAgentSummary.length) + subAgentSummary, ongoing = true,
                         progress = if (s.maxSteps > 0) s.step.coerceAtMost(s.maxSteps) to s.maxSteps else null,
                         actions = listOf(Action.Stop), alert = false,
                     )

@@ -58,6 +58,8 @@ interface LoopListener {
     fun onStatus(text: String) {}
     /** Where one step's time went (timing, local only). */
     fun onTiming(timing: StepTiming) {}
+    /** The agent waits for its turn on the shared screen (true) or got it (false). */
+    fun onScreenWait(waiting: Boolean) {}
 }
 
 data class LoopConfig(
@@ -81,6 +83,13 @@ data class LoopConfig(
     /** Model context window (tokens); history is summarized when a prompt exceeds [compressAt] of it. */
     val contextWindow: Long = 128_000,
     val compressAt: Double = 0.8,
+    /**
+     * The task's main agent: it owns the task-wide observation state (screen baselines, device-change lines) and
+     * resets it at the start. A subagent's loop shares that state and leaves it alone.
+   */
+    val primary: Boolean = true,
+    /** The action limit of the whole task, shared by the main agent and its subagents; null: only [maxActions]. */
+    val taskBudget: TaskBudget? = null,
 ) {
     /** Cap on model turns of any kind (actions, looks, waits, plans, nudges): twice the action budget. */
     val maxSteps: Int get() = maxActions * 2
@@ -121,6 +130,15 @@ class AgentLoop(
     var actions = 0
         private set
     private val stuck = StuckDetector()
+    /** Names of the tools offered in the current step; nothing else runs. */
+    private var offered: Set<String> = emptySet()
+    /** The listing each executor held after this agent's last screen call (shared screens: see [executeInTurn]). */
+    private val seenByMe = java.util.WeakHashMap<Executor, Any?>()
+
+    private fun targetsElement(args: JSONObject) = args.has("index") || args.has("nid") || (args.has("x") && args.has("y"))
+
+    private fun limitText(): String = if (actions >= config.maxActions) "the safety limit of ${config.maxActions} actions"
+        else "the task's safety limit of ${config.taskBudget?.limit} actions (shared with its subagents)"
     private val freshGuard = FreshScreenGuard()
     private var rulesShownFor: String? = null
     private var needsCompression = false
@@ -152,7 +170,7 @@ class AgentLoop(
     private fun pendingPlanSteps() = plan.filter { it.status == "pending" || it.status == "in_progress" }
 
     suspend fun run(conversation: MutableList<Message>): LoopOutcome {
-        com.eggman.backstage.tools.Observe.reset()
+        if (config.primary) com.eggman.backstage.tools.Observe.reset()
         var planNags = 0
         var nudges = 0
         var lastText = ""
@@ -180,8 +198,10 @@ class AgentLoop(
             step++
             listener.onStep(step)
             // The listing about to be sent carries the [device] changes: mark them delivered.
-            if (conversation.lastOrNull()?.let(::hasListing) == true) DeviceStateDiff.commit()
-            val tools = registry.forAgent(config.availability).map { if (config.planMode) withPlanArgument(it) else it.spec() }
+            if (config.primary && conversation.lastOrNull()?.let(::hasListing) == true) DeviceStateDiff.commit()
+            val offeredTools = registry.forAgent(config.availability)
+            offered = offeredTools.mapTo(HashSet()) { it.name }
+            val tools = offeredTools.map { if (config.planMode) withPlanArgument(it) else it.spec() }
             val request = LlmRequest(
                 // The system prompt and tools stay byte-identical for the whole task (a stable cache prefix). 
                 // the live plan goes with the newest user turn instead.
@@ -256,7 +276,8 @@ class AgentLoop(
                     continue
                 }
                 // update_plan only changes the checklist: it may come along with the turn's one action.
-                val planOnly = call.name == "update_plan" && config.planMode
+                // Starting or steering subagents touches no screen: it may come along with an action too.
+                val planOnly = (call.name == "update_plan" && config.planMode) || call.name in com.eggman.backstage.tools.SubAgentTools.FREE
                 if (acted && !planOnly) {
                     // One action, then observe (for every provider): later calls of the same turn
                     // are planned against a screen the first one may have changed.
@@ -265,19 +286,26 @@ class AgentLoop(
                 }
                 if (!planOnly) { acted = true; timedTool = call.name }
                 listener.onToolCall(call)
+                // Only the tools this agent was offered run, whatever name the model sends.
+                if (call.name !in offered) {
+                    val r = ToolResult.error("Tool '${call.name}' is not available to you. Use only the tools you were given.")
+                    listener.onToolResult(call, r)
+                    results += Part.ToolResult(call.id, r.text, isError = true, name = call.name)
+                    continue
+                }
                 val tool = registry[call.name]
                 // only tools that change something use up the action budget. The action after the last one
                 // allowed is refused (the model may still finish after the last allowed action).
                 if (tool?.mutating == true) {
-                    if (actions >= config.maxActions) {
-                        results += Part.ToolResult(call.id, "Not done: the safety limit of ${config.maxActions} actions is used up.", isError = true, name = call.name)
+                    if (actions >= config.maxActions || config.taskBudget?.tryTake() == false) {
+                        results += Part.ToolResult(call.id, "Not done: ${limitText()} is used up.", isError = true, name = call.name)
                         conversation += Message(Role.USER, results + skipRest(calls, call))
                         return limitReached("$actions actions", lastText)
                     }
                     actions++
                     listener.onAction(actions)
                 }
-                val result = (if (call.name == ActSequenceTool.NAME) runSequence(call) else executeCall(call, screenChanged, planNags < config.maxPlanNags)).also { r ->
+                val result = (if (call.name == ActSequenceTool.NAME) sequenceInTurn(call) else executeCall(call, screenChanged, planNags < config.maxPlanNags)).also { r ->
                     if (r.text.startsWith(PLAN_BLOCK)) planNags++
                 }
                 settleMs += result.settleMs
@@ -336,7 +364,24 @@ class AgentLoop(
         return null
     }
 
-    private suspend fun executeCall(call: Part.ToolCall, screenChanged: Boolean, mayNagPlan: Boolean): ToolResult {
+    /**
+     * Runs one call. While subagents share the screen, a screen call runs entirely in its turn: the approval check of
+     * the element, the freshness check, the action and the observation it returns, without another agent in between.
+     * [inTurn]: the caller (a sequence) already holds the turn.
+     */
+    private suspend fun executeCall(call: Part.ToolCall, screenChanged: Boolean, mayNagPlan: Boolean, inTurn: Boolean = false): ToolResult {
+        val turns = if (!inTurn && takesTurn(call.name)) ctx.screenTurns else null
+        return if (turns == null) executeInTurn(call, screenChanged, mayNagPlan)
+        else turns.turn(onWait = { listener.onScreenWait(it) }) { executeInTurn(call, screenChanged, mayNagPlan) }
+    }
+
+    /** Screen calls take turns; waiting for the screen does not (it would hold the screen while doing nothing). */
+    private fun takesTurn(name: String): Boolean {
+        if (name in TURN_FREE) return false
+        return name in TURN_ALWAYS || registry[name]?.targets?.isNotEmpty() == true
+    }
+
+    private suspend fun executeInTurn(call: Part.ToolCall, screenChanged: Boolean, mayNagPlan: Boolean): ToolResult {
         val tool = registry[call.name]
         val args = call.args
         // Plan mode: an acting tool may carry the updated checklist, applied before the action.
@@ -354,6 +399,20 @@ class AgentLoop(
             return ToolResult.error("Skipped: an earlier action in this turn changed the screen, so index ${args.opt("index")} may point elsewhere. Look at the new screen and act again.")
         }
         val exec = if (tool != null && tool.targets.isNotEmpty()) executorPeek(call) else null
+        // On a shared screen, an element index or position is only meaningful in the listing this agent saw last:
+        // another agent's look renumbers the elements (another app, another window).
+        if (exec != null && ctx.screenTurns != null && targetsElement(args)) {
+            val mine = synchronized(seenByMe) { seenByMe[exec] }
+            if (mine == null || mine !== exec.lastScreen) {
+                return ToolResult.error("Not done: another agent used the screen since your last look, so the element may be a different one. Look at the screen again (get_screen), then act.")
+            }
+        }
+        val result = executeChecked(call, tool, args, exec)
+        executorPeek(call)?.let { e -> synchronized(seenByMe) { seenByMe[e] = e.lastScreen } }
+        return result
+    }
+
+    private suspend fun executeChecked(call: Part.ToolCall, tool: com.eggman.backstage.tools.Tool?, args: JSONObject, exec: Executor?): ToolResult {
         // Irreversible tools ask the user themselves (ToolRegistry.execute): the guard would only make it ask twice.
         if (tool?.mutating == true && !tool.irreversible) {
             val el = elementFor(exec, args)
@@ -368,6 +427,10 @@ class AgentLoop(
                 return ToolResult.error("Not done: the user did not approve “$question”. Do not retry it unless the user asks again.")
             }
         }
+        return act(call, tool, args, exec)
+    }
+
+    private suspend fun act(call: Part.ToolCall, tool: com.eggman.backstage.tools.Tool?, args: JSONObject, exec: Executor?): ToolResult {
         // Re-read the screen right before acting; withhold the action if it changed meanwhile.
         val guarded = call.name in FreshScreenGuard.GUARDED || (call.name == "press_key" && args.optString("key").equals("back", true))
         if (guarded && exec != null) {
@@ -439,6 +502,12 @@ class AgentLoop(
      * budget), stopping at the first failure, at an index whose element differs from the listing the model saw,
      * or (stop_on_change) when another app comes to the front. One observation for the model at the end.
    */
+    /** A sequence holds the shared screen for all its steps and its final look (one turn, never nested). */
+    private suspend fun sequenceInTurn(call: Part.ToolCall): ToolResult {
+        val turns = ctx.screenTurns ?: return runSequence(call)
+        return turns.turn(onWait = { listener.onScreenWait(it) }) { runSequence(call) }
+    }
+
     private suspend fun runSequence(call: Part.ToolCall): ToolResult {
         val steps = call.args.optJSONArray("steps") ?: return ToolResult.error("steps must be an array")
         if (steps.length() == 0) return ToolResult.error("steps is empty")
@@ -447,7 +516,7 @@ class AgentLoop(
             val o = steps.optJSONObject(i) ?: return ToolResult.error("step ${i + 1} must be an object")
             val name = o.optString("tool")
             val t = registry[name]
-            if (name !in ActSequenceTool.ALLOWED || t == null || t.irreversible) {
+            if (name !in ActSequenceTool.ALLOWED || name !in offered || t == null || t.irreversible) {
                 return ToolResult.error("step ${i + 1}: '$name' cannot run in a sequence (allowed: ${ActSequenceTool.ALLOWED.joinToString()})")
             }
             val a = JSONObject((o.optJSONObject("args") ?: JSONObject()).toString())
@@ -494,12 +563,12 @@ class AgentLoop(
                     break
                 }
             }
-            if (actions >= config.maxActions) { stop = "the safety limit of ${config.maxActions} actions is used up"; break }
+            if (actions >= config.maxActions || config.taskBudget?.tryTake() == false) { stop = "${limitText()} is used up"; break }
             actions++
             listener.onAction(actions)
             listener.onToolCall(sub)
             val r = com.eggman.backstage.tools.Observe.withoutShowing(exec) {
-                executeCall(sub, screenChanged = false, mayNagPlan = false)
+                executeCall(sub, screenChanged = false, mayNagPlan = false, inTurn = true)
             }
             listener.onToolResult(sub, r)
             settle += r.settleMs
@@ -534,6 +603,10 @@ class AgentLoop(
         const val ONE_PER_TURN = "Skipped: only the first tool call of a turn runs. Look at its result, then make the next call."
         /** Upper bound when the output budget is raised after an empty, length-truncated reply. */
         const val MAX_TOKENS_CEILING = 32_768
+        /** Screen waits: they only read, and holding the turn would starve the agents they wait for. */
+        val TURN_FREE = setOf("wait", "await_screen_change")
+        /** No screen target, but the screen must stay still meanwhile (the user acts on it). */
+        val TURN_ALWAYS = setOf("pending_user_action", "window_control", "window_state")
     }
 }
 

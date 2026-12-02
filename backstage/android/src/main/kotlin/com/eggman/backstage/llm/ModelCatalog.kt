@@ -51,7 +51,10 @@ class ModelCatalog(
         } catch (e: LlmException) {
             if (e.kind == LlmErrorKind.AUTH) ModelListResult.KeyRejected(e.message ?: "rejected") else ModelListResult.Unavailable(e.message ?: "unavailable")
         }
-        if (r is ModelListResult.Loaded) cache[key] = clock() to r
+        // A list consisting only of bundled free models can be refreshed as soon as a live lane responds.
+        if (r is ModelListResult.Loaded &&
+            (config.provider != ProviderId.FREE || r.models.any { it.id !in FreeModels.STATIC_CATALOG })
+        ) cache[key] = clock() to r
         return r
     }
 
@@ -138,15 +141,12 @@ class ModelCatalog(
                 })
             }
             ProviderId.FREE -> {
-                // Both lanes; one being down still lists the other.
-                val errors = ArrayList<String>()
-                val models = FreeModels.LANES.flatMap { lane ->
+                val models = FreeModels.CATALOG_LANES.flatMap { lane ->
                     try { FreeModels.parseCatalog(lane, get("${lane.base}/models", emptyMap())) }
                     catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (e: Exception) { errors += "${lane.label}: ${e.message}"; emptyList() }
+                    catch (_: Exception) { emptyList() }
                 }
-                if (models.isEmpty() && errors.isNotEmpty()) ModelListResult.Unavailable(errors.joinToString("; "))
-                else ModelListResult.Loaded(models.sortedBy { it.id.lowercase() })
+                ModelListResult.Loaded((models + FreeModels.STATIC_CATALOG.values).sortedBy { it.id.lowercase() })
             }
             // No model list for subscription sign-ins: the catalog's recommendations are the choices.
             ProviderId.CHATGPT -> ModelListResult.Loaded(c.provider.recommended)

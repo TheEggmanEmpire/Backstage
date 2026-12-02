@@ -66,18 +66,18 @@ internal fun FreeModelsBox(store: BackstageSettingsStore) {
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     if (!on) return
     Text("Free Auto order", style = MaterialTheme.typography.labelLarge)
-    Text("Score = intelligence + context (2 per doubling above 32K, max 10) + 5 for vision. Intelligence scores ship with each " +
-        "app update (Artificial Analysis Intelligence Index, ${FreeModels.INTEL_AS_OF}); a model without one is placed at the median, " +
-        "so context and vision decide. A failed request moves on to the next model, up to ${FreeModels.RETRIES} times. Requests with " +
-        "screenshots go to vision models first and skip text-only ones. A model that does not answer within " +
-        "${FreeModels.STALL_MS / 1000} s is skipped and sits out 5 minutes; a rate-limited one sits out a minute, or as long as " +
+    Text("Score = intelligence + context (1 per doubling above 131,072 tokens, max 3) + 2 for vision. Intelligence uses the " +
+        "Artificial Analysis Intelligence Index v5 (${FreeModels.INTEL_AS_OF}). Models without a v5 score get 5 points. " +
+        "Model routers rank last. A failed request moves on to the next model, up to ${FreeModels.RETRIES} times. Requests " +
+        "with screenshots prefer vision models. A model that does not answer within ${FreeModels.STALL_MS / 1000} s sits out " +
+        "5 minutes. A rate-limited model sits out a minute, or as long as " +
         "the server asks (up to a day).",
         style = MaterialTheme.typography.bodySmall)
     if (order.isEmpty()) Text("Enable at least one free model below.", style = MaterialTheme.typography.bodySmall)
     order.forEachIndexed { i, c ->
-        val intel = if (c.estimated) "~${fmt(c.intelligence)} (no score yet: median)" else fmt(c.intelligence)
+        val intel = c.intelligence?.let(::fmt) ?: "${fmt(FreeModels.UNSCORED_INTELLIGENCE)} (no v5 score)"
         val parts = listOfNotNull("intelligence $intel", c.context?.let { "${ctxLabel(it)} ctx" }, "vision".takeIf { c.vision == true })
-        Text("${i + 1}. ${c.model} — ${fmt(c.score)} (${parts.joinToString(" · ")})", style = MaterialTheme.typography.bodySmall)
+        Text("${i + 1}. ${c.route.model} — ${fmt(c.score)} (${parts.joinToString(" · ")})", style = MaterialTheme.typography.bodySmall)
     }
 }
 

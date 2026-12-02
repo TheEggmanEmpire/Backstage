@@ -249,6 +249,18 @@ interface ToolContext {
      * (desktop_presentation full) check it ([PresentationRequest]).
    */
     val userWords: List<String>? get() = null
+    /**
+     * The task this call belongs to: the main agent's hooks, shared by its subagents. Secrets typed during the task are
+     * masked for all of them; screen listings are tracked per agent ([hooks]). Null: the task is [hooks] (no subagents);
+     * read it through [taskKey].
+   */
+    val taskOwner: Any? get() = null
+    /** Starts and steers subagents (the main agent of a task that may use them); null elsewhere. */
+    val subAgents: com.eggman.backstage.agent.SubAgentHost? get() = null
+    /** A subagent's line to the agent that started it; null for the main agent. */
+    val parentLink: com.eggman.backstage.agent.ParentLink? get() = null
+    /** Turns on the shared screen while subagents use it; null when nobody shares it. */
+    val screenTurns: com.eggman.backstage.agent.ScreenTurns? get() = null
 }
 
 /**
@@ -309,3 +321,6 @@ fun parseTarget(value: String?): TargetKind? = when (value?.trim()?.lowercase())
     "phone", "screen", "main" -> TargetKind.PHONE
     else -> null
 }
+
+/** The task a call belongs to ([ToolContext.taskOwner], else its own hooks). */
+val ToolContext.taskKey: Any? get() = taskOwner ?: hooks

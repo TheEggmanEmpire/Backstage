@@ -42,13 +42,19 @@ class LlmHttp(
         .callTimeout(timeouts.callMs, TimeUnit.MILLISECONDS)
         .build()
 
-    suspend fun postJson(url: String, headers: Map<String, String>, body: JSONObject): JSONObject {
+    suspend fun postJson(
+        url: String,
+        headers: Map<String, String>,
+        body: JSONObject,
+        responseError: ((RawResponse) -> LlmException?)? = null,
+    ): JSONObject {
         val builder = Request.Builder().url(url).post(body.toString().toRequestBody(JSON))
         headers.forEach { (k, v) -> builder.header(k, v) }
         val resp = execute(client, builder.build(), maxResponse)
         if (resp.code in 200..299 && resp.truncated) {
             throw LlmException(LlmErrorKind.INVALID_RESPONSE, "Provider response exceeded $maxResponse bytes", resp.code)
         }
+        responseError?.invoke(resp)?.let { throw it }
         if (resp.code !in 200..299) throw mapHttpError(resp.code, resp.body, resp.retryAfter)
         return try {
             JSONObject(resp.body)

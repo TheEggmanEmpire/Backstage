@@ -17,6 +17,7 @@ class OpenAiCompatClient(
     private val http: LlmHttp = LlmHttp(),
     reasoningEffort: String? = null,
     extraHeaders: Map<String, String> = emptyMap(),
+    private val responseError: ((LlmHttp.RawResponse) -> LlmException?)? = null,
 ) : LlmClient {
 
     data class Dialect(
@@ -45,7 +46,7 @@ class OpenAiCompatClient(
             if (apiKey.isNotBlank()) put("Authorization", "Bearer $apiKey")
             putAll(dialect.extraHeaders)
         }
-        val json = http.postJson(chatUrl(provider, baseUrl), headers, body)
+        val json = http.postJson(chatUrl(provider, baseUrl), headers, body, responseError)
         return decodeResponse(json)
     }
 

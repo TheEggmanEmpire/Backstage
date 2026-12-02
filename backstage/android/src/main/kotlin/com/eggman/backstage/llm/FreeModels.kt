@@ -5,13 +5,11 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.math.ln
-import kotlin.math.roundToLong
+import kotlin.math.log2
 
 /**
- * The built-in "Free models" provider: keyless free tiers that their operators offer without an account
- * (KiloCode Gateway `isFree` models, OVHcloud AI Endpoints anonymous access). Model ids carry their lane:
- * `kilo/<upstream id>`, `ovh/<upstream id>`, plus [AUTO] ("Free Auto").
+ * The built-in "Free models" provider uses keyless free tiers. Model IDs carry their lane
+ * as `<lane>/<upstream id>`. [AUTO] selects Free Auto.
  *
  * Free Auto sends each request to the best-ranked enabled free model and moves on to the next one when a
  * model fails (rate limit, outage, withdrawn model, network error).
@@ -24,18 +22,31 @@ object FreeModels {
 
     val KILO = Lane("kilo", "https://api.kilo.ai/api/gateway", "KiloCode")
     val OVH = Lane("ovh", "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "OVHcloud")
-    val LANES = listOf(KILO, OVH)
+    val POLLINATIONS = Lane("pollinations", "https://text.pollinations.ai/openai", "Pollinations")
+    val LLM7 = Lane("llm7", "https://api.llm7.io/v1", "LLM7")
+    val CATALOG_LANES = listOf(KILO, OVH)
+    val LANES = CATALOG_LANES + listOf(POLLINATIONS, LLM7)
+
+    private fun textModel(lane: Lane, model: String, context: Long, tools: Boolean? = null): ModelInfo =
+        ModelInfo("${lane.key}/$model", "$model (${lane.label})", tools = tools, vision = false, context = context)
+
+    val STATIC_CATALOG = listOf(
+        textModel(POLLINATIONS, "openai-fast", 128_000, tools = true),
+        textModel(LLM7, "gpt-oss:20b", 128_000),
+        textModel(LLM7, "mistral-Nemo-Instruct-2407", 128_000),
+        textModel(LLM7, "codestral-latest", 32_000),
+    ).associateBy { it.id }
 
     /** Enabled on a fresh install. */
     val SEED = listOf(
         AUTO, "ovh/DeepSeek-V4.1-Flash-1017", "kilo/reflection/beam-free", "kilo/kilo-auto/free",
         "kilo/nvidia/nemotron-3.5-lightning:free", "kilo/nvidia/nemotron-3-ultra-550b-a55b:free",
         "kilo/nvidia/nemotron-3.5-super-vl:free", "ovh/gpt-oss-120b", "ovh/Qwen3.8-27B",
-    )
+    ) + STATIC_CATALOG.keys
 
     val SEED_INFO: List<ModelInfo> = SEED.map {
         if (it == AUTO) ModelInfo(AUTO, AUTO_NAME, default = true, tools = true, vision = true, note = "best available, switches when one is rate limited")
-        else ModelInfo(it, displayName(it), tools = true)
+        else STATIC_CATALOG[it] ?: ModelInfo(it, displayName(it), tools = true)
     }
 
     /** OVH lists speech, image, embedding and guard models next to its chat models. */
@@ -48,6 +59,7 @@ object FreeModels {
         val i = id.indexOf('/')
         if (i <= 0) return null
         val lane = LANES.firstOrNull { it.key == id.substring(0, i) } ?: return null
+        if (lane !in CATALOG_LANES && id !in STATIC_CATALOG) return null
         return Route(lane, id.substring(i + 1)).takeIf { it.model.isNotBlank() }
     }
 
@@ -58,12 +70,12 @@ object FreeModels {
     // ---- Free Auto ranking -----------------------------------------------------------------------
 
     /**
-     * Artificial Analysis Intelligence Index (artificialanalysis.ai/leaderboards/models), shipped with the app
-     * and refreshed for each release. Free models without a score are placed by the median rule in [rank].
+     * Artificial Analysis Intelligence Index v5 (artificialanalysis.ai/leaderboards/models).
      */
-    const val INTEL_AS_OF = "2026-11-24"
+    const val INTEL_AS_OF = "2026-11-25"
+    const val UNSCORED_INTELLIGENCE = 5.0
     val INTEL: Map<String, Double> = mapOf(
-        "ovh/DeepSeek-V4.1-Flash-1017" to 33.0,
+        "ovh/DeepSeek-V4.1-Flash-1017" to 32.0,
         "ovh/Qwen3.8-27B" to 20.0,
         "kilo/reflection/beam-free" to 18.0,
         "kilo/nvidia/nemotron-3.5-super-vl:free" to 14.0,
@@ -78,45 +90,32 @@ object FreeModels {
 
     data class Caps(val context: Long? = null, val vision: Boolean? = null)
 
+    fun modelCaps(id: String, detected: Caps): Caps =
+        STATIC_CATALOG[id]?.let { Caps(it.context, it.vision) } ?: detected
+
     data class Candidate(
         val id: String,
-        val base: String,
-        val model: String,
-        val lane: String,
+        val route: Route,
         val score: Double,
-        val intelligence: Double,
-        /** True when [intelligence] is the median stand-in, not a published score. */
-        val estimated: Boolean,
+        val intelligence: Double?,
         val context: Long?,
         val vision: Boolean?,
     )
 
-    private fun median(xs: List<Double>): Double {
-        if (xs.isEmpty()) return 15.0
-        val a = xs.sorted()
-        val k = a.size / 2
-        return if (a.size % 2 == 1) a[k] else (a[k - 1] + a[k]) / 2
-    }
-
     /**
-     * score = intelligence + context + vision
-     *   intelligence: [INTEL]; a model without one gets the median of the known scores among the candidates
-     *   context: 2 points per doubling above 32K, 0..10 (1M ≈ 10)
-     *   vision: +5
+     * Score adds intelligence (5 if unscored), one point per context doubling above 128 Ki tokens
+     * (up to 3 points), and 2 points for vision.
      * Routers go last; ties break by id.
      */
     fun rank(enabled: Collection<String>, caps: (String) -> Caps): List<Candidate> {
-        val ids = enabled.filter { it != AUTO && route(it) != null }.distinct()
-        val mid = median(ids.mapNotNull { INTEL[it] })
-        return ids.map { id ->
-            val r = route(id)!!
-            val c = caps(id)
-            val known = INTEL[id]
-            val intel = known ?: mid
-            val ctxPoints = c.context?.takeIf { it > 0 }?.let { (2 * ln(it / 32_768.0) / ln(2.0)).coerceIn(0.0, 10.0) } ?: 0.0
-            val visionPoints = if (c.vision == true) 5.0 else 0.0
-            val score = ((intel + ctxPoints + visionPoints) * 10).roundToLong() / 10.0
-            Candidate(id, r.lane.base, r.model, r.lane.label, score, intel, known == null, c.context, c.vision)
+        return enabled.distinct().mapNotNull { id ->
+            val route = route(id) ?: return@mapNotNull null
+            val c = modelCaps(id, caps(id))
+            val intel = INTEL[id]
+            val ctxPoints = c.context?.takeIf { it > 131_072 }?.let { log2(it / 131_072.0).coerceAtMost(3.0) } ?: 0.0
+            val visionPoints = if (c.vision == true) 2.0 else 0.0
+            val score = (intel ?: UNSCORED_INTELLIGENCE) + ctxPoints + visionPoints
+            Candidate(id, route, score, intel, c.context, c.vision)
         }.sortedWith(compareBy<Candidate> { if (ROUTERS.matches(it.id)) 1 else 0 }.thenByDescending { it.score }.thenBy(String.CASE_INSENSITIVE_ORDER) { it.id })
     }
 
@@ -144,6 +143,7 @@ object FreeModels {
 
     /** Chat models of one lane's `/models` reply, as free ids. Kilo: `isFree` only. OVH: no speech/image/embedding/guard. */
     fun parseCatalog(lane: Lane, json: JSONObject): List<ModelInfo> {
+        if (lane !in CATALOG_LANES) return emptyList()
         val data = json.optJSONArray("data") ?: return emptyList()
         return (0 until data.length()).mapNotNull { data.optJSONObject(it) }.mapNotNull { m ->
             val upstream = m.optString("id").ifBlank { return@mapNotNull null }
@@ -176,7 +176,19 @@ object FreeModels {
 
     /** A 400/404/415/422 on a request with images: the model (or every endpoint behind it) takes text only. */
     fun isImageRejection(e: LlmException): Boolean =
-        e.httpCode in setOf(400, 404, 415, 422) && e.kind != LlmErrorKind.CONTEXT_LENGTH
+        e.httpCode in setOf(400, 404, 415, 422) &&
+            e.kind != LlmErrorKind.CONTEXT_LENGTH && e.kind != LlmErrorKind.RATE_LIMIT
+
+    /** LLM7 can report allowance exhaustion with a non-429 response. */
+    internal fun llm7Error(response: LlmHttp.RawResponse): LlmException? {
+        val detail = "free token allowance has been reached"
+        if (!response.body.contains(detail, ignoreCase = true)) return null
+        if (response.code in 200..299) {
+            val choices = runCatching { JSONObject(response.body).optJSONArray("choices") }.getOrNull()
+            if (choices?.optJSONObject(0) != null) return null
+        }
+        return LlmException(LlmErrorKind.RATE_LIMIT, "LLM7: $detail", response.code, LlmHttp.parseRetryAfter(response.retryAfter))
+    }
 
     /** How long a model sits out after [e]; null = not at all (the next request may use it again). */
     fun cooldownFor(e: LlmException): Long? = when {

@@ -46,6 +46,10 @@ class ToolRegistry(val tools: List<Tool>) {
         val screen: Boolean = true,
         val companionCapabilities: Int = 0,
         val localPrivilege: Boolean = false,
+        /** The main agent may start subagents (spawn_subagent and its companions). */
+        val subAgents: Boolean = false,
+        /** The agent is a subagent (message_parent). */
+        val subAgentChild: Boolean = false,
     ) {
         companion object {
             /** What the given device services can actually do. */
@@ -89,6 +93,10 @@ class ToolRegistry(val tools: List<Tool>) {
         DeviceControlTools.capabilityOf[t.name]?.let { cap -> if (cap !in a.deviceCapabilities) return false }
         if (t.name == "move_floating_widget" && !a.overlay) return false
         if (t.name in SKILL_TOOLS && !a.skills) return false
+        if (t.name in SubAgentTools.MAIN && !a.subAgents) return false
+        if (t.name == SubAgentTools.CHILD && !a.subAgentChild) return false
+        // Without any screen (a subagent that works without it) the window and hand-over tools have nothing to act on.
+        if (!a.desktop && !a.phone && t.name in SCREEN_ADJACENT) return false
         return true
     }
 
@@ -139,6 +147,8 @@ class ToolRegistry(val tools: List<Tool>) {
             "get_screen", "screenshot", "tap", "long_press", "swipe", "scroll",
             "type_text", "press_key", "await_screen_change", "browser_search", "get_notifications",
         )
+        /** Tools without a screen target that still act on or hand over a screen. */
+        val SCREEN_ADJACENT = setOf("window_control", "window_state", "pending_user_action", "switch_screen")
         val SKILL_TOOLS = setOf("list_skills", "use_skill", "read_skill_file", "run_skill_script")
 
         fun noApprover(name: String) = "Refused: $name cannot be undone and needs the phone user's approval, which a direct MCP call " +
@@ -159,7 +169,7 @@ class ToolRegistry(val tools: List<Tool>) {
                 DesktopStartTool(), DesktopStatusTool(), DesktopPresentationTool(), LaunchAppTool("desktop_launch_app", forceDesktop = true),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopRightClickTool(), DesktopScrollWheelTool())), DesktopWindowListTool(), DesktopCloseWindowsTool(),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), WindowStateTool(), WindowControlTool(),
-                UpdatePlanTool(), ActSequenceTool(), AskUserTool(), PendingUserActionTool(), ConfirmActionTool(), MoveFloatingWidgetTool(), FinishTool(),
+                UpdatePlanTool(), ActSequenceTool(), *SubAgentTools.all(), AskUserTool(), PendingUserActionTool(), ConfirmActionTool(), MoveFloatingWidgetTool(), FinishTool(),
             ),
         )
     }

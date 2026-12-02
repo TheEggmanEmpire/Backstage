@@ -19,6 +19,12 @@ data class CursorState(
     val direction: String? = null,
     val label: String? = null,
     val durationMs: Long = 0,
+    /** Whose cursor this is: "" for the main agent, else the subagent's id. Each owner has its own cursor. */
+    val owner: String = "",
+    /** The owner's colour (ARGB); null draws the main agent's look. */
+    val color: Int? = null,
+    /** Short name drawn next to a subagent's cursor; null for the main agent. */
+    val name: String? = null,
 ) {
     val visible: Boolean get() = action != CursorAction.HIDDEN && at != null
 }
@@ -115,9 +121,18 @@ interface CursorSink {
 }
 
 /**
- * The agent cursor: executors report each action before carrying it out ([before]), the controller reports thinking,
- * the step label and the end of a task. Off without a sink (tests, no accessibility service) or when "Show agent cursor"
- * is off.
+ * Whose cursor the actions of a coroutine move: the main agent has none in its context, a subagent's coroutines carry
+ * its id, colour and name. Executors report actions without knowing who acts; [AgentCursor] reads this element.
+ */
+data class CursorOwner(val id: String, val color: Int, val name: String) :
+    kotlin.coroutines.AbstractCoroutineContextElement(CursorOwner) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<CursorOwner>
+}
+
+/**
+ * The agent cursors: executors report each action before carrying it out ([before]), the controller reports thinking,
+ * the step label and the end of a task. Each owner (the main agent, every subagent) has a cursor of its own on the
+ * display it acts on. Off without a sink (tests, no accessibility service) or when "Show agent cursor" is off.
  */
 object AgentCursor {
     @Volatile var sink: CursorSink? = null
@@ -126,47 +141,69 @@ object AgentCursor {
     @Volatile var leadSettingMs: () -> Int = { CursorTiming.DEFAULT_LEAD_MS }
     @Volatile var clock: () -> Long = { System.currentTimeMillis() }
 
-    @Volatile var state = CursorState()
-        private set
-    @Volatile private var lastAt = 0L
+    private val states = java.util.concurrent.ConcurrentHashMap<String, CursorState>()
+    private val lastAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** The main agent's cursor. */
+    val state: CursorState get() = states[""] ?: CursorState()
+
+    /** Every owner's cursor (main agent first). */
+    fun all(): List<CursorState> = states.values.sortedBy { it.owner.isNotEmpty() }
 
     private fun on(): Boolean = sink != null && runCatching { enabled() }.getOrDefault(false)
 
-    /** Shows [event] and waits the lead time, so the cursor arrives slightly before the action. */
+    private fun stamp(s: CursorState, o: CursorOwner?): CursorState =
+        if (o == null) s.copy(owner = "", color = null, name = null) else s.copy(owner = o.id, color = o.color, name = o.name)
+
+    /** Shows [event] with the calling coroutine's cursor and waits the lead time, so it arrives slightly before the action. */
     suspend fun before(event: CursorEvent) {
         val s = sink ?: return
         if (!on()) return
-        val prev = state
-        val next = CursorModel.next(prev, event)
+        val owner = kotlinx.coroutines.currentCoroutineContext()[CursorOwner]
+        val key = owner?.id.orEmpty()
+        val prev = states[key] ?: CursorState()
+        val next = stamp(CursorModel.next(prev, event), owner)
         val now = clock()
-        val dup = CursorModel.duplicate(prev, next, now - lastAt)
-        state = next
-        lastAt = now
+        val dup = CursorModel.duplicate(prev, next, now - (lastAt[key] ?: 0L))
+        states[key] = next
+        lastAt[key] = now
         runCatching { s.render(next) }
         if (dup) return
         val lead = CursorTiming.leadMs(true, runCatching { leadSettingMs() }.getOrDefault(CursorTiming.DEFAULT_LEAD_MS), runCatching { s.animatorScale() }.getOrDefault(1f))
         if (lead > 0) delay(lead)
     }
 
-    fun thinking() = update(CursorEvent.Thinking())
-    fun label(text: String?) = update(CursorEvent.Label(text))
+    /** [owner] is thinking (null: the main agent). */
+    fun thinking(owner: CursorOwner? = null) = update(CursorEvent.Thinking(), owner)
+    fun label(text: String?, owner: CursorOwner? = null) = update(CursorEvent.Label(text), owner)
 
+    /** Hides every cursor (the task ended). */
     fun hide() {
-        state = CursorState()
-        runCatching { sink?.render(state) }
+        val owners = states.keys.toList()
+        states.clear(); lastAt.clear()
+        val s = sink ?: return
+        (owners.ifEmpty { listOf("") }).forEach { o -> runCatching { s.render(CursorState(owner = o)) } }
     }
 
-    private fun update(e: CursorEvent) {
+    /** Hides [owner]'s cursor (a subagent ended); the others stay. */
+    fun hide(owner: CursorOwner) {
+        states.remove(owner.id); lastAt.remove(owner.id)
+        runCatching { sink?.render(CursorState(owner = owner.id, color = owner.color, name = owner.name)) }
+    }
+
+    private fun update(e: CursorEvent, owner: CursorOwner?) {
         val s = sink ?: return
         if (!on()) return
-        state = CursorModel.next(state, e)
-        runCatching { s.render(state) }
+        val key = owner?.id.orEmpty()
+        val next = stamp(CursorModel.next(states[key] ?: CursorState(), e), owner)
+        states[key] = next
+        runCatching { s.render(next) }
     }
 
-    /** Runs a capture of [displayId] with the cursor off screen (screenshots and frames the agent reads). */
+    /** Runs a capture of [displayId] with the cursors off screen (screenshots and frames the agent reads). */
     suspend fun <T> hiddenDuring(displayId: Int, block: suspend () -> T): T {
         val s = sink
-        if (s == null || !state.visible || state.displayId != displayId) return block()
+        if (s == null || states.values.none { it.visible && it.displayId == displayId }) return block()
         runCatching { s.hideForCapture(displayId) }
         try {
             return block()
@@ -178,6 +215,6 @@ object AgentCursor {
     /** Tests. */
     internal fun reset() {
         sink = null; enabled = { true }; leadSettingMs = { CursorTiming.DEFAULT_LEAD_MS }; clock = { System.currentTimeMillis() }
-        state = CursorState(); lastAt = 0L
+        states.clear(); lastAt.clear()
     }
 }

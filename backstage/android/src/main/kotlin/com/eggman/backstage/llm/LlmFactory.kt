@@ -56,6 +56,15 @@ object LlmFactory {
         "User-Agent" to config.userAgent,
     )
 
+    internal fun freeClient(route: FreeModels.Route, vision: Boolean, http: LlmHttp): LlmClient {
+        val id = "${route.lane.key}/${route.model}"
+        return OpenAiCompatClient(
+            ProviderId.FREE, route.lane.base, "", route.model,
+            vision && FreeModels.STATIC_CATALOG[id]?.vision != false, http,
+            responseError = FreeModels::llm7Error.takeIf { route.lane == FreeModels.LLM7 },
+        )
+    }
+
     fun create(config: ProviderConfig): LlmClient {
         config.problem()?.let { throw LlmException(LlmErrorKind.CONFIG, it) }
         val http = LlmHttp(timeouts = config.timeouts)
@@ -70,10 +79,10 @@ object LlmFactory {
             }
         }
         if (config.provider == ProviderId.FREE) {
-            val one: (FreeModels.Candidate, Boolean) -> LlmClient = { c, vision -> OpenAiCompatClient(ProviderId.FREE, c.base, "", c.model, vision, http) }
-            if (config.model == FreeModels.AUTO) return FreeAutoClient(config.freeCandidates, config.vision, one)
-            val r = FreeModels.route(config.model)!!
-            return OpenAiCompatClient(ProviderId.FREE, r.lane.base, "", r.model, config.vision, http)
+            if (config.model == FreeModels.AUTO) {
+                return FreeAutoClient(config.freeCandidates, config.vision, { c, vision -> freeClient(c.route, vision, http) })
+            }
+            return freeClient(FreeModels.route(config.model)!!, config.vision, http)
         }
         if (config.provider == ProviderId.CHATGPT) {
             return ChatGptClient(config.model, config.chatGpt!!, config.baseUrl, config.vision, http,

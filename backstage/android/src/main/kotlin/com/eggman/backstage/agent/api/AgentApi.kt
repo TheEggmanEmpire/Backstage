@@ -90,7 +90,34 @@ data class TaskSnapshot(
     val thinkingActive: Boolean = false,
     /** Optional richer transcript; null preserves the native snapshot renderer. */
     val chatLines: List<TaskChatLine>? = null,
+    /** Subagents this task started (spawn_subagent), oldest first; empty when it started none. */
+    val subAgents: List<SubAgentView> = emptyList(),
 )
+
+/** How a subagent is doing. WAITING: queued for its turn on the shared screen; ASKING: waits for the user's answer. */
+enum class SubAgentStatus { RUNNING, WAITING, ASKING, SUCCEEDED, FAILED, STOPPED;
+    val finished: Boolean get() = this == SUCCEEDED || this == FAILED || this == STOPPED
+}
+
+/**
+ * One subagent as surfaces show it: its own colour (ARGB, also its cursor's colour on the screen), its task, what it
+ * does now and its recent steps ([log], newest last, at most [SubAgentView.LOG_MAX] lines).
+ */
+data class SubAgentView(
+    val id: String,
+    val name: String,
+    val color: Int,
+    val task: String,
+    val status: SubAgentStatus,
+    /** It may use the screen (it takes turns with the main agent and the other screen subagents). */
+    val screen: Boolean,
+    val actions: Int = 0,
+    val lastAction: String? = null,
+    val result: String? = null,
+    val log: List<String> = emptyList(),
+) {
+    companion object { const val LOG_MAX = 40 }
+}
 
 /**
  * A question the running task waits on. For [confirm] questions surfaces answer with exactly

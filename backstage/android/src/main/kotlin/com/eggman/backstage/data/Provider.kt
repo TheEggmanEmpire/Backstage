@@ -45,7 +45,7 @@ enum class Provider(
         "Free models", com.eggman.backstage.llm.FreeModels.KILO.base, com.eggman.backstage.llm.FreeModels.AUTO,
         requiresKey = false, visionByDefault = false, recommended = com.eggman.backstage.llm.FreeModels.SEED_INFO,
         keyHint = "No account or key needed",
-        tagline = "Free models from KiloCode and OVHcloud, no account. They may log prompts and use them for training: don't send sensitive data.",
+        tagline = "Free models from KiloCode, OVHcloud, Pollinations and LLM7, no account. They may log prompts and use them for training: don't send sensitive data.",
         hostedCatalog = false, canListModels = true,
     ),
     ANTHROPIC(

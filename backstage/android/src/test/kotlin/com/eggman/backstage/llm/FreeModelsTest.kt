@@ -5,6 +5,11 @@ import com.eggman.backstage.data.Provider
 import com.eggman.backstage.data.Settings
 import com.eggman.backstage.omp.OmpConfig
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,6 +17,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.io.IOException
+import kotlin.math.log2
 
 class FreeModelsTest {
     @Before fun clearCooldowns() { FreeModels.cooldown.clear(); FreeModels.rejectsImages.clear() }
@@ -24,6 +31,7 @@ class FreeModelsTest {
         "ovh/Qwen3.8-27B" to FreeModels.Caps(262_144, null),
         "kilo/nvidia/nemotron-3-ultra-550b-a55b:free" to FreeModels.Caps(1_000_000, false),
         "kilo/kilo-auto/free" to FreeModels.Caps(256_000, false),
+        "kilo/openrouter/free" to FreeModels.Caps(1_048_576, true),
         "ovh/gpt-oss-120b" to FreeModels.Caps(131_072, null),
     )
 
@@ -31,22 +39,59 @@ class FreeModelsTest {
         val ranked = FreeModels.rank(listOf(FreeModels.AUTO) + caps.keys) { caps[it] ?: FreeModels.Caps() }
         val score = ranked.associate { it.id to it.score }
         assertEquals("ovh/DeepSeek-V4.1-Flash-1017", ranked.first().id)
-        assertEquals(43.0, score.getValue("ovh/DeepSeek-V4.1-Flash-1017"), 0.0)
-        assertEquals(28.9, score.getValue("kilo/nvidia/nemotron-3.5-super-vl:free"), 0.0)
-        assertEquals(28.0, score.getValue("kilo/reflection/beam-free"), 0.0)
-        assertEquals(26.0, score.getValue("ovh/Qwen3.8-27B"), 0.0)
-        // Unscored model: median of the known scores (4, 12, 14, 18, 20, 33) = 16.
+        assertEquals(32.0 + 3, score.getValue("ovh/DeepSeek-V4.1-Flash-1017"), 0.0)
+        assertEquals(14.0 + log2(1_000_000.0 / 131_072) + 2, score.getValue("kilo/nvidia/nemotron-3.5-super-vl:free"), 1e-9)
+        assertEquals(18.0 + 3, score.getValue("kilo/reflection/beam-free"), 0.0)
+        assertEquals(20.0 + 1, score.getValue("ovh/Qwen3.8-27B"), 0.0)
+        assertEquals(4.0, score.getValue("ovh/gpt-oss-120b"), 0.0)
         val ling = ranked.first { it.id == "kilo/inclusionai/ling-3.2-flash:free" }
-        assertTrue(ling.estimated)
-        assertEquals(16.0, ling.intelligence, 0.0)
-        assertEquals("routers go last", "kilo/kilo-auto/free", ranked.last().id)
+        assertEquals(5.0 + 3 + 2, ling.score, 0.0)
+        assertEquals(listOf("kilo/openrouter/free", "kilo/kilo-auto/free"), ranked.takeLast(2).map { it.id })
         assertFalse("Free Auto is not its own candidate", ranked.any { it.id == FreeModels.AUTO })
+    }
+
+    private val keylessModels = mapOf(
+        "pollinations/openai-fast" to ("https://text.pollinations.ai/openai" to 128_000L),
+        "llm7/gpt-oss:20b" to ("https://api.llm7.io/v1" to 128_000L),
+        "llm7/mistral-Nemo-Instruct-2407" to ("https://api.llm7.io/v1" to 128_000L),
+        "llm7/codestral-latest" to ("https://api.llm7.io/v1" to 32_000L),
+    )
+
+    @Test fun keylessModelIdsResolveToTheirChatEndpoints() {
+        for ((id, endpoint) in keylessModels) {
+            val route = requireNotNull(FreeModels.route(id))
+            assertEquals(endpoint.first, route.lane.base)
+            assertEquals(id.substringAfter('/'), route.model)
+        }
+        assertEquals("https://api.kilo.ai/api/gateway", FreeModels.route("kilo/kilo-auto/free")?.lane?.base)
+        assertNull(FreeModels.route("pollinations/unlisted"))
+        assertNull(FreeModels.route("llm7/unlisted"))
+    }
+
+    @Test fun staticModelsAreListedWhenLiveCatalogsAreUnavailable() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            hosts += chain.request().url.host
+            throw IOException("catalog unavailable")
+        }.build()
+        val catalog = ModelCatalog(http)
+        val config = Settings(MemoryStore()).providerConfig(Provider.FREE)
+
+        val result = catalog.fetch(config) as ModelListResult.Loaded
+        assertEquals(setOf("api.kilo.ai", "oai.endpoints.kepler.ai.cloud.ovh.net"), hosts.toSet())
+        assertEquals(keylessModels.keys, result.models.map { it.id }.toSet())
+        for (info in result.models) {
+            assertEquals(keylessModels.getValue(info.id).second, info.context)
+            assertEquals(false, info.vision)
+        }
+        assertEquals(true, result.models.single { it.id == "pollinations/openai-fast" }.tools)
     }
 
     @Test fun autoContextIsTheSmallestWindowFreeAutoCanReach() {
         val ranked = FreeModels.rank(caps.keys) { caps[it] ?: FreeModels.Caps() }
         assertEquals(131_072L, FreeModels.autoContext(ranked, 128_000))
         assertEquals(128_000L, FreeModels.autoContext(emptyList(), 128_000))
+        assertEquals(32_000L, Settings(MemoryStore()).contextWindow(Provider.FREE))
     }
 
     @Test fun catalogKeepsFreeChatModelsWithTheirCaps() {
@@ -74,7 +119,8 @@ class FreeModelsTest {
         }
     }
 
-    private fun cand(id: String, vision: Boolean? = null) = FreeModels.Candidate(id, "https://x", id, "L", 0.0, 0.0, false, null, vision)
+    private fun cand(id: String, vision: Boolean? = null) =
+        FreeModels.Candidate(id, FreeModels.Route(FreeModels.KILO, id), 0.0, null, null, vision)
 
     @Test fun freeAutoFailsOverAndCoolsDownRateLimitedModels() = runBlocking {
         var now = 1_000_000L
@@ -145,6 +191,40 @@ class FreeModelsTest {
         assertEquals(FreeModels.COOLDOWN_MS, FreeModels.cooldownFor(e))
     }
 
+    private fun keylessHttp(code: Int, body: String, retryAfter: String? = null): LlmHttp {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("response")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .apply { retryAfter?.let { header("Retry-After", it) } }
+                .build()
+        }.build()
+        return LlmHttp(http)
+    }
+
+    @Test fun llm7AllowanceErrorsCoolTheModelDownRegardlessOfHttpStatus() = runBlocking {
+        val id = "llm7/gpt-oss:20b"
+        val candidate = FreeModels.rank(listOf(id)) { FreeModels.Caps() }.single()
+        val now = 1_000L
+        val image = Message(Role.USER, listOf(Part.Text("look"), Part.Image("AAAA")))
+        for (code in listOf(200, 400, 402, 429)) {
+            val http = keylessHttp(code, """{"error":{"message":"Free token allowance has been reached"}}""", "120")
+            val auto = FreeAutoClient(listOf(candidate), true, { c, vision -> LlmFactory.freeClient(c.route, vision, http) }, clock = { now })
+            val error = runCatching { auto.complete(LlmRequest("", listOf(image))) }.exceptionOrNull() as LlmException
+            assertEquals(LlmErrorKind.RATE_LIMIT, error.kind)
+            assertEquals(now + 120_000, FreeModels.cooldown.remove(id))
+            assertFalse(id in FreeModels.rejectsImages)
+            assertNull(error.retryAfterMs)
+        }
+    }
+
+    @Test fun llm7CompletionCanMentionTheAllowanceWithoutTriggeringACooldown() = runBlocking {
+        val route = requireNotNull(FreeModels.route("llm7/gpt-oss:20b"))
+        val sentence = "The free token allowance has been reached."
+        val http = keylessHttp(200, """{"choices":[{"message":{"content":"$sentence"},"finish_reason":"stop"}]}""")
+        val client = LlmFactory.freeClient(route, false, http)
+        assertEquals(Message.assistant(sentence), client.complete(LlmRequest("", listOf(Message.user("hi")))).message)
+    }
+
     @Test fun screenshotsSkipTextOnlyModels() = runBlocking {
         val fakes = mapOf("text" to Fake("text", null), "eyes" to Fake("eyes", null))
         val auto = FreeAutoClient(listOf(cand("text", vision = false), cand("eyes", vision = true)), true, { c, _ -> fakes.getValue(c.id) })
@@ -159,6 +239,7 @@ class FreeModelsTest {
         assertEquals(Provider.FREE, s.provider)
         assertEquals(FreeModels.AUTO, s.model())
         assertTrue(s.freeModelsEnabled)
+        assertTrue(s.enabledModels(Provider.FREE).containsAll(keylessModels.keys))
         assertNull(s.providerConfig().problem())
         assertTrue(LlmFactory.create(s.providerConfig()) is FreeAutoClient)
         // Adding a key later keeps Free models on and the provider unchanged.
@@ -166,6 +247,37 @@ class FreeModelsTest {
         assertTrue(s.freeModelsEnabled)
         assertEquals(Provider.FREE, s.provider)
         assertEquals("backstage-free-ovh/DeepSeek-V4.1-Flash-1017", OmpConfig.mainModelId(s))
+    }
+
+    @Test fun storedFreeModelsGainKeylessDefaultsOnceAndKeepTheMainSelection() {
+        val stored = MemoryStore(mapOf(
+            "free_enabled" to "false",
+            "model_FREE" to "ovh/gpt-oss-120b",
+            "models_enabled_FREE" to "ovh/gpt-oss-120b\nllm7/gpt-oss:20b",
+        ))
+        val s = Settings(stored)
+        s.initFreeModels()
+        assertFalse(s.freeModelsEnabled)
+        assertEquals("ovh/gpt-oss-120b", s.model(Provider.FREE))
+        assertEquals(keylessModels.keys + "ovh/gpt-oss-120b", s.enabledModels(Provider.FREE))
+        assertEquals(5, stored.getString("models_enabled_FREE")?.lines()?.size)
+
+        val selected = s.enabledModels(Provider.FREE) - "llm7/gpt-oss:20b"
+        s.setEnabledModels(Provider.FREE, selected)
+        val restarted = Settings(stored)
+        restarted.initFreeModels()
+        assertEquals(selected, restarted.enabledModels(Provider.FREE))
+    }
+
+    @Test fun freshInstallRespectsFreeModelRemovalsAfterRestart() {
+        val stored = MemoryStore()
+        val s = Settings(stored)
+        s.initFreeModels()
+        val selected = s.enabledModels(Provider.FREE) - keylessModels.keys
+        s.setEnabledModels(Provider.FREE, selected)
+        val restarted = Settings(stored)
+        restarted.initFreeModels()
+        assertEquals(selected, restarted.enabledModels(Provider.FREE))
     }
 
     @Test fun existingInstallKeepsItsProviderAndFreeModelsStartOff() {
@@ -190,6 +302,9 @@ class FreeModelsTest {
         val files = OmpConfig.from(s)
         assertTrue(files.models.contains("\"backstage-free-kilo\":"))
         assertTrue(files.models.contains("\"backstage-free-ovh\":"))
+        assertTrue(files.models.contains("\"backstage-free-pollinations\":\n    api: \"openai-completions\"\n    baseUrl: \"https://text.pollinations.ai/openai\"\n    auth: \"none\""))
+        assertTrue(files.models.contains("\"backstage-free-llm7\":\n    api: \"openai-completions\"\n    baseUrl: \"https://api.llm7.io/v1\"\n    auth: \"none\""))
+        assertTrue(files.models.contains("id: \"codestral-latest\"\n        input: [text]\n        contextWindow: 32000"))
         assertTrue(files.models.contains("auth: \"none\""))
         assertFalse(files.models.contains("id: \"auto\""))
         assertTrue(files.config.contains("default: \"backstage-free-ovh/DeepSeek-V4.1-Flash-1017\""))

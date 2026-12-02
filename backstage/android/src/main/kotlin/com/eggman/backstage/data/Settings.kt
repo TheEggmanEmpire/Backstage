@@ -8,6 +8,7 @@ import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.llm.ChatGptSession
 import com.eggman.backstage.llm.ChatGptTokenStore
 import com.eggman.backstage.llm.ChatGptTokens
+import com.eggman.backstage.llm.FreeModels
 import com.eggman.backstage.llm.HttpTimeouts
 import com.eggman.backstage.llm.PriceTable
 import com.eggman.backstage.llm.ProviderConfig
@@ -125,18 +126,30 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
         get() = p.getString("free_enabled")?.toBooleanStrictOrNull() ?: nothingConfigured()
         set(v) = p.putString("free_enabled", v.toString())
 
-    /** Stores the fresh-install decision, so adding a key later does not switch Free models off. */
+    /** Stores the initial Free models choice and adds bundled lanes to saved selections once. */
     fun initFreeModels() {
-        if (p.getString("free_enabled") != null) return
-        val fresh = nothingConfigured()
-        freeModelsEnabled = fresh
-        if (fresh) provider = Provider.FREE
+        if (p.getString("free_enabled") == null) {
+            val fresh = nothingConfigured()
+            freeModelsEnabled = fresh
+            if (fresh) provider = Provider.FREE
+        }
+        val migration = "free_pollinations_llm7_defaults"
+        if (p.getBoolean(migration, false)) return
+        p.putStrings(buildMap {
+            val enabledKey = "models_enabled_FREE"
+            p.getString(enabledKey)?.let { stored ->
+                val ids = stored.lineSequence().map(String::trim).filter(String::isNotEmpty).toMutableSet()
+                ids += FreeModels.STATIC_CATALOG.keys
+                put(enabledKey, ids.joinToString("\n"))
+            }
+            put(migration, "true")
+        })
     }
 
-    /** Free Auto's order: the enabled free models, best first, with what their model lists reported. */
-    fun freeAutoRank(): List<com.eggman.backstage.llm.FreeModels.Candidate> =
-        com.eggman.backstage.llm.FreeModels.rank(enabledModels(Provider.FREE)) {
-            com.eggman.backstage.llm.FreeModels.Caps(detectedContext(Provider.FREE, it), detectedCapability(Provider.FREE, it, "vision"))
+    /** Free Auto's order: the enabled free models, best first, using each model's capabilities. */
+    fun freeAutoRank(): List<FreeModels.Candidate> =
+        FreeModels.rank(enabledModels(Provider.FREE)) {
+            FreeModels.Caps(detectedContext(Provider.FREE, it), detectedCapability(Provider.FREE, it, "vision"))
         }
 
     /** For [Provider.CHATGPT] the current access token of the sign-in (blank = signed out). */
@@ -243,8 +256,8 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
     fun contextWindow(provider: Provider = this.provider): Long =
         contextOverride(provider)
             ?: detectedContext(provider, model(provider))
-            ?: (if (provider == Provider.FREE && model(provider) == com.eggman.backstage.llm.FreeModels.AUTO)
-                com.eggman.backstage.llm.FreeModels.autoContext(freeAutoRank(), provider.defaultContext) else null)
+            ?: (if (provider == Provider.FREE && model(provider) == FreeModels.AUTO)
+                FreeModels.autoContext(freeAutoRank(), provider.defaultContext) else null)
             ?: provider.recommendedInfo(model(provider))?.context
             ?: provider.defaultContext
     fun setContextWindow(provider: Provider, tokens: Long?) = p.putString("ctx_${provider.name}", tokens?.takeIf { it > 0 }?.toString())

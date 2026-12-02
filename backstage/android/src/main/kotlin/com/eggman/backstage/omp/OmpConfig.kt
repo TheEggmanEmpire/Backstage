@@ -3,6 +3,7 @@ package com.eggman.backstage.omp
 import com.eggman.backstage.data.Provider
 import com.eggman.backstage.data.RemoteMcpServer
 import com.eggman.backstage.data.Settings
+import com.eggman.backstage.llm.FreeModels
 import java.util.Locale
 
 /** Generated files contain credential command references, never provider keys or remote MCP tokens. */
@@ -10,7 +11,7 @@ object OmpConfig {
     data class Entry(val provider: Provider, val baseUrl: String, val model: String, val hasKey: Boolean,
         /** Known context window (custom: always; built-in: only an override or a detected value). */
         val context: Long? = null, val maxTokens: Int? = null, val vision: Boolean? = null,
-        /** omp provider id; free models use one per lane (`backstage-free-kilo`, `backstage-free-ovh`). */
+        /** omp provider id; free models use one provider per lane. */
         val ompProvider: String = providerId(provider))
     data class Files(val models: String, val config: String, val mcp: String = "{\"mcpServers\":{}}", val instructions: String = Settings.DEFAULT_GLOBAL_INSTRUCTIONS)
 
@@ -128,9 +129,13 @@ object OmpConfig {
     }
     /** Free models as omp sees them: one custom provider per lane. Free Auto has no omp equivalent (no failover there). */
     private fun freeEntries(settings: Settings): List<Entry> = settings.enabledModels(Provider.FREE).sorted().mapNotNull { id ->
-        val r = com.eggman.backstage.llm.FreeModels.route(id) ?: return@mapNotNull null
-        Entry(Provider.FREE, r.lane.base, r.model, false, settings.detectedContext(Provider.FREE, id),
-            settings.maxOutputTokens, settings.detectedCapability(Provider.FREE, id, "vision"), "backstage-free-${r.lane.key}")
+        val route = FreeModels.route(id) ?: return@mapNotNull null
+        val caps = FreeModels.modelCaps(id, FreeModels.Caps(
+            settings.detectedContext(Provider.FREE, id),
+            settings.detectedCapability(Provider.FREE, id, "vision"),
+        ))
+        Entry(Provider.FREE, route.lane.base, route.model, false, caps.context,
+            settings.maxOutputTokens, caps.vision, "backstage-free-${route.lane.key}")
     }
 
     /** The chat's main model as an omp id (`provider/model`); for Free Auto, the free model it would try first. */
@@ -138,9 +143,10 @@ object OmpConfig {
         if (settings.provider == Provider.FREE) freeMain(settings) ?: "" else "${providerId(settings.provider)}/${settings.model()}"
 
     private fun freeMain(settings: Settings): String? {
-        val id = settings.model(Provider.FREE).let { if (it == com.eggman.backstage.llm.FreeModels.AUTO) settings.freeAutoRank().firstOrNull()?.id else it }
-        val r = id?.let { com.eggman.backstage.llm.FreeModels.route(it) } ?: return null
-        return "backstage-free-${r.lane.key}/${r.model}"
+        val id = settings.model(Provider.FREE)
+        val route = (if (id == FreeModels.AUTO) settings.freeAutoRank().firstOrNull()?.route else FreeModels.route(id))
+            ?: return null
+        return "backstage-free-${route.lane.key}/${route.model}"
     }
 
     fun from(settings: Settings): Files {
