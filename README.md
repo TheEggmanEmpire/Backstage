@@ -4,7 +4,7 @@
 
 # Backstage
 
-Run an AI agent in the background on Android, on its own virtual desktop, while you use your phone.
+A background DeX desktop for AI agents
 
 [![release](https://img.shields.io/github/v/release/TheEggmanEmpire/Backstage?color=brightgreen&logo=github&label=release)](https://github.com/TheEggmanEmpire/Backstage/releases/latest)
 [![Android](https://img.shields.io/badge/Android-13%2B-3DDC84?logo=android&logoColor=white)](#installation)
