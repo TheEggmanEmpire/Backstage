@@ -1,5 +1,6 @@
 package com.eggman.backstage.tools
 
+import com.eggman.backstage.a11y.UiSettleDetector
 import com.eggman.backstage.agent.*
 import com.eggman.backstage.exec.*
 import com.eggman.backstage.llm.Message
@@ -21,7 +22,7 @@ class ShownScreenBaselineTest {
             fake.lastCapture = fake.capture
             return serializer.serialize(fake.capture, kind.label, lastScreen).also { fake.lastScreen = it }
         }
-        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long) = outcome
+        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long, action: UiSettleDetector.Mark?) = outcome
     }
     private open class Context(val exec: Executor, override val hooks: AgentHooks? = null) : ToolContext by TestToolContext(), PeekableContext {
         override val currentTarget = TargetKind.PHONE

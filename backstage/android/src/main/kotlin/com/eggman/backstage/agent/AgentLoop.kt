@@ -407,8 +407,14 @@ class AgentLoop(
                 return ToolResult.error("Not done: another agent used the screen since your last look, so the element may be a different one. Look at the screen again (get_screen), then act.")
             }
         }
+        val beforeCall = exec?.lastScreen
         val result = executeChecked(call, tool, args, exec)
-        executorPeek(call)?.let { e -> synchronized(seenByMe) { seenByMe[e] = e.lastScreen } }
+        // A background tool must never adopt a listing another agent captured in the meantime.
+        if (tool?.targets?.isNotEmpty() == true || call.name in TURN_ALWAYS) executorPeek(call)?.let { e ->
+            if (call.name !in TURN_FREE && e === exec && e.lastScreen === beforeCall) return@let
+            val listing = if (call.name in TURN_FREE) com.eggman.backstage.tools.Observe.shownTo(ctx, e) else e.lastScreen
+            synchronized(seenByMe) { seenByMe[e] = listing }
+        }
         return result
     }
 
@@ -525,10 +531,12 @@ class AgentLoop(
         }
         val stopOnChange = call.args.optBoolean("stop_on_change", true)
         val seen = executorPeek(call)?.lastScreen
-        val startPkg = seen?.foregroundPackage
+        var startPkg = seen?.foregroundPackage
+        var startWindow = ActSequenceTool.frontWindow(seen)
         val lines = ArrayList<String>()
         var settle = 0L
         var stop: String? = null
+        var done = 0
         suspend fun finalObservation(): ToolResult? {
             val exec = executorPeek(call) ?: return null
             // Secret steps intentionally return no screen; a sequence must preserve that boundary.
@@ -536,65 +544,69 @@ class AgentLoop(
                 com.eggman.backstage.tools.Observe.invalidate(exec)
                 return null
             }
-            return try { com.eggman.backstage.tools.Observe.fullObservation(ctx, exec) }
+            return try {
+                com.eggman.backstage.tools.Observe.fullObservation(ctx, exec).also {
+                    synchronized(seenByMe) { seenByMe[exec] = exec.lastScreen }
+                }
+            }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { com.eggman.backstage.tools.Observe.invalidate(exec); null }
         }
-        // type_text redacts a refused or secret text in its own (cloned) args; carry that back into the parent
-        // sequence call so history and logs never keep the plaintext.
-        fun syncRedactions() {
-            for ((i, pair) in parsed.withIndex()) {
-                val redacted = pair.second.opt("text") as? JSONObject ?: continue
-                steps.optJSONObject(i)?.optJSONObject("args")?.apply { put("text", redacted); remove("reason") }
-            }
-        }
         try {
-        for ((i, pair) in parsed.withIndex()) {
-            val (name, a) = pair
-            val sub = Part.ToolCall("${call.id}#${i + 1}", name, a)
-            val exec = executorPeek(sub)
-            if (a.has("index") && seen != null) {
-                // Indices come from the listing the model saw: act only while that element is still the same one.
-                val idx = a.optInt("index", -1)
-                val was = seen.element(idx)
-                val now = exec?.lastScreen?.element(idx)
-                if (was == null || now == null || now.label != was.label || now.className != was.className) {
-                    stop = "step ${i + 1} skipped: element [$idx] is no longer “${was?.label.orEmpty()}”"
-                    break
+            for ((i, pair) in parsed.withIndex()) {
+                val (name, a) = pair
+                val sub = Part.ToolCall("${call.id}#${i + 1}", name, a)
+                val exec = executorPeek(sub)
+                if (a.has("index") && seen != null) {
+                    // Indices come from the listing the model saw: act only while that element is still the same one.
+                    val idx = a.optInt("index", -1)
+                    val was = seen.element(idx)
+                    val now = exec?.lastScreen?.element(idx)
+                    if (was == null || now == null || now.label != was.label || now.className != was.className) {
+                        stop = "step ${i + 1} skipped: element [$idx] is no longer “${was?.label.orEmpty()}”"
+                        break
+                    }
+                }
+                if (actions >= config.maxActions || config.taskBudget?.tryTake() == false) { stop = "${limitText()} is used up"; break }
+                actions++
+                listener.onAction(actions)
+                listener.onToolCall(sub)
+                val r = com.eggman.backstage.tools.Observe.withoutShowing(exec) {
+                    executeCall(sub, screenChanged = false, mayNagPlan = false, inTurn = true)
+                }
+                listener.onToolResult(sub, r)
+                settle += r.settleMs
+                lines += "${i + 1}. $name: ${r.text.lineSequence().firstOrNull().orEmpty().take(160)}"
+                if (r.text.startsWith(STUCK_ABORT)) {
+                    val observation = finalObservation()
+                    val text = r.text + observation?.text?.let { "\n\n$it" }.orEmpty()
+                    return r.copy(text = executorPeek(call)?.let { com.eggman.backstage.tools.Observe.redactText(it, text, ctx) } ?: text,
+                        image = observation?.image, settleMs = settle)
+                }
+                if (r.isError) { stop = "step ${i + 1} failed"; break }
+                done++
+                if (declined != null) break
+                if (stopOnChange && i < parsed.lastIndex) {
+                    val current = executorPeek(sub)?.lastScreen
+                    val pkg = current?.foregroundPackage
+                    val window = ActSequenceTool.frontWindow(current)
+                    if (startPkg.isNullOrBlank()) startPkg = pkg
+                    if (startWindow == null) startWindow = window
+                    if (window != null && startWindow != window && pkg == startPkg) {
+                        stop = "another window came to the front after step ${i + 1}"
+                        break
+                    }
+                    if (!startPkg.isNullOrBlank() && !pkg.isNullOrBlank() && pkg != startPkg) { stop = "another app ($pkg) came to the front after step ${i + 1}"; break }
                 }
             }
-            if (actions >= config.maxActions || config.taskBudget?.tryTake() == false) { stop = "${limitText()} is used up"; break }
-            actions++
-            listener.onAction(actions)
-            listener.onToolCall(sub)
-            val r = com.eggman.backstage.tools.Observe.withoutShowing(exec) {
-                executeCall(sub, screenChanged = false, mayNagPlan = false, inTurn = true)
-            }
-            listener.onToolResult(sub, r)
-            settle += r.settleMs
-            lines += "${i + 1}. $name: ${r.text.lineSequence().firstOrNull().orEmpty().take(160)}"
-            if (r.text.startsWith(STUCK_ABORT)) {
-                val observation = finalObservation()
-                val text = r.text + observation?.text?.let { "\n\n$it" }.orEmpty()
-                return r.copy(text = executorPeek(call)?.let { com.eggman.backstage.tools.Observe.redactText(it, text, ctx) } ?: text,
-                    image = observation?.image, settleMs = settle)
-            }
-            if (r.isError) { stop = "step ${i + 1} failed"; break }
-            if (declined != null) break
-            if (stopOnChange && i < parsed.lastIndex) {
-                val pkg = executorPeek(sub)?.lastScreen?.foregroundPackage
-                if (!startPkg.isNullOrBlank() && !pkg.isNullOrBlank() && pkg != startPkg) { stop = "another app ($pkg) came to the front after step ${i + 1}"; break }
-            }
-        }
-        } finally { syncRedactions() }
-        val done = lines.size
+        } finally { ActSequenceTool.syncRedactions(steps, parsed) }
         val head = "Sequence: $done of ${parsed.size} steps done" + (stop?.let { " — stopped: $it" } ?: "") + "\n" + lines.joinToString("\n")
         // Inner observations are hidden: the model needs the entire resulting screen, including earlier steps.
         val observation = finalObservation()
         val text = head + observation?.text?.let { "\n\n$it" }.orEmpty()
         return ToolResult(executorPeek(call)?.let { com.eggman.backstage.tools.Observe.redactText(it, text, ctx) } ?: text,
             image = observation?.image,
-            isError = done == 0, settleMs = settle)
+            isError = done != parsed.size, settleMs = settle)
     }
 
     companion object {

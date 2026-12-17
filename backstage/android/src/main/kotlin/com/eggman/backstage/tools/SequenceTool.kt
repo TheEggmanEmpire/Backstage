@@ -31,8 +31,21 @@ class ActSequenceTool : Tool {
         ToolResult.error("act_sequence runs only inside an agent task; call the steps one by one.")
 
     companion object {
+        // type_text redacts a refused or secret text in its own (cloned) args; carry that back into the parent
+        // sequence call so history and logs never keep the plaintext.
+        fun syncRedactions(steps: JSONArray, parsed: List<Pair<String, org.json.JSONObject>>) {
+            for ((i, pair) in parsed.withIndex()) {
+                val redacted = pair.second.opt("text") as? org.json.JSONObject ?: continue
+                steps.optJSONObject(i)?.optJSONObject("args")?.apply { put("text", redacted); remove("reason") }
+            }
+        }
+
         const val NAME = "act_sequence"
         const val MAX_STEPS = 8
+
+        fun frontWindow(screen: com.eggman.backstage.exec.ScreenState?) =
+            screen?.windows?.firstOrNull { it.kind == com.eggman.backstage.exec.WindowKind.APPLICATION }?.id
+
         /** Low-risk input only: no launches, no confirmations, nothing irreversible. */
         val ALLOWED = listOf("tap", "type_text", "press_key", "swipe", "scroll", "desktop_shortcut", "desktop_key_combo", "desktop_scroll_wheel")
     }

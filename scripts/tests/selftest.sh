@@ -82,7 +82,7 @@ UPSTREAM_VERSION=1.0.0+1
 ENV
 "${G[@]}" clone -q "$up" "$tmp/dev" && cd "$tmp/dev" && "${G[@]}" checkout -q "$A"
 printf 'class Foo\n// backstage\n' > android/app/src/main/kotlin/Foo.kt
-"${G[@]}" commit -q -am fake-change
+"${G[@]}" commit --author="TheEggmanEmpire <backstage@users.noreply.github.com>" -q -am fake-change
 "${G[@]}" format-patch -q --zero-commit --no-signature --no-numbered --full-index -o "$root/patches" -1 HEAD
 "$root/scripts/flutter-version.sh" --sync >/dev/null 2>&1
 cd "$tmp"

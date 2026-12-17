@@ -269,12 +269,13 @@ class BrowserSearchTool : Tool {
         val template = ctx.services.modules().browserSearchUrl
         val exec = ctx.exec(args)
         BrowserSearch.problem(template)?.let { return ToolResult.error("The browser search URL in Settings is not usable ($it). Open the browser with launch_app {\"app\":\"browser\"} and type the query into its address bar.") }
-        BrowserSearch.url(template, q)?.let { return Observe.after(ctx, exec, exec.openUri(it), settleMs = 4_000) }
+        BrowserSearch.url(template, q)?.let { return Observe.perform(ctx, exec, settleMs = 4_000) { exec.openUri(it) } }
         val browser = ctx.services.defaultApps().firstOrNull { it.role == com.eggman.backstage.exec.AppRole.BROWSER }?.packageName
         val fallback = "Open the browser with launch_app {\"app\":\"browser\"} and type the query into its address bar (its own search engine)."
         if (browser == null) return ToolResult.error("The default browser is not known. $fallback")
+        val mark = exec.actionMark()
         val action = exec.openUri(BrowserSearch.webSearchIntent(q, browser))
         if (!action.ok) return ToolResult.error("The default browser did not accept a search request (${action.message}). $fallback")
-        return Observe.after(ctx, exec, action, settleMs = 4_000)
+        return Observe.after(ctx, exec, action, settleMs = 4_000, mark = mark)
     }
 }

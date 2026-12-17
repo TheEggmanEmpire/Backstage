@@ -42,6 +42,18 @@ class SharedScreenLoopTest {
         listener = listener,
     )
 
+    @Test fun sequenceFinalListingCanBeUsedByItsOwner() = runBlocking {
+        val llm = ScriptedLlm(script(
+            call("get_screen"),
+            call("act_sequence", """{"steps":[{"tool":"tap","args":{"index":0}}]}"""),
+            call("tap", """{"index":0}"""),
+            call("finish", """{"summary":"done"}"""),
+        ))
+        loop(llm, ToolRegistry.Availability(desktop = false), turns = ScreenTurns())
+            .run(mutableListOf(Message.user("tap twice")))
+        assertEquals(listOf("click [0] Compose", "click [0] Compose"), exec.actions)
+    }
+
     @Test fun aToolTheAgentWasNotOfferedNeverRuns() = runBlocking {
         val results = Results()
         val llm = ScriptedLlm(script(

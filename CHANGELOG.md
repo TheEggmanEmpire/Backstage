@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.8
+
+- Fast mode spends less time waiting after taps and gestures when Android has already reported a change. The agent still waits for the screen to settle.
+- Screen waits check for changes that arrived while the model was thinking and take a final reading at the timeout. Large screens take less work to match against the previous view.
+- Action sequences stop when a different window opens in the same app. Both engines report how many steps succeeded and remove secret text from the recorded steps.
+- Agents sharing a screen can use the final listing from their own sequence without an extra screen request.
+
 ## 1.0.7
 
 - Google Play build: no "All files access" permission. Linux sees only the folders you pick.

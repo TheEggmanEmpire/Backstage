@@ -99,25 +99,29 @@ class ScreenSerializer(
         fun fresh() = Indexed(elements.mapIndexed { i, e -> e.copy(index = i) }, generations.incrementAndGet(),
             elements.lastIndex, AtomicLong(elements.lastIndex.toLong()))
         if (previous == null || previous.displayId != displayId || previous.foregroundPackage != pkg) return fresh()
-        val available = previous.elements.toMutableList()
+        // Stable node IDs dominate repeated captures. Search just their bucket first,
+        // preserving duplicate-ID distance ties and reserving every exact match before fallback.
+        val byId = previous.elements.groupBy { it.nid }
+        val used = HashSet<Int>()
         val matches = arrayOfNulls<UiElement>(elements.size)
         fun match(exact: Boolean) {
             for ((i, current) in elements.withIndex()) {
-                if (matches[i] != null) continue
-                val found = available.asSequence().filter { old ->
-                    if (old.className != current.className) false
-                    else {
-                        val sameNid = current.nid.isNotEmpty() && current.nid == old.nid
-                        val distance = centerDistanceSquared(current, old)
-                        val near = distance < 64
-                        // A recycled nid with a new label must not sneak through the fallback either.
-                        if (sameNid && current.label != old.label && distance > 64) false
-                        else if (exact) sameNid else current.label == old.label || near
+                if (matches[i] != null || (exact && current.nid.isEmpty())) continue
+                val candidates = if (exact) byId[current.nid].orEmpty() else previous.elements
+                var best: UiElement? = null
+                var bestDistance = Long.MAX_VALUE
+                for (old in candidates) {
+                    if (old.className != current.className || old.index in used) continue
+                    val distance = centerDistanceSquared(current, old)
+                    if (current.label != old.label && (if (exact) distance > 64 else distance >= 64)) continue
+                    if (distance < bestDistance || (distance == bestDistance && old.index < (best?.index ?: Int.MAX_VALUE))) {
+                        best = old
+                        bestDistance = distance
                     }
-                }.minWithOrNull(compareBy<UiElement> { centerDistanceSquared(current, it) }.thenBy { it.index })
-                if (found != null) {
-                    matches[i] = found
-                    available.remove(found)
+                }
+                if (best != null) {
+                    matches[i] = best
+                    used.add(best.index)
                 }
             }
         }
@@ -382,7 +386,7 @@ class ScreenSerializer(
                 // coarse position (16px grid) so sub-pixel animation noise does not change it
                 md.update("${e.bounds.left / 16},${e.bounds.top / 16},${e.bounds.width / 16},${e.bounds.height / 16}".toByteArray())
             }
-            return md.digest().take(8).joinToString("") { "%02x".format(it) }
+            return digestPrefix(md.digest())
         }
 
         /** Structured form for MCP get_screen_state. */

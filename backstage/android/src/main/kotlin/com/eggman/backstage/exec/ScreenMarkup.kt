@@ -24,7 +24,7 @@ object ScreenMarkup {
 
     fun nid(node: UiNode, windowId: Int): String {
         val s = node.shownText + node.contentDescription + node.className + node.resourceId + windowId + rectString(node.bounds)
-        return MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)).take(8).joinToString("") { "%02x".format(it) }
+        return digestPrefix(MessageDigest.getInstance("SHA-256").digest(s.toByteArray(Charsets.UTF_8)))
     }
 
     /** One converted node: [full] = carries flags/text; reduced containers carry only id/desc/bounds. */
@@ -186,5 +186,14 @@ object ScreenMarkup {
             }
         }
         return null
+    }
+}
+
+/** First eight bytes as lowercase hex, without creating a Formatter for every byte of every node. */
+internal fun digestPrefix(digest: ByteArray): String = buildString(16) {
+    val hex = "0123456789abcdef"
+    for (i in 0 until 8) {
+        val byte = digest[i].toInt() and 0xff
+        append(hex[byte ushr 4]).append(hex[byte and 15])
     }
 }

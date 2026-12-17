@@ -65,6 +65,10 @@ internal object Observe {
         return previous?.state
     }
 
+    fun shownTo(ctx: ToolContext, exec: Executor): ScreenState? = synchronized(lastShown) {
+        lastShown[exec]?.takeIf { it.agent?.get() === ctx.hooks && it.task?.get() === ctx.taskKey }?.state
+    }
+
     private fun remember(ctx: ToolContext?, exec: Executor, state: ScreenState) {
         if (ctx is FullScreenListingContext) { invalidate(exec); return }
         if (synchronized(hidden) { (hidden[exec] ?: 0) > 0 }) return
@@ -115,14 +119,19 @@ internal object Observe {
         }
     }
 
-    suspend fun after(ctx: ToolContext, exec: Executor, action: ActionResult, settleMs: Long = 3_000, showScreen: Boolean = true): ToolResult {
+    suspend fun perform(ctx: ToolContext, exec: Executor, settleMs: Long = 3_000, act: suspend () -> ActionResult): ToolResult {
+        val mark = exec.actionMark()
+        return after(ctx, exec, act(), settleMs, mark = mark)
+    }
+
+    suspend fun after(ctx: ToolContext, exec: Executor, action: ActionResult, settleMs: Long = 3_000, showScreen: Boolean = true, mark: com.eggman.backstage.a11y.UiSettleDetector.Mark? = null): ToolResult {
         val before = shown(ctx, exec)
         val visible = showScreen && synchronized(hidden) { (hidden[exec] ?: 0) == 0 }
         if (!action.ok) {
             return ToolResult.error(redactText(exec, action.message + if (visible) "\n\n" + fullListing(exec, safeScreen(exec), ctx) else "", ctx))
         }
         val settleStart = System.nanoTime()
-        val outcome = exec.awaitSettleOutcome(settleMs)
+        val outcome = exec.awaitSettleOutcome(settleMs, action = mark)
         val (screen, changing) = settledScreen(exec, ctx.stabilityMs)
         val settled = (System.nanoTime() - settleStart) / 1_000_000
         if (!visible) return ToolResult(redactText(exec, action.message, ctx), settleMs = settled)
@@ -302,6 +311,13 @@ class ScreenshotTool : Tool {
     }
 }
 
+// A wait yields the shared display while sleeping. Only the actual capture and publication
+// of its listing need to be serialized with gestures and sequence steps.
+private suspend fun <T> ToolContext.captureTurn(block: suspend () -> T): T {
+    val turns = screenTurns ?: return block()
+    return turns.turn(block = block)
+}
+
 class AwaitScreenChangeTool : Tool {
     override val name = "await_screen_change"
     override val description = "Wait until the screen content changes (a page loads, a reply arrives), up to timeout_ms. Clocks, battery level and typing/online indicators do not count as changes."
@@ -330,28 +346,41 @@ class AwaitScreenChangeTool : Tool {
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
         val repeat = repeats(exec, args.optString("reason"), ctx.services.nowMs())
-        val requestedMs = args.optInt("timeout_ms") ?: args.optInt("timeout_seconds")?.let { it * 1000 } ?: 3_000
-        val totalSec = (requestedMs / 1000).coerceIn(1, 600)
-        val total = totalSec * 1000L
+        val requestedMs = args.optInt("timeout_ms")?.toLong() ?: args.optInt("timeout_seconds")?.let { it * 1000L } ?: 3_000L
+        val total = requestedMs.coerceIn(1_000L, 600_000L)
         val interval = (total / 3).coerceIn(500, 2_000)
-        val baseline = (exec.lastScreen ?: exec.screen()).fingerprint
-        var waited = 0L
-        // with an event stream, look again as soon as something changed (at most every 300 ms), and at the
-        // usual interval regardless; without one, the fixed interval as before.
+        val baseline = ctx.captureTurn { (exec.lastScreen ?: exec.screen()).fingerprint }
         val eventDriven = exec.uiEventsSinceScreen() != null
         val tick = if (eventDriven) 100L else interval
+        var waited = 0L
         var sinceCapture = 0L
-        while (waited < total) {
-            delay(tick)
-            waited += tick
-            sinceCapture += tick
-            val events = exec.uiEventsSinceScreen()
-            if (eventDriven && sinceCapture < interval && (events == 0L || sinceCapture < 300)) continue
+        // A reaction may already have arrived during the model turn.
+        var immediate = (exec.uiEventsSinceScreen() ?: 0L) > 0
+        while (true) {
+            if (!immediate) {
+                val pause = minOf(tick, total - waited)
+                delay(pause)
+                waited += pause
+                sinceCapture += pause
+                if (waited < total && eventDriven && sinceCapture < interval &&
+                    (sinceCapture < 300 || exec.uiEventsSinceScreen() == 0L)) continue
+            }
+            immediate = false
             sinceCapture = 0
-            val now = exec.screen()
-            if (now.fingerprint != baseline) return ToolResult(Observe.redactText(exec,
-                "Screen changed after ${waited / 1000.0}s.\n\n" + Observe.fullListing(exec, now, ctx), ctx))
+            val listing = ctx.captureTurn {
+                val now = exec.screen()
+                if (now.fingerprint != baseline || waited >= total) Observe.fullListing(exec, now, ctx) to (now.fingerprint != baseline)
+                else null
+            } ?: continue
+            if (listing.second) return ToolResult(Observe.redactText(exec,
+                "Screen changed after ${waited / 1000.0}s.\n\n" + listing.first, ctx))
+            return timeout(exec, ctx, total, repeat, listing.first)
         }
+    }
+
+    private fun timeout(exec: Executor, ctx: ToolContext, total: Long, repeat: Int, listing: String): ToolResult {
+        val totalSec = total / 1000
+        val seconds = if (total % 1000 == 0L) totalSec.toString() else (total / 1000.0).toString()
         val hint = when { totalSec < 5 -> 6; totalSec < 9 -> 10; else -> 30 }
         val advice = if (repeat >= 2) {
             "This is wait number $repeat for the same thing within a minute; more waiting is unlikely to help. " +
@@ -359,8 +388,8 @@ class AwaitScreenChangeTool : Tool {
         } else {
             "If content is still loading, call again with a longer wait (e.g. timeout_ms=${hint * 1000})."
         }
-        return ToolResult(Observe.redactText(exec, "TIMEOUT: nothing on screen changed during ${totalSec}s. $advice\n\n" +
-            Observe.fullListing(exec, exec.lastScreen ?: exec.screen(), ctx), ctx), isError = true)
+        return ToolResult(Observe.redactText(exec, "TIMEOUT: nothing on screen changed during ${seconds}s. $advice\n\n" +
+            listing, ctx), isError = true)
     }
 
     private companion object { const val REPEAT_WINDOW_MS = 60_000L }
@@ -390,6 +419,8 @@ class WaitTool : Tool {
         val exec = ctx.exec(args)
         delay(ms)
         exec.awaitSettle(1_500)
-        return ToolResult(Observe.redactText(exec, "Waited ${ms / 1000.0}s.\n\n" + Observe.fullListing(exec, exec.screen(), ctx), ctx))
+        return ctx.captureTurn {
+            ToolResult(Observe.redactText(exec, "Waited ${ms / 1000.0}s.\n\n" + Observe.fullListing(exec, exec.screen(), ctx), ctx))
+        }
     }
 }

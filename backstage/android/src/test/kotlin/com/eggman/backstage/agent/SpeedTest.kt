@@ -43,6 +43,19 @@ class SpeedTest {
         clock = { now += 100; now },
     )
 
+    @Test fun stopsBeforeSecondTapOnNewWindowOfSameApp() = runBlocking {
+        exec.onAction = { exec.capture = exec.capture.copy(windows = exec.capture.windows.map { it.copy(id = 42) }) }
+        val llm = ScriptedLlm(script(call("get_screen"),
+            call("act_sequence", """{"steps":[{"tool":"tap","args":{"index":0}},{"tool":"tap","args":{"index":1}}]}"""),
+            call("finish", """{"summary":"done"}""")))
+        val conv = mutableListOf(Message.user("tap twice"))
+        loop(llm).run(conv)
+        assertEquals(listOf("click [0] 1"), exec.actions)
+        val result = conv[4].toolResults.single()
+        assertTrue(result.isError)
+        assertTrue(result.text, result.text.contains("another window"))
+    }
+
     @Test fun actSequenceRunsSeveralStepsInOneTurn() = runBlocking {
         val llm = ScriptedLlm(script(
             call("get_screen"),

@@ -1,5 +1,6 @@
 package com.eggman.backstage.tools
 
+import com.eggman.backstage.a11y.UiSettleDetector
 import com.eggman.backstage.exec.*
 import com.eggman.backstage.testutil.FakeExecutor
 import com.eggman.backstage.testutil.Screens
@@ -16,7 +17,7 @@ class ObserveDiffTest {
         var header = ""
         var fresh = false
         var beforeRead: (() -> Unit)? = null
-        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long): SettleOutcome {
+        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long, action: UiSettleDetector.Mark?): SettleOutcome {
             settleCalls++
             return outcome
         }
@@ -45,6 +46,25 @@ class ObserveDiffTest {
     }
 
     private suspend fun after(exec: StableExecutor) = Observe.after(context(exec), exec, ActionResult.ok("Tapped"))
+
+    @Test fun waitChecksPendingEventsImmediatelyAndAlwaysReadsAtDeadline() = runTest {
+        val exec = StableExecutor()
+        exec.fake.capture = capture()
+        show(exec)
+        exec.fake.uiEvents = 1L
+        exec.fake.capture = capture(setOf(2))
+        val wait = AwaitScreenChangeTool()
+        val args = Args(JSONObject().put("timeout_ms", 1750))
+        assertFalse(wait.run(context(exec), args).isError)
+        assertEquals(0L, testScheduler.currentTime)
+        exec.fake.uiEvents = 0L
+        exec.beforeRead = { if (testScheduler.currentTime == 1750L) exec.fake.capture = capture(setOf(4)) }
+        assertFalse(wait.run(context(exec), args).isError)
+        assertEquals(1750L, testScheduler.currentTime)
+        exec.fake.uiEvents = null
+        assertTrue(wait.run(context(exec), args).isError)
+        assertEquals(3500L, testScheduler.currentTime)
+    }
 
     @Test fun smallChangeReturnsFencedDiffWithStateLines() = runTest {
         val exec = StableExecutor()

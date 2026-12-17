@@ -1,5 +1,6 @@
 package com.eggman.backstage.exec
 
+import com.eggman.backstage.a11y.UiSettleDetector
 import android.graphics.Bitmap
 import android.util.Base64
 import com.eggman.backstage.a11y.AgentAccessibility
@@ -59,20 +60,25 @@ abstract class A11yExecutorBase(ownPackages: Set<String>) : Executor {
         return state.copy(text = text)
     }
 
-    @Volatile private var screenEventMark: Long? = null
+    override fun actionMark() = a11y()?.settleFor(displayId)?.checkpoint()
+
+    @Volatile private var screenEventMark: UiSettleDetector.Mark? = null
 
     override fun uiEventsSinceScreen(): Long? {
         val mark = screenEventMark ?: return null
-        val now = a11y()?.settleFor(displayId)?.eventCount ?: return null
-        return (now - mark).coerceAtLeast(0)
+        val detector = a11y()?.settleFor(displayId) ?: return null
+        if (mark.detector !== detector) return null
+        return detector.eventCount - mark.count
     }
 
     override suspend fun screen(): ScreenState {
         // The mark is taken before the capture: an event during the capture counts as a change (safe side).
-        screenEventMark = a11y()?.settleFor(displayId)?.eventCount
+        screenEventMark = null
+        val mark = actionMark()
         val (state, capture) = read()
         lastCapture = capture
         lastScreen = state
+        screenEventMark = mark
         return state
     }
 
@@ -85,9 +91,9 @@ abstract class A11yExecutorBase(ownPackages: Set<String>) : Executor {
 
     override suspend fun observeScreenshot(): ScreenImage? = grabScreenshot()
 
-    override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long): SettleOutcome {
-        val detector = a11y()?.settleFor(displayId) ?: return super<Executor>.awaitSettleOutcome(maxMs, expectChangeMs)
-        val outcome = detector.awaitOutcome(quietMs = AgentPace.settleQuietMs(), maxMs = maxMs, expectChangeMs = expectChangeMs)
+    override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long, action: UiSettleDetector.Mark?): SettleOutcome {
+        val detector = a11y()?.settleFor(displayId) ?: return super<Executor>.awaitSettleOutcome(maxMs, expectChangeMs, action)
+        val outcome = detector.awaitOutcome(quietMs = AgentPace.settleQuietMs(), maxMs = maxMs, expectChangeMs = expectChangeMs, action = action)
         return SettleOutcome(outcome.changed, outcome.settled, outcome.waitedMs)
     }
 

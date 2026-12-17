@@ -200,10 +200,12 @@ class OmpToolPolicy(
         }
         val stopOnChange = call.args.optBoolean("stop_on_change", true)
         val seen = executorPeek(call)?.lastScreen
-        val startPkg = seen?.foregroundPackage
+        var startPkg = seen?.foregroundPackage
+        var startWindow = ActSequenceTool.frontWindow(seen)
         val lines = ArrayList<String>()
         var settle = 0L
         var stop: String? = null
+        var done = 0
         suspend fun finalObservation(): ToolResult? {
             val exec = executorPeek(call) ?: return null
             if (parsed.any { (name, args) -> name == "type_text" && (args.optBoolean("secret") || args.opt("text") is JSONObject) }) {
@@ -214,47 +216,57 @@ class OmpToolPolicy(
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { Observe.invalidate(exec); null }
         }
-        for ((i, pair) in parsed.withIndex()) {
-            val (name, a) = pair
-            val sub = Part.ToolCall("${call.id}#${i + 1}", name, a)
-            val exec = executorPeek(sub)
-            if (a.has("index") && seen != null) {
-                // Indices come from the listing the model saw: act only while that element is still the same one.
-                val idx = a.optInt("index", -1)
-                val was = seen.element(idx)
-                val now = exec?.lastScreen?.element(idx)
-                if (was == null || now == null || now.label != was.label || now.className != was.className) {
-                    stop = "step ${i + 1} skipped: element [$idx] is no longer “${was?.label.orEmpty()}”"
-                    break
+        try {
+            for ((i, pair) in parsed.withIndex()) {
+                val (name, a) = pair
+                val sub = Part.ToolCall("${call.id}#${i + 1}", name, a)
+                val exec = executorPeek(sub)
+                if (a.has("index") && seen != null) {
+                    // Indices come from the listing the model saw: act only while that element is still the same one.
+                    val idx = a.optInt("index", -1)
+                    val was = seen.element(idx)
+                    val now = exec?.lastScreen?.element(idx)
+                    if (was == null || now == null || now.label != was.label || now.className != was.className) {
+                        stop = "step ${i + 1} skipped: element [$idx] is no longer “${was?.label.orEmpty()}”"
+                        break
+                    }
+                }
+                if (actions >= config.maxActions) { stop = "the safety limit of ${config.maxActions} actions is used up"; break }
+                actions++
+                listener.onAction(actions)
+                listener.onToolCall(sub)
+                val r = Observe.withoutShowing(exec) { executeCall(sub, screenChanged = false, mayNagPlan = false) }
+                listener.onToolResult(sub, r)
+                settle += r.settleMs
+                lines += "${i + 1}. $name: ${r.text.lineSequence().firstOrNull().orEmpty().take(160)}"
+                if (r.text.startsWith(STUCK_ABORT)) {
+                    val observation = finalObservation()
+                    val text = r.text + observation?.text?.let { "\n\n$it" }.orEmpty()
+                    return r.copy(text = executorPeek(call)?.let { Observe.redactText(it, text, ctx) } ?: text,
+                        image = observation?.image, settleMs = settle)
+                }
+                if (r.isError) { stop = "step ${i + 1} failed"; break }
+                done++
+                if (declined != null) break
+                if (stopOnChange && i < parsed.lastIndex) {
+                    val current = executorPeek(sub)?.lastScreen
+                    val pkg = current?.foregroundPackage
+                    val window = ActSequenceTool.frontWindow(current)
+                    if (startPkg.isNullOrBlank()) startPkg = pkg
+                    if (startWindow == null) startWindow = window
+                    if (window != null && startWindow != window && pkg == startPkg) {
+                        stop = "another window came to the front after step ${i + 1}"
+                        break
+                    }
+                    if (!startPkg.isNullOrBlank() && !pkg.isNullOrBlank() && pkg != startPkg) { stop = "another app ($pkg) came to the front after step ${i + 1}"; break }
                 }
             }
-            if (actions >= config.maxActions) { stop = "the safety limit of ${config.maxActions} actions is used up"; break }
-            actions++
-            listener.onAction(actions)
-            listener.onToolCall(sub)
-            val r = Observe.withoutShowing(exec) { executeCall(sub, screenChanged = false, mayNagPlan = false) }
-            listener.onToolResult(sub, r)
-            settle += r.settleMs
-            lines += "${i + 1}. $name: ${r.text.lineSequence().firstOrNull().orEmpty().take(160)}"
-            if (r.text.startsWith(STUCK_ABORT)) {
-                val observation = finalObservation()
-                val text = r.text + observation?.text?.let { "\n\n$it" }.orEmpty()
-                return r.copy(text = executorPeek(call)?.let { Observe.redactText(it, text, ctx) } ?: text,
-                    image = observation?.image, settleMs = settle)
-            }
-            if (r.isError) { stop = "step ${i + 1} failed"; break }
-            if (declined != null) break
-            if (stopOnChange && i < parsed.lastIndex) {
-                val pkg = executorPeek(sub)?.lastScreen?.foregroundPackage
-                if (!startPkg.isNullOrBlank() && !pkg.isNullOrBlank() && pkg != startPkg) { stop = "another app ($pkg) came to the front after step ${i + 1}"; break }
-            }
-        }
-        val done = lines.size
+        } finally { ActSequenceTool.syncRedactions(steps, parsed) }
         val head = "Sequence: $done of ${parsed.size} steps done" + (stop?.let { " — stopped: $it" } ?: "") + "\n" + lines.joinToString("\n")
         val observation = finalObservation()
         val text = head + observation?.text?.let { "\n\n$it" }.orEmpty()
         return ToolResult(executorPeek(call)?.let { Observe.redactText(it, text, ctx) } ?: text, image = observation?.image,
-            isError = done == 0, settleMs = settle)
+            isError = done != parsed.size, settleMs = settle)
     }
 
     companion object {

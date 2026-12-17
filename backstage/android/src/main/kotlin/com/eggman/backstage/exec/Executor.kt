@@ -1,5 +1,7 @@
 package com.eggman.backstage.exec
 
+import com.eggman.backstage.a11y.UiSettleDetector
+
 /** Concrete place the agent acts on (the API-level [com.eggman.backstage.agent.api.Target] adds AUTO). */
 enum class TargetKind(val label: String) {
     DESKTOP("desktop"),
@@ -79,12 +81,15 @@ interface Executor {
     /** Waits for the UI to stop changing after an action (bounded). */
     suspend fun awaitSettle(maxMs: Long = 3_000)
 
+    /** Snapshot immediately before dispatch so synchronous input reactions are counted. */
+    fun actionMark(): UiSettleDetector.Mark? = null
+
     /**
      * Two-phase settle: first waits up to [expectChangeMs] for the UI to react at all, then for quiet, at
      * most [maxMs] in total. [SettleOutcome.changed] is false when nothing reacted in the first window. Executors
      * without an event stream fall back to [awaitSettle] and report a change.
    */
-    suspend fun awaitSettleOutcome(maxMs: Long = 3_000, expectChangeMs: Long = 500): SettleOutcome {
+    suspend fun awaitSettleOutcome(maxMs: Long = 3_000, expectChangeMs: Long = 500, action: UiSettleDetector.Mark? = null): SettleOutcome {
         val start = System.nanoTime()
         awaitSettle(maxMs)
         return SettleOutcome(changed = true, settled = true, waitedMs = (System.nanoTime() - start) / 1_000_000)

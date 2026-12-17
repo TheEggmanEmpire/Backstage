@@ -87,10 +87,11 @@ class LaunchAppTool(
         if ((slot != null || bounds != null) && exec.kind != TargetKind.DESKTOP) {
             return ToolResult.error("Window slots/bounds only apply on the desktop. On the phone use window popup (and position).")
         }
+        val mark = exec.actionMark()
         val r = exec.launchApp(app.packageName, slot, bounds, window, PopupPosition.parse(args.optString("position")) ?: PopupPosition.CENTER)
         val note = if (default != null) " (the user's ${default.role.title}: ${DefaultAppsTool.howText(default)})"
         else if (matches.size > 1 && !matches[0].label.equals(query, true)) " (matched \"${app.label}\"; others: ${matches.drop(1).take(3).joinToString { it.label }})" else ""
-        return Observe.after(ctx, exec, r.copy(message = r.message.replace(app.packageName, "${app.label} (${app.packageName})") + note), settleMs = 4_000)
+        return Observe.after(ctx, exec, r.copy(message = r.message.replace(app.packageName, "${app.label} (${app.packageName})") + note), settleMs = 4_000, mark = mark)
     }
 }
 
@@ -138,7 +139,7 @@ class OpenUrlTool : Tool {
         }
         if (scheme in SafeIntents.blockedSchemes) return ToolResult.error("$scheme: URIs are not allowed")
         val exec = ctx.exec(args)
-        return Observe.after(ctx, exec, exec.openUri(url), settleMs = 4_000)
+        return Observe.perform(ctx, exec, settleMs = 4_000) { exec.openUri(url) }
     }
 }
 

@@ -8,6 +8,28 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class InputReliabilityTest {
+    @Test fun synchronousReactionKeepsPostGestureQuietAndSkipsFirstChangeWait() = runTest {
+        val d = UiSettleDetector { testScheduler.currentTime }
+        val mark = d.checkpoint()
+        d.onEvent()
+        delay(700)
+        assertEquals(UiSettleDetector.Outcome(true, true, 200), d.awaitOutcome(quietMs = 200, action = mark))
+        val next = d.checkpoint()
+        assertEquals(UiSettleDetector.Outcome(false, true, 500), d.awaitOutcome(quietMs = 200, action = next))
+        val other = UiSettleDetector { testScheduler.currentTime }
+        other.onEvent()
+        assertFalse(other.awaitOutcome(action = mark).changed)
+    }
+
+    @Test fun synchronousReactionStillWaitsForLaterEventsAndRespectsCap() = runTest {
+        val d = UiSettleDetector { testScheduler.currentTime }
+        val mark = d.checkpoint()
+        d.onEvent()
+        launch { delay(150); d.onEvent() }
+        assertEquals(350L, d.awaitOutcome(quietMs = 200, action = mark).waitedMs)
+        assertEquals(30L, d.awaitSettled(maxMs = 30).waitedMs)
+    }
+
     @Test fun noReactionReturnsAtFirstChangeDeadline() = runTest {
         val d = UiSettleDetector { testScheduler.currentTime }
         val r = d.awaitOutcome(quietMs = 400, maxMs = 3000, expectChangeMs = 200)

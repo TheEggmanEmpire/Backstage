@@ -289,7 +289,7 @@ class DesktopRightClickTool : Tool {
         val exec = ctx.executor(TargetKind.DESKTOP)
         val (x, y) = args.optInt("index")?.let { Observe.element(exec, it).let { e -> e.centerX.toFloat() to e.centerY.toFloat() } }
             ?: Observe.point(exec, args)
-        return Observe.after(ctx, exec, exec.rightClick(x, y))
+        return Observe.perform(ctx, exec) { exec.rightClick(x, y) }
     }
 }
 
@@ -306,7 +306,7 @@ class DesktopScrollWheelTool : Tool {
             ?: if (args.has("x")) Observe.point(exec, args) else (exec.width / 2f to exec.height / 2f)
         val v = (args.optDouble("amount") ?: 3.0).toFloat().coerceIn(-30f, 30f)
         val h = (args.optDouble("horizontal") ?: 0.0).toFloat().coerceIn(-30f, 30f)
-        return Observe.after(ctx, exec, exec.scrollWheel(x, y, v, h), settleMs = 1_500)
+        return Observe.perform(ctx, exec, settleMs = 1_500) { exec.scrollWheel(x, y, v, h) }
     }
 }
 
@@ -393,6 +393,7 @@ class DesktopShortcutTool : Tool {
                 "with slot (left, right, maximized ...); available here: ${available.joinToString { it.name }}.")
         }
         val exec = ctx.executor(TargetKind.DESKTOP)
+        val mark = exec.actionMark()
         val r = when (shortcut.route) {
             ShortcutRoute.DESKTOP_HOME -> exec.key("home")
             ShortcutRoute.DESKTOP_BACK -> exec.key("back")
@@ -405,7 +406,7 @@ class DesktopShortcutTool : Tool {
             }
         }
         val note = shortcut.note.takeIf { it.isNotBlank() && shortcut.route == ShortcutRoute.KEYS }
-        return Observe.after(ctx, exec, if (note != null && r.ok) r.copy(message = "${r.message}. $note") else r, settleMs = 1_500)
+        return Observe.after(ctx, exec, if (note != null && r.ok) r.copy(message = "${r.message}. $note") else r, settleMs = 1_500, mark = mark)
     }
 }
 
@@ -430,7 +431,7 @@ class DesktopKeyComboTool : Tool {
             throw ToolArgumentException(e.message ?: "invalid keys")
         }
         val exec = ctx.executor(TargetKind.DESKTOP)
-        return Observe.after(ctx, exec, exec.keyChord(chord.keyCode, chord.metaState, keys.joinToString("+")), settleMs = 1_500)
+        return Observe.perform(ctx, exec, settleMs = 1_500) { exec.keyChord(chord.keyCode, chord.metaState, keys.joinToString("+")) }
     }
 }
 

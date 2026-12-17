@@ -1,5 +1,6 @@
 package com.eggman.backstage.testutil
 
+import com.eggman.backstage.a11y.UiSettleDetector
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -97,7 +98,7 @@ class FakeExecutor(
         act(("launch $packageName ${slot ?: ""}${bounds ?: ""}".trim() + if (window != com.eggman.backstage.exec.LaunchWindow.DEFAULT) " window=${window.name.lowercase()}" else ""), msg = "Launched $packageName")
     override suspend fun openUri(uri: String) = act("open $uri")
     override suspend fun awaitSettle(maxMs: Long) = Unit
-    override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long): com.eggman.backstage.exec.SettleOutcome {
+    override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long, action: UiSettleDetector.Mark?): com.eggman.backstage.exec.SettleOutcome {
         val before = lastScreen
         val changed = before == null || serializer.serialize(capture, kind.label).fingerprint != before.fingerprint
         return com.eggman.backstage.exec.SettleOutcome(changed, true, 0)

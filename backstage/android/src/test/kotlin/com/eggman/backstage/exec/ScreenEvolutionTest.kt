@@ -10,6 +10,15 @@ class ScreenEvolutionTest {
         Screens.node(text = label, cls = cls, b = Box(20, y, 400, y + 40), clickable = true)
     private fun capture(vararg nodes: UiNode) = Screens.app(*nodes)
 
+    @Test fun duplicateNodeIdsReserveDistinctIndicesAndBreakTiesByIndex() {
+        val cap = capture(row("Same", 100), row("Same", 100))
+        val first = serializer.serialize(cap, "phone")
+        assertEquals(2, first.elements.size)
+        val reversed = first.copy(elements = first.elements.reversed())
+        assertEquals(listOf(0, 1), serializer.serialize(cap, "phone", reversed).elements.map { it.index })
+        assertEquals("00010f107f80feff", digestPrefix(byteArrayOf(0, 1, 15, 16, 127, -128, -2, -1)))
+    }
+
     @Test fun insertionKeepsIndicesInScreenOrderAndSparseLookupsWork() {
         val before = serializer.serialize(capture(row("A", 100), row("B", 200), row("C", 300)), "phone")
         val after = serializer.serialize(capture(row("New", 50), row("A", 100), row("C", 300)), "phone", before)

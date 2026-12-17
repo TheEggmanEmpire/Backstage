@@ -1,5 +1,6 @@
 package com.eggman.backstage.tools
 
+import com.eggman.backstage.a11y.UiSettleDetector
 import com.eggman.backstage.agent.*
 import com.eggman.backstage.exec.*
 import com.eggman.backstage.llm.Message
@@ -20,7 +21,7 @@ class ObservationSafetyTest {
             fake.lastCapture = fake.capture
             return serializer.serialize(fake.capture, kind.label, lastScreen).also { fake.lastScreen = it }
         }
-        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long) = SettleOutcome(false, true, 0)
+        override suspend fun awaitSettleOutcome(maxMs: Long, expectChangeMs: Long, action: UiSettleDetector.Mark?) = SettleOutcome(false, true, 0)
     }
     private class Ctx(val exec: Exec, override val hooks: AgentHooks? = RecordingHooks()) : ToolContext by TestToolContext() {
         override val visionEnabled = false
