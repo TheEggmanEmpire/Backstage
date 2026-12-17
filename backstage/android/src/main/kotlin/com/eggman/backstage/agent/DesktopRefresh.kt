@@ -24,6 +24,7 @@ object DesktopRefresh {
      * restart (keeps the locked-mode flags); stop + start otherwise. Null when it did not come back in time.
    */
     suspend fun restart(host: DesktopHost, fallback: DesktopHost.Presentation): DesktopHost.Geometry? {
+        if (host.externalDesktop()) return null
         val p = runCatching { host.presentation() }.getOrNull()?.takeUnless { it == DesktopHost.Presentation.NONE } ?: fallback
         (host as? DesktopHostExtras)?.let { extras ->
             runCatching { extras.restartDesktop(p) }.getOrNull()?.let { return it }

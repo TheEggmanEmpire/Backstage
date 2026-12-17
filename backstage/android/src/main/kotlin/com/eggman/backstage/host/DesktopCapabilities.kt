@@ -70,8 +70,12 @@ object DesktopCapabilities {
     }
 }
 
-/** The desktop's geometry comes only from its owned session, never from a default/external-display fallback. */
+/** A physical connection alone can be a mirror. Require evidence of a separate Samsung desktop. */
 object DesktopDisplayPolicy {
+    fun externalDex(samsung: Boolean, id: Int, physical: Boolean, publicAndOn: Boolean,
+                    desktopMode: Boolean, activityOnDisplay: Boolean, desktopTask: Boolean): Boolean =
+        samsung && id > 0 && physical && publicAndOn && (desktopMode || activityOnDisplay || desktopTask)
+
     fun geometry(displayId: Int, width: Int, height: Int, densityDpi: Int): DesktopHost.Geometry? =
         if (displayId > 0 && width > 0 && height > 0 && densityDpi > 0) {
             DesktopHost.Geometry(displayId, width, height, densityDpi)

@@ -46,6 +46,8 @@ interface DesktopHost {
     fun systemService(name: String, aidlInterface: String): Any?
 
     // ---- desktop session ---------------------------------------------------------------------
+    /** Android owns the active desktop. It must never be restarted, stopped or reparented. */
+    fun externalDesktop(): Boolean = false
     fun sessionActive(): Boolean
     fun geometry(): Geometry?
     /** True when the session uses the direct owned VirtualDisplay (required for MINI/HIDDEN + accessibility). */

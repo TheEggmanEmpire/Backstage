@@ -240,7 +240,10 @@ class AgentServiceRobolectricTest {
     @Test fun runningTaskShowsProgressAndStopCancelsIt() {
         llm = LlmBlackHole().also { it.install(settings) }
         val handle = Backstage.controller.submit(TaskRequest("Water the plants reminder", Source.CHAT))
-        assertTrue("task reached the model", RoboSupport.waitFor(10_000) { llm!!.requests > 0 })
+        // Connection prewarming can reach the test server before the task is published.
+        assertTrue("running task connected", RoboSupport.waitFor(10_000) {
+            llm!!.requests > 0 && Backstage.controller.state.value.current?.status == TaskStatus.RUNNING
+        })
         assertEquals(TaskStatus.RUNNING, Backstage.controller.state.value.current?.status)
         // The controller asked for the service itself (busy -> refresh).
         assertEquals(AgentService::class.java.name, shadowOf(app).nextStartedService?.component?.className)

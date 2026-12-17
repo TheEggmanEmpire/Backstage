@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DesktopCapabilitiesTest {
+    @Test fun dexNeedsALivePublicMonitorAndIndependentDesktopEvidence() {
+        fun accepts(id: Int = 2, physical: Boolean = true, available: Boolean = true, mode: Boolean = false,
+                    activity: Boolean = false, task: Boolean = false, samsung: Boolean = true) =
+            DesktopDisplayPolicy.externalDex(samsung, id, physical, available, mode, activity, task)
+        assertTrue(accepts(mode = true))
+        assertTrue(accepts(activity = true))
+        assertTrue(accepts(task = true))
+        assertFalse(accepts())
+        assertFalse(accepts(id = 0, mode = true))
+        assertFalse(accepts(physical = false, activity = true))
+        assertFalse(accepts(available = false, task = true))
+        assertFalse(accepts(samsung = false, mode = true))
+    }
+
     private val base = 1 or 2 or 8
     private val touch = 64
     private val decor = 512

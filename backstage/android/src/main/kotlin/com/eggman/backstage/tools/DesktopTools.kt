@@ -71,6 +71,7 @@ object DesktopStatusReport {
             .put("height", geo?.height ?: JSONObject.NULL)
             .put("density_dpi", geo?.densityDpi ?: JSONObject.NULL)
             .put("presentation", runCatching { host.presentation().name.lowercase() }.getOrDefault("none"))
+            .put("external_desktop", host.externalDesktop())
             .put("direct_display", runCatching { host.directDisplay() }.getOrDefault(false))
         val extras = host as? com.eggman.backstage.host.DesktopHostExtras
         if (extras != null) {
@@ -89,7 +90,8 @@ object DesktopStatusReport {
         return buildString {
             append("Desktop running on display ").append(o.opt("display_id"))
             append(", ").append(o.opt("width")).append('x').append(o.opt("height")).append(" px (origin top-left)")
-            append(", shown ").append(o.optString("presentation"))
+            if (o.optBoolean("external_desktop")) append(", using Samsung DeX on the external monitor")
+            else append(", shown ").append(o.optString("presentation"))
             if (!o.optBoolean("direct_display")) append(" (overlay display backend: cannot be minimized, hidden or read)")
             o.optString("focus_mode").takeIf { it.isNotEmpty() && it != "null" }?.let { append(", focus ").append(it) }
             o.optJSONObject("focused_window")?.let { w -> append(". Focused window: ").append(w.optString("title").ifBlank { w.optString("package") }) }
@@ -131,7 +133,7 @@ class DesktopStartTool : Tool {
         }
         val exec = ctx.executor(TargetKind.DESKTOP) // starts the session when needed
         ctx.switchTarget(TargetKind.DESKTOP)
-        if (wanted != null && host.presentation() != wanted) host.setPresentation(wanted)
+        if (!host.externalDesktop() && wanted != null && host.presentation() != wanted) host.setPresentation(wanted)
         return ToolResult("Desktop ready: ${exec.description}.\n\n" + Observe.fullListing(exec, exec.screen(), ctx))
     }
 }
@@ -151,6 +153,7 @@ class DesktopPresentationTool : Tool {
     override val targets = DESKTOP
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val host = ctx.services.desktop ?: return ToolResult.error("No Dextop desktop in this build.")
+        if (host.externalDesktop()) return ToolResult.error("Android manages DeX on the external monitor. Use the existing desktop.")
         if (!host.sessionActive()) return ToolResult.error("The desktop is not running; use desktop_start.")
         val raw = args.optString("mode") ?: args.optString("presentation") ?: throw ToolArgumentException("mode is required")
         val p = parsePresentation(raw) ?: throw ToolArgumentException("mode must be popup, background, fullscreen or in_app")
@@ -443,6 +446,7 @@ class DesktopStopTool : Tool {
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val host = ctx.services.desktop ?: return ToolResult.error("No Dextop desktop in this build.")
+        if (host.externalDesktop()) return ToolResult.error("Android manages DeX on the external monitor. Use the existing desktop.")
         if (!host.sessionActive()) return ToolResult("The desktop is not running.")
         host.stopDesktop()
         return ToolResult("Desktop session stopped.")
@@ -462,6 +466,7 @@ class DesktopRestartTool : Tool {
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         if (!ctx.desktopAllowed) return ToolResult.error(com.eggman.backstage.agent.TaskTools.DESKTOP_GATED)
         val host = ctx.services.desktop ?: return ToolResult.error("No Dextop desktop in this build.")
+        if (host.externalDesktop()) return ToolResult.error("Android manages DeX on the external monitor. Use the existing desktop.")
         if (host.sessionActive() && ctx.services.restartDesktop() == null) {
             return ToolResult.error("The desktop did not come back after the restart. Try desktop_start.")
         }

@@ -127,6 +127,11 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier) {
         geometry = runCatching { host.geometry() }.getOrNull()
         onDispose { host.removeListener(listener) }
     }
+    if (geometry != null && host.externalDesktop()) {
+        Text("Using Samsung DeX on the external monitor", modifier.padding(12.dp),
+            style = MaterialTheme.typography.labelLarge)
+        return
+    }
     var collapsed by remember { mutableStateOf(vm.settings.agentDesktopCollapsed) }
     val context = androidx.compose.ui.platform.LocalContext.current
     var starting by remember { mutableStateOf(false) }

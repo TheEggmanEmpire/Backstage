@@ -127,6 +127,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         val extras = host as? com.eggman.backstage.host.DesktopHostExtras
         val locked = phoneLocked()
         val active = runCatching { host.sessionActive() }.getOrDefault(false)
+        if (locked && host.externalDesktop()) throw IllegalStateException(DesktopLockGate.LOCKED)
         val status = if (locked) runCatching { extras?.lockedModeStatus() }.getOrNull() else null
         val step = DesktopLockGate.decide(
             phoneLocked = locked,
@@ -249,7 +250,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         // an automation starts on a freshly restarted desktop, so nothing left on screen by earlier work misleads it.
         val host = DesktopHosts.current
         var restarted = false
-        if (target == TargetKind.DESKTOP && host != null &&
+        if (target == TargetKind.DESKTOP && host != null && !host.externalDesktop() &&
             DesktopRefresh.wantedFor(request, settings.freshDesktopForAutomation, runCatching { host.sessionActive() }.getOrDefault(false))) {
             desktop = null
             restarted = services.restartDesktop() != null
@@ -257,7 +258,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         }
         // A desktop that runs but shows only black cannot be operated: restart it before the task starts. A second
         // frame confirms the first, so a desktop caught mid-transition is left alone.
-        if (target == TargetKind.DESKTOP && host != null && !restarted && desktopBlank(host)) {
+        if (target == TargetKind.DESKTOP && host != null && !host.externalDesktop() && !restarted && desktopBlank(host)) {
             delay(1_500)
             if (desktopBlank(host)) {
                 desktop = null

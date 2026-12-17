@@ -66,7 +66,10 @@ internal object BackstageShell {
         var pendingPage: String? = null
         var resumed = false
         val lifecycle = object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(a: Activity) { if (a === activity) resumed = true }
+            override fun onActivityResumed(a: Activity) { if (a === activity) {
+                resumed = true
+                BackstageDesktopBridge.observeDisplay(a)
+            } }
             override fun onActivityPaused(a: Activity) {
                 if (a === activity) { resumed = false; restorePreview(this@Session) }
             }
@@ -93,12 +96,19 @@ internal object BackstageShell {
     }
 
     fun install() {
+        BackstageShellHooks.externalDex = BackstageDesktopBridge::externalDesktop
+        BackstageShellHooks.checkingDex = BackstageDesktopBridge::checkingDex
+        BackstageShellHooks.launchExternal = { pkg, bounds, slot ->
+            BackstageDesktopBridge.externalDesktop() && if (slot != null)
+                BackstageDesktopBridge.launchPackageAt(pkg, slot) else BackstageDesktopBridge.launchPackage(pkg, bounds)
+        }
         BackstageShellHooks.onIntent = ::onIntent
         BackstageShellHooks.onEngine = ::attach
         BackstageShellHooks.onEngineCleanup = ::detach
     }
 
     private fun attach(activity: Activity, engine: FlutterEngine) {
+        BackstageDesktopBridge.observeDisplay(activity)
         detach(activity, engine)
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, CHANNEL)
         val session = Session(activity, engine, channel)
@@ -108,6 +118,15 @@ internal object BackstageShell {
         channel.setMethodCallHandler { call, result ->
             runCatching {
                 when (call.method) {
+                    "moveApp" -> result.success(runCatching {
+                        check(BackstageDesktopBridge.externalDesktop())
+                        val monitor = checkNotNull(BackstageDesktopBridge.geometry()).displayId
+                        val target = if (session.phoneUi) monitor else Display.DEFAULT_DISPLAY
+                        val options = android.app.ActivityOptions.makeBasic().setLaunchDisplayId(target)
+                        activity.startActivity(Intent(activity, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+                            options.toBundle())
+                    }.isSuccess)
                     "takeShellPage" -> result.success(session.pendingPage.also { session.pendingPage = null })
                     "previewShow" -> result.success(session.phoneUi && session.resumed &&
                         ShellLifecycle.homePreview.show(BackstageDesktopBridge.presentation(), BackstageDesktopBridge::setPresentation))
@@ -174,7 +193,7 @@ internal object BackstageShell {
     /** Keep cold intents until Dart subscribes; acknowledge warm delivery before consuming it. */
     private fun onIntent(activity: Activity, intent: Intent) {
         val page = ShellPage.parse(intent.getStringExtra(ShellPage.EXTRA)) ?: return
-        val session = sessions.values.firstOrNull { it.activity === activity && it.phoneUi } ?: return
+        val session = sessions.values.firstOrNull { it.activity === activity && (it.phoneUi || BackstageDesktopBridge.externalDesktop()) } ?: return
         intent.removeExtra(ShellPage.EXTRA)
         session.pendingPage = page.wireName
         session.channel.invokeMethod("selectPage", page.wireName, object : MethodChannel.Result {
@@ -189,7 +208,7 @@ internal object BackstageShell {
     private fun state(session: Session): Map<String, Any?> {
         val geometry = BackstageDesktopBridge.geometry()
         return mapOf(
-            "playerAllowed" to session.phoneUi,
+            "playerAllowed" to (session.phoneUi && !BackstageDesktopBridge.externalDesktop()),
             "onboardingDone" to SettingsStores.get(session.activity).onboardingDone,
             "running" to (geometry != null),
             "presentation" to PresentationNames.wireName(BackstageDesktopBridge.presentation()),
@@ -213,7 +232,7 @@ internal object BackstageShell {
     }.onFailure { Log.w(TAG, "agent screen refused", it) }.isSuccess
 
     private fun playerAttach(session: Session): Map<String, Any>? {
-        if (!session.phoneUi) return null
+        if (!session.phoneUi || BackstageDesktopBridge.externalDesktop()) return null
         val geometry = BackstageDesktopBridge.geometry() ?: return null
         val producer = session.producer ?: session.engine.renderer.createSurfaceProducer().also { producer ->
             session.producer = producer

@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Thu, 17 Dec 2026 12:57:52 +0900
+Subject: [PATCH] existing-samsung-dex
+
+---
+ .../moe/n4tsu/dextop/BackstageShellHooks.kt   |  3 +++
+ .../kotlin/moe/n4tsu/dextop/MainActivity.kt   | 27 +++++++++++++++----
+ lib/home_content.dart                         | 27 ++++++++++++++++++-
+ lib/home_screen.dart                          | 13 +++++++--
+ 4 files changed, 62 insertions(+), 8 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/BackstageShellHooks.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/BackstageShellHooks.kt
+index c6c8e608db785cc75bcd5bc51b445102d5238454..f446f85218c5776a093038830a59c58166e7afe6 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/BackstageShellHooks.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/BackstageShellHooks.kt
+@@ -11,6 +11,9 @@ import io.flutter.embedding.engine.FlutterEngine
+  * upstream builds.
+  */
+ object BackstageShellHooks {
++    @Volatile @JvmStatic var externalDex: (() -> Boolean)? = null
++    @Volatile @JvmStatic var checkingDex: (() -> Boolean)? = null
++    @Volatile @JvmStatic var launchExternal: ((String, android.graphics.Rect?, String?) -> Boolean)? = null
+     @Volatile @JvmStatic var onIntent: ((Activity, Intent) -> Unit)? = null
+     @Volatile @JvmStatic var onEngine: ((Activity, FlutterEngine) -> Unit)? = null
+     @Volatile @JvmStatic var onEngineCleanup: ((Activity, FlutterEngine) -> Unit)? = null
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+index e523e00cdc0b291f447732efb6d0aefd9c343d61..4ced28e6027dfd7fda29c76ddaa5460a92d373e8 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+@@ -237,7 +237,8 @@ open class MainActivity : FlutterActivity() {
+         if (display?.displayId == android.view.Display.DEFAULT_DISPLAY) {
+             instance = this
+             phoneTaskId = taskId
+-            if (!MirrorService.isActive()) {
++            if (!MirrorService.isActive() && BackstageShellHooks.externalDex?.invoke() != true &&
++                BackstageShellHooks.checkingDex?.invoke() != true) {
+                 MirrorService.restorePhoneNavigation(this)
+                 runCatching { DisplayEnvironmentSettings(this).prepareInactiveState() }
+                     .onFailure { Log.w(logTag, "inactive topology cleanup deferred", it) }
+@@ -279,7 +280,7 @@ open class MainActivity : FlutterActivity() {
+         super.onNewIntent(intent)
+         setIntent(intent)
+         BackstageShellHooks.onIntent?.invoke(this, intent)
+-        if (DextopShortcuts.isStartDisplayAction(intent.action)) {
++        if (DextopShortcuts.isStartDisplayAction(intent.action) && BackstageShellHooks.externalDex?.invoke() != true) {
+             // A shortcut tapped while the app is already in the foreground gets
+             // no lifecycle callback, so forward the action to Flutter directly.
+             runOnUiThread { flutterChannel?.invokeMethod("shortcutAction", null) }
+@@ -312,6 +313,8 @@ open class MainActivity : FlutterActivity() {
+                 "sessionState" -> result.success(mapOf(
+                     "autoMode" to CardexRelayService.activeMode(),
+                     "active" to MirrorService.isActive(),
++                    "externalDex" to (BackstageShellHooks.externalDex?.invoke() == true),
++                    "onMonitor" to ((display?.displayId ?: 0) > 0),
+                     "stopping" to MirrorService.isStopping(),
+                     "autoConnected" to AndroidAutoMirrorActivity.isAutoConnected(),
+                     "autoActive" to (
+@@ -635,7 +638,8 @@ open class MainActivity : FlutterActivity() {
+                         // must not start the session a second time.
+                         val closesAfterStart = DextopShortcuts.closesAfterStart(intent)
+                         intent?.action = null
+-                        result.success(mapOf("closeAfterStart" to closesAfterStart))
++                        result.success(if (BackstageShellHooks.externalDex?.invoke() == true) null
++                            else mapOf("closeAfterStart" to closesAfterStart))
+                     } else {
+                         result.success(null)
+                     }
+@@ -828,6 +832,8 @@ open class MainActivity : FlutterActivity() {
+         val status = mapOf(
+             "autoMode" to CardexRelayService.activeMode(),
+             "active" to MirrorService.isActive(),
++            "externalDex" to (BackstageShellHooks.externalDex?.invoke() == true),
++            "onMonitor" to ((display?.displayId ?: 0) > 0),
+             "stopping" to MirrorService.isStopping(),
+             "autoConnected" to AndroidAutoMirrorActivity.isAutoConnected(),
+             "autoActive" to (
+@@ -1065,6 +1071,14 @@ open class MainActivity : FlutterActivity() {
+     }
+ 
+     private fun startDisplay(arguments: Map<*, *>?, result: MethodChannel.Result) {
++        if (BackstageShellHooks.externalDex?.invoke() == true) {
++            result.success(null)
++            return
++        }
++        if (BackstageShellHooks.checkingDex?.invoke() == true) {
++            result.error("display_pending", "Checking the external display. Try again shortly.", null)
++            return
++        }
+         // Auto-only Dextop owns its own virtual display. Keep the phone-side
+         // companion start disabled for now; otherwise both sessions race on
+         // the shared overlay specification and can attach to the wrong HOME.
+@@ -1262,7 +1276,8 @@ open class MainActivity : FlutterActivity() {
+             result.error("app", NativeStrings.text("nativeNoAppSelected"), null)
+             return
+         }
+-        if (!MirrorService.isActive()) {
++        val external = BackstageShellHooks.externalDex?.invoke() == true
++        if (!MirrorService.isActive() && !external) {
+             result.error("display", NativeStrings.text("nativePleaseStartDextopFirst"), null)
+             return
+         }
+@@ -1271,7 +1286,9 @@ open class MainActivity : FlutterActivity() {
+             ?.let { android.graphics.Rect(it[0], it[1], it[2], it[3]) }
+         val position = arguments["position"] as? String
+         fun attempt(remaining: Int) {
+-            val launched = if (position != null) {
++            val launched = if (external) {
++                BackstageShellHooks.launchExternal?.invoke(packageName, bounds, position) == true
++            } else if (position != null) {
+                 MirrorService.launchPackageAt(packageName, position)
+             } else {
+                 MirrorService.launchPackage(packageName, bounds)
+diff --git a/lib/home_content.dart b/lib/home_content.dart
+index e89c2710619f3a26663b845d3b03a3040cdc5095..5244161a6b689059a512c39a7e212e94a4cf485e 100644
+--- a/lib/home_content.dart
++++ b/lib/home_content.dart
+@@ -7,7 +7,7 @@ extension _HomeContent on _HomeScreenState {
+       ...backstageHomePlayer(),
+       heroPanel(),
+       SizedBox(height: 16),
+-      if (!active &&
++      if (!active && !externalDex &&
+           !autoActive &&
+           !stopping &&
+           recovery['recoverable'] == true) ...[
+@@ -120,6 +120,31 @@ extension _HomeContent on _HomeScreenState {
+   }
+ 
+   Widget heroPanel() {
++    if (externalDex) {
++      return Card(
++        child: Padding(
++          padding: const EdgeInsets.all(16),
++          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
++            Text('Using Samsung DeX', style: Theme.of(context).textTheme.titleLarge),
++            const SizedBox(height: 8),
++            const Text('The agent works on the connected monitor. You can use Backstage on either screen.'),
++            const SizedBox(height: 12),
++            FilledButton.icon(
++              icon: Icon(onMonitor ? Icons.phone_android : Icons.monitor),
++              label: Text(onMonitor ? 'Open on phone' : 'Open on monitor'),
++              onPressed: () async {
++                final opened = await BackstageShellBridge.invoke<bool>('moveApp');
++                if (mounted && opened != true) {
++                  ScaffoldMessenger.of(context).showSnackBar(
++                    const SnackBar(content: Text('Could not open Backstage on the other screen.')),
++                  );
++                }
++              },
++            ),
++          ]),
++        ),
++      );
++    }
+     final colors = Theme.of(context).colorScheme;
+     final ready = secureSettingsGranted && shizukuRunning && shizukuGranted;
+     final hasExistingSession =
+diff --git a/lib/home_screen.dart b/lib/home_screen.dart
+index 979a5cb8f062451aa1db184c2fb5a0f4b41cc88a..8bbfba92dd232310966e40d3bb438d3979c947d2 100644
+--- a/lib/home_screen.dart
++++ b/lib/home_screen.dart
+@@ -335,6 +335,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   bool experimentalWindowManagerEnabled = false;
+   var loading = true;
+   var active = false;
++  var externalDex = false;
++  var onMonitor = false;
+   var autoConnected = false;
+   var autoActive = false;
+   var autoMode = '';
+@@ -942,6 +944,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       if (!mounted) return;
+       setState(() {
+         active = value['active'] == true;
++        externalDex = value['externalDex'] == true;
++        onMonitor = value['onMonitor'] == true;
+         autoConnected = value['autoConnected'] == true;
+         autoActive = value['autoActive'] == true;
+         autoMode = value['autoMode'] as String? ?? '';
+@@ -1083,6 +1087,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       final nextAutoConnected = value['autoConnected'] == true;
+       final nextStopping = value['stopping'] == true;
+       if (active == nextActive &&
++          externalDex == (value['externalDex'] == true) &&
++          onMonitor == (value['onMonitor'] == true) &&
+           autoActive == nextAutoActive &&
+           autoMode == nextAutoMode &&
+           autoConnected == nextAutoConnected &&
+@@ -1091,6 +1097,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       }
+       setState(() {
+         active = nextActive;
++        externalDex = value['externalDex'] == true;
++        onMonitor = value['onMonitor'] == true;
+         autoActive = nextAutoActive;
+         autoMode = nextAutoMode;
+         autoConnected = nextAutoConnected;
+@@ -1219,6 +1227,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       }, requiresOverlay: true);
+ 
+   Future<void> toggleDisplay() async {
++    if (externalDex) return;
+     if (loading || stopping) return;
+     // Do not create a second phone-side session while Android Auto owns its
+     // independent virtual display. Auto-only can still be stopped through the
+@@ -1270,7 +1279,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   }
+ 
+   Future<bool> ensureDesktopRunning() async {
+-    if (active) return true;
++    if (active || externalDex) return true;
+     // Android Auto sessions are intentionally independent, but the phone-side
+     // companion session is temporarily disabled to avoid two owners racing on
+     // the shared display specification.
+@@ -1297,7 +1306,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       );
+       await Future<void>.delayed(Duration(milliseconds: 450));
+       await refresh();
+-      return active;
++      return active || externalDex;
+     } on PlatformException catch (e) {
+       if (mounted) {
+         setState(() {

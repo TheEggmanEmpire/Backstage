@@ -295,7 +295,10 @@ class McpEndToEndRobolectricTest {
         val first = pool.submit(Callable {
             call(session, 42, "execute_task", JSONObject().put("task", "Summarise my unread mail").put("target", "phone"), timeoutMs = 30_000)
         })
-        assertTrue("task reached the model", RoboSupport.waitFor(10_000) { llm!!.requests > 0 })
+        // Connection prewarming can reach the test server before the task is published.
+        assertTrue("running task connected", RoboSupport.waitFor(10_000) {
+            llm!!.requests > 0 && Backstage.controller.state.value.current?.status == TaskStatus.RUNNING
+        })
         val running = Backstage.controller.state.value.current!!
         assertEquals(TaskStatus.RUNNING, running.status)
         assertEquals(com.eggman.backstage.agent.api.Source.MCP, running.request.source)

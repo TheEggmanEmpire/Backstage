@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.9
+
+- Open Backstage on the phone or the connected Samsung DeX monitor. Home offers a button to switch screens while the agent keeps working on the monitor.
+- Reuse an existing DeX desktop for app launches, screen reads and input. Backstage leaves DeX running when you stop the agent and skips preview, restart and automatic recovery actions on that display.
+- Includes the faster agent feedback and action sequence fixes from 1.0.8.
+
 ## 1.0.8
 
 - Fast mode spends less time waiting after taps and gestures when Android has already reported a change. The agent still waits for the screen to settle.

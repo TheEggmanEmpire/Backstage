@@ -138,10 +138,22 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     private val ioLane = ioExecutor.asCoroutineDispatcher()
 
     private val listeners = CopyOnWriteArrayList<DesktopHost.Listener>()
+    @Volatile private var dex: ExternalDex? = null
+
+    internal fun observeDisplay(activity: android.app.Activity) {
+        dex?.scan(activity.display?.displayId)
+    }
+
+    internal fun checkingDex() = dex?.checking == true && !MirrorService.isActive()
+
     private val sessionListenerRegistered = AtomicBoolean(false)
     private val sessionListener = MirrorService.Backstage.SessionListener { displayId, width, height, dpi, presentation ->
-        val geometry = DesktopDisplayPolicy.geometry(displayId, width, height, dpi)
-        val mapped = if (geometry == null) DesktopHost.Presentation.NONE else PresentationNames.parse(presentation)
+        val geometry = DesktopDisplayPolicy.geometry(displayId, width, height, dpi) ?: geometry()
+        val mapped = when {
+            geometry == null -> DesktopHost.Presentation.NONE
+            externalDesktop() -> DesktopHost.Presentation.FULL
+            else -> PresentationNames.parse(presentation)
+        }
         listeners.forEach { listener ->
             runCatching { listener.onDesktopChanged(geometry, mapped) }
                 .onFailure { Log.w(TAG, "desktop listener failed", it) }
@@ -151,7 +163,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     // ---- registration ------------------------------------------------------------------------------------------
 
     /**
-     * Called reflectively by the library's init provider. Idempotent and cheap: no binder calls, no threads started.
+     * Called reflectively by the library's init provider. Idempotent. Samsung monitor task checks run off the main thread.
      * Turns on the direct owned desktop display for Dextop sessions of this (Backstage) build.
    */
     @JvmStatic
@@ -192,6 +204,15 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         }
         if (BuildConfig.DISTRIBUTION_CHANNEL == "github") BackstageAccessibilityClient.register(context)
         if (BuildConfig.DISTRIBUTION_CHANNEL == "play") MirrorService.Backstage.desktopInput = BackstageDesktopInput
+        dex = ExternalDex(context.applicationContext, main, ioExecutor, { id ->
+            privileged() && taskBridge.tasks(id).any { it.displayId == id && it.visible }
+        }, {
+            if (!MirrorService.isActive()) listeners.forEach { listener ->
+                runCatching { listener.onDesktopChanged(geometry(), presentation()) }
+                    .onFailure { Log.w(TAG, "desktop listener failed", it) }
+            }
+        })
+        dex?.install()
         DesktopHosts.current = this
     }
 
@@ -244,6 +265,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         if (appContext == null || !shizukuListenersInstalled.compareAndSet(false, true)) return
         val onChange = {
             providerSnapshots.invalidate()
+            main.post { dex?.scan() }
             usePrivilegeProvider(PrivilegeProviders.PREFERRED)
             Unit
         }
@@ -307,18 +329,20 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
 
     // ---- desktop session ---------------------------------------------------------------------------------------
 
+    override fun externalDesktop() = !MirrorService.isActive() && dex?.geometry() != null
+
     override fun sessionActive(): Boolean = geometry() != null
 
     override fun geometry(): DesktopHost.Geometry? {
         // An Android Auto session drives the car screen, never an agent target.
         if (MirrorService.isAutoOnlySessionActive()) return null
+        if (!MirrorService.isActive()) return dex?.geometry()
         val raw = MirrorService.activeDisplayGeometry() ?: return null
-        // The desktop is always a created display; the phone's own display (0) is never an injection target.
         if (raw.size < 4) return null
         return DesktopDisplayPolicy.geometry(raw[0], raw[1], raw[2], raw[3])
     }
 
-    override fun directDisplay(): Boolean = MirrorService.Backstage.isDirectDisplay()
+    override fun directDisplay(): Boolean = externalDesktop() || MirrorService.Backstage.isDirectDisplay()
 
     override suspend fun startDesktop(presentation: DesktopHost.Presentation, timeoutMs: Long): DesktopHost.Geometry? =
         startDesktop(presentation, timeoutMs, reportFailure = null)
@@ -332,6 +356,17 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         if (!com.eggman.backstage.ui.settings.SettingsStores.get(context).onboardingDone) {
             reportFailure?.invoke("Finish Backstage setup before starting the desktop.")
             return null
+        }
+        // Resolve hidden One UI configuration via tasks before starting a second display.
+        if (!MirrorService.isActive() && dex?.geometry() == null) {
+            withContext(kotlinx.coroutines.Dispatchers.Main.immediate) { dex?.scan() }
+            if (withTimeoutOrNull(minOf(1500L, timeoutMs)) {
+                    while (checkingDex()) delay(30)
+                    true
+                } != true) {
+                reportFailure?.invoke("Still checking the external display.")
+                return null
+            }
         }
         geometry()?.let { current ->
             if (presentation != DesktopHost.Presentation.NONE && this.presentation() != presentation) {
@@ -347,6 +382,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             }
             awaitPrivilege(minOf(timeoutMs, 10_000L))
         }
+        geometry()?.let { return it }
+        if (checkingDex() || MirrorService.isAutoOnlySessionActive()) return null
         val wanted = presentation.takeUnless { it == DesktopHost.Presentation.NONE } ?: DesktopHost.Presentation.FULL
         MirrorService.Backstage.requestPresentationOnStart(PresentationNames.wireName(wanted))
         val failed = AtomicReference<String?>(null)
@@ -427,6 +464,10 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         val decorations = !android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)
         val posted = CompletableDeferred<Boolean>()
         main.post {
+            if (externalDesktop() || checkingDex()) {
+                posted.complete(externalDesktop())
+                return@post
+            }
             val accepted = runCatching {
                 MirrorService.launch(context, spec.width, spec.height, spec.density, secure, decorations) { outcome ->
                     outcome.onFailure { onFailure(it.message ?: it.javaClass.simpleName) }
@@ -499,14 +540,16 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     }
 
     override fun stopDesktop() {
-        main.post { MirrorService.stopActive() }
+        main.post { if (MirrorService.isActive() && !MirrorService.isAutoOnlySessionActive()) MirrorService.stopActive() }
     }
 
     override fun presentation(): DesktopHost.Presentation =
         if (geometry() == null) DesktopHost.Presentation.NONE
+        else if (externalDesktop()) DesktopHost.Presentation.FULL
         else PresentationNames.parse(MirrorService.Backstage.presentation())
 
     override fun setPresentation(presentation: DesktopHost.Presentation): Boolean {
+        if (externalDesktop()) return presentation == DesktopHost.Presentation.FULL
         if (presentation == DesktopHost.Presentation.NONE || geometry() == null) return false
         if (Looper.myLooper() == Looper.getMainLooper()) {
             com.eggman.backstage.shell.ShellLifecycle.homePreview.onPresentationRequested()
@@ -596,7 +639,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
 
     /** "quiet" | "own" | "shared" for the running desktop, null without one. */
     override fun desktopFocusMode(): String? =
-        MirrorService.Backstage.desktopFocusMode().takeIf { it != MirrorService.Backstage.NONE }
+        if (externalDesktop()) DesktopFocusPolicy.OWN else MirrorService.Backstage.desktopFocusMode().takeIf { it != MirrorService.Backstage.NONE }
 
     /**
      * An app the user has open on the phone is never launched on a background (MINI/HIDDEN) desktop: Android would
@@ -665,9 +708,9 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
 
     /** Stop, wait until MirrorService let go of the old session, then a fresh start (the flags apply at creation). */
     override suspend fun restartDesktop(presentation: DesktopHost.Presentation): DesktopHost.Geometry? {
-        if (MirrorService.isAutoOnlySessionActive()) return null
+        if (externalDesktop() || MirrorService.isAutoOnlySessionActive()) return null
         if (MirrorService.isActive()) {
-            main.post { MirrorService.stopActive() }
+            main.post { if (MirrorService.isActive() && !MirrorService.isAutoOnlySessionActive()) MirrorService.stopActive() }
             withTimeoutOrNull(RESTART_STOP_WAIT_MS) {
                 while (MirrorService.isActive()) delay(200L)
             } ?: run {
@@ -769,6 +812,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
    */
     override suspend fun captureFrame(): Bitmap? = withContext(ioLane) {
         val geometry = geometry() ?: return@withContext null
+        if (externalDesktop()) return@withContext mirrorOnce(geometry)
         MirrorService.Backstage.latestFrame()?.let { return@withContext it }
         screencap(geometry)?.let { return@withContext it }
         mirrorOnce(geometry)
@@ -1155,6 +1199,10 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         val geometry = geometry() ?: return false
         if (bounds != null && replaceExistingTask(geometry.displayId, packageName, bounds)) return true
         if (refusedForPhone(packageName)) return false
+        if (externalDesktop()) {
+            val intent = appContext?.packageManager?.getLaunchIntentForPackage(packageName) ?: return false
+            return geometry.displayId == dex?.geometry()?.displayId && launchIntent(intent, bounds)
+        }
         val launched = MirrorService.launchPackage(packageName, bounds)
         return launched.also { if (it) returnPhoneFocusSoon(LAUNCH_FOCUS_RETURN_MS) }
     }
@@ -1188,6 +1236,16 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             this.selector = null
         }
         if (refusedForPhone(targetPackage(safe))) return false
+        if (externalDesktop()) {
+            val id = dex?.geometry()?.displayId ?: return false
+            val context = appContext ?: return false
+            // A foreground launch preserves the requested bounds and uses the caller's identity.
+            return AgentActivityLauncher(context, {
+                bounds == null && Looper.myLooper() != Looper.getMainLooper() && privileged()
+            }, { argv ->
+                dex?.geometry()?.displayId == id && access.execute(*argv).succeeded
+            }).launch(safe, id, bounds, bounds != null)
+        }
         val launched = MirrorService.Backstage.launchIntent(safe, bounds)
         return launched.also { if (it) returnPhoneFocusSoon(LAUNCH_FOCUS_RETURN_MS) }
     }
@@ -1206,6 +1264,11 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     override fun launchPackageAt(packageName: String, slot: String): Boolean {
         val geometry = geometry() ?: return false
         if (refusedForPhone(packageName)) return false
+        if (externalDesktop()) {
+            val layout = WorkspaceLayoutEngine(appContext ?: return false, DesktopEnvironmentRegistry.current(), TAG)
+            val bounds = layout.position(geometry.displayId, geometry.width, geometry.height, slot)
+            return geometry.displayId == dex?.geometry()?.displayId && launchPackage(packageName, bounds)
+        }
         return MirrorService.launchPackageAt(packageName, slot).also { if (it) returnPhoneFocusSoon(LAUNCH_FOCUS_RETURN_MS) }
     }
 
@@ -1222,9 +1285,12 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             DesktopGlobalActions.Route.BACK_KEY_ON_DESKTOP ->
                 runBlockingOnInputLane { withKeyFocus(displayId) { chord(displayId, KeyEvent.KEYCODE_BACK, 0) } }
             DesktopGlobalActions.Route.HOME_ACTIVITY_ON_DESKTOP ->
-                MirrorService.Backstage.launchDesktopHome()
+                if (externalDesktop()) launchIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_SECONDARY_HOME), null)
+                else MirrorService.Backstage.launchDesktopHome()
                     .also { if (it) returnPhoneFocusSoon(LAUNCH_FOCUS_RETURN_MS) }
-            DesktopGlobalActions.Route.DESKTOP_RECENTS -> MirrorService.performCardexAction("recents")
+            DesktopGlobalActions.Route.DESKTOP_RECENTS -> if (externalDesktop()) {
+                runBlockingOnInputLane { chord(displayId, KeyEvent.KEYCODE_TAB, KeyEvent.META_ALT_ON) }
+            } else MirrorService.performCardexAction("recents")
             DesktopGlobalActions.Route.UNSUPPORTED -> false
         }
     }
@@ -1375,6 +1441,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
      * display, else Dextop's environment id for this device ("samsung_dex", "android_freeform",...).
    */
     override fun desktopEnvironment(): String? {
+        if (externalDesktop()) return "samsung_dex"
         val context = appContext ?: return null
         return runCatching {
             if (moe.n4tsu.dextop.plasma.WindowManagerSelection.isPlasma(context)) "dextop_plasma"
