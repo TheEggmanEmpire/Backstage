@@ -58,13 +58,18 @@ class GetAlarmsTool : Tool {
                 val z = ZoneId.of(ctx.services.timeZoneId())
                 ToolResult("Next alarm: " + Instant.ofEpochMilli(it).atZone(z).format(DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.ENGLISH)) + ".")
             } ?: ToolResult("No upcoming alarms.")
-            "show", "open" -> if (alarms.showAlarms()) ToolResult("Opened the alarm list.") else ToolResult.error("Could not open the clock app.")
+            "show", "open" -> if (opensOverThePhone(ctx)) ToolResult.error(CLOCK_ON_PHONE) else if (alarms.showAlarms()) ToolResult("Opened the alarm list.") else ToolResult.error("Could not open the clock app.")
             "dismiss" -> if (alarms.dismissAlarm()) ToolResult("Dismissed the alarm.") else ToolResult.error("Could not dismiss the alarm.")
             "snooze" -> if (alarms.snoozeAlarm()) ToolResult("Snoozed the alarm.") else ToolResult.error("Could not snooze the alarm.")
             else -> throw ToolArgumentException("action must be next, show, dismiss or snooze")
         }
     }
 }
+
+private const val CLOCK_ON_PHONE = "The alarm list opens on the user's phone screen, which this task may not use. Tell the user to change the alarm in the clock app."
+
+/** The clock app always opens on the phone: a task on a hidden screen must not cover what the user is doing. */
+private fun opensOverThePhone(ctx: ToolContext) = ctx.currentTarget == com.eggman.backstage.exec.TargetKind.HIDDEN && !ctx.phoneAllowed
 
 class CancelAlarmTool : Tool {
     override val name = "cancel_alarm"
@@ -73,7 +78,7 @@ class CancelAlarmTool : Tool {
     override val targets = NO_TARGET
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val alarms = ctx.services.alarms ?: return ToolResult.error("No clock app on this phone handles alarms.")
-        return if (alarms.showAlarms()) ToolResult("Opened the alarm list: switch the alarm off there.") else ToolResult.error("Could not open the clock app.")
+        return if (opensOverThePhone(ctx)) ToolResult.error(CLOCK_ON_PHONE) else if (alarms.showAlarms()) ToolResult("Opened the alarm list: switch the alarm off there.") else ToolResult.error("Could not open the clock app.")
     }
 }
 
@@ -170,6 +175,8 @@ class MemorySaveTool : Tool {
     override val agentOnly = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val mem = ctx.services.memory ?: return ToolResult.error("Memory is turned off.")
+        // Every later task reads the memory, so a notification's text must not reach it.
+        if (UntrustedTasks.untrusted(ctx.taskRequest)) return ToolResult.error(UntrustedTasks.MEMORY)
         val item = mem.save(args.string("content").take(2_000), "agent")
         return ToolResult("Saved to memory (id ${item.id}).")
     }
@@ -294,6 +301,7 @@ class DeleteScheduledTaskTool : Tool {
     override val agentOnly = true
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args) = schedGuard {
+        if (UntrustedTasks.untrusted(ctx.taskRequest)) return@schedGuard ToolResult.error(UntrustedTasks.SCHEDULES)
         if (scheduler(ctx).delete(args.string("id"))) ToolResult("Deleted scheduled task ${args.string("id")}.")
         else ToolResult.error("No scheduled task with id ${args.string("id")}.")
     }

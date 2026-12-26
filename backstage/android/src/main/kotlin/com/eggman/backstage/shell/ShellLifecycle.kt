@@ -107,6 +107,7 @@ object ShellLifecycle {
         _phoneMode.value = on
         if (on) { keepArmedUntil = 0L; _keepBackground.value = false }
         app?.let { runCatching { com.eggman.backstage.notify.SessionNotification.render(it) } }
+        if ((runningTarget ?: chip) == Target.HIDDEN) return
         val host = AgentAccess.host() ?: return
         val context = app ?: return
         val settings = runCatching { SettingsStores.get(context) }.getOrNull() ?: return
@@ -144,6 +145,7 @@ object ShellLifecycle {
         if (!SettingsStores.get(context).onboardingDone) return null
         val host = AgentAccess.host() ?: return null
         val target = runCatching { SettingsStores.get(context).defaultTarget }.getOrDefault(chip)
+        if ((runningTarget ?: target) == Target.HIDDEN) return null
         val presentation = runCatching { if (host.sessionActive()) host.presentation() else Presentation.NONE }
             .getOrDefault(Presentation.NONE)
         val opening = ShellPresence.onBubbleChatOpened(

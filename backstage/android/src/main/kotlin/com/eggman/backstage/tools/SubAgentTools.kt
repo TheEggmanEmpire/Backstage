@@ -1,6 +1,7 @@
 package com.eggman.backstage.tools
 
 import com.eggman.backstage.agent.SubAgentHost
+import com.eggman.backstage.agent.api.SubAgentScreen
 import com.eggman.backstage.agent.SubAgentManager
 import com.eggman.backstage.exec.TargetKind
 import org.json.JSONObject
@@ -37,7 +38,9 @@ private class SpawnSubAgentTool : SubAgentTool() {
     override val schema: JSONObject = Schema.obj(
         "name" to Schema.str("Short role name shown to the user, e.g. \"Flight search\" (max ${SubAgentManager.NAME_MAX} characters)"),
         "task" to Schema.str("The complete task with every detail the subagent needs, and what its result must contain"),
-        "screen" to Schema.bool("true only if the part needs the device screen (it then takes turns with you on it). Default false."),
+        "screen" to Schema.enum("none for no screen, shared to take turns, own for a separate hidden screen", "none", "shared", "own"),
+        "model" to Schema.str("Optional configured model ID for this subagent"),
+        "provider" to Schema.str("Optional provider already configured with an API key"),
         "max_actions" to Schema.int("Optional action budget for the subagent (default: half of yours)"),
         required = listOf("name", "task"),
     )
@@ -45,11 +48,12 @@ private class SpawnSubAgentTool : SubAgentTool() {
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val host = SubAgentTools.host(ctx)
         val v = try {
-            host.spawn(args.string("name"), args.string("task"), args.bool("screen", false), args.optInt("max_actions"))
+            host.spawn(args.string("name"), args.string("task"), parseSubAgentScreen(args.json.opt("screen")),
+                args.optInt("max_actions"), args.optString("model"), args.optString("provider"))
         } catch (e: IllegalArgumentException) {
             return ToolResult.error("Not started: ${e.message}")
         }
-        return ToolResult("Started subagent ${v.id} “${v.name}”${if (v.screen) " with screen access" else ""}. " +
+        return ToolResult("Started subagent ${v.id} “${v.name}”${if (v.screen) " with a ${v.screenKind.name.lowercase()} screen" else ""}. " +
             "It works in parallel; collect its result with wait_subagents.", data = JSONObject().put("id", v.id))
     }
 }
@@ -134,4 +138,12 @@ private class MessageParentTool : SubAgentTool() {
         link.send(args.string("text"))
         return ToolResult("Sent to the main agent.")
     }
+}
+
+internal fun parseSubAgentScreen(raw: Any?): SubAgentScreen = when (val value = (raw as? String)?.trim()?.lowercase() ?: raw) {
+    null, JSONObject.NULL, false, "none", "false", "no", "0" -> SubAgentScreen.NONE
+    true, "shared", "true", "yes", "1" -> SubAgentScreen.SHARED
+    "own" -> SubAgentScreen.OWN
+    is Number -> if (value.toInt() == 0) SubAgentScreen.NONE else SubAgentScreen.SHARED
+    else -> throw IllegalArgumentException("screen must be none, shared or own")
 }

@@ -137,7 +137,7 @@ object ShellPresence {
    */
     fun phoneMode(chip: Target, runningTarget: Target?): Boolean = when (runningTarget) {
         Target.PHONE -> true
-        Target.DESKTOP -> false
+        Target.DESKTOP, Target.HIDDEN -> false
         Target.AUTO, null -> chip == Target.PHONE
     }
 

@@ -9,7 +9,7 @@ import com.eggman.backstage.exec.TargetKind
 import com.eggman.backstage.exec.UiElement
 import kotlinx.coroutines.delay
 
-internal val BOTH = setOf(TargetKind.DESKTOP, TargetKind.PHONE)
+internal val SCREENS = TargetKind.entries.toSet()
 
 /** Direct clients without an agent conversation receive self-contained observations on every call. */
 interface FullScreenListingContext
@@ -281,13 +281,13 @@ internal object Observe {
     }
 }
 
-internal suspend fun ToolContext.exec(args: Args): Executor = executor(parseTarget(args.optString("target")))
+internal suspend fun ToolContext.exec(args: Args): Executor = executor(screenTarget(args.optString("target")))
 
 class GetScreenTool : Tool {
     override val name = "get_screen"
     override val description = "List what is on screen now as numbered UI elements (type, label, resource id, centre coordinates, traits such as click/edit/scroll). Use the [index] numbers with tap, type_text, scroll. After actions, + / - / ~ lines show appeared / gone / changed elements; unchanged elements keep their index."
     override val schema = Schema.obj(Schema.target)
-    override val targets = BOTH
+    override val targets = SCREENS
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
         return Observe.fullObservation(ctx, exec)
@@ -298,7 +298,7 @@ class ScreenshotTool : Tool {
     override val name = "screenshot"
     override val description = "Capture an image of the screen. Use it when the element list is empty or ambiguous (images, maps, games, canvas or web content). Prefer element indices for acting; image coordinates can be passed to tap with space=\"image\"."
     override val schema = Schema.obj(Schema.target)
-    override val targets = BOTH
+    override val targets = SCREENS
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         if (!ctx.visionEnabled) return ToolResult.error("Screenshots are disabled (vision is off or the model does not accept images). Use get_screen.")
         val exec = ctx.exec(args)
@@ -327,7 +327,7 @@ class AwaitScreenChangeTool : Tool {
         "timeout_seconds" to Schema.int("Alternative to timeout_ms, in seconds"),
         Schema.target,
     )
-    override val targets = BOTH
+    override val targets = SCREENS
 
     /** Last wait reason per executor: repeated waits for the same thing within a minute escalate. */
     private class WaitMemo(val reason: String, val atMs: Long, val count: Int)
@@ -413,7 +413,7 @@ class WaitTool : Tool {
     override val name = "wait"
     override val description = "Wait for content to load or an animation to finish, then return the screen. Use instead of repeating the same action."
     override val schema = Schema.obj("seconds" to Schema.num("1-15, default 2"), Schema.target)
-    override val targets = BOTH
+    override val targets = SCREENS
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val ms = ((args.optDouble("seconds") ?: 2.0).coerceIn(0.5, 15.0) * 1000).toLong()
         val exec = ctx.exec(args)

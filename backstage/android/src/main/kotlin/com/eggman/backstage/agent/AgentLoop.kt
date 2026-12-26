@@ -185,7 +185,9 @@ class AgentLoop(
                     // both model calls run side by side; the memory pass reads a snapshot of the history.
                     val snapshot = conversation.toList()
                     val compressed = kotlinx.coroutines.coroutineScope {
-                        val flush = ctx.services.memory?.let { m -> async { HistoryCompressor.flushToMemory(llm, snapshot, m) } }
+                        val flush = ctx.services.memory
+                            // Text from a stranger must not become a lasting fact about the user.
+                            ?.takeUnless { com.eggman.backstage.tools.UntrustedTasks.untrusted(ctx.taskRequest) }?.let { m -> async { HistoryCompressor.flushToMemory(llm, snapshot, m) } }
                         val c = HistoryCompressor.compress(llm, conversation, anchor = requestIndex)
                         flush?.await()
                         c

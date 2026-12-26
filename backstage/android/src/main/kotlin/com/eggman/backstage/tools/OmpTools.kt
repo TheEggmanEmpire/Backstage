@@ -35,7 +35,7 @@ class OmpSubagentTool(
         require(cwd == null || cwd.startsWith('/')) { "cwd must be absolute" }
         val wait = (args.optInt("wait_seconds") ?: 120).coerceIn(0, 600)
         unavailable()?.let { return ToolResult.error(it) }
-        if (!autoApprove()) {
+        if (!ctx.autoApproves(autoApprove)) {
             val question = "Run OMP subagent as shell: `${task}`? Model: $model; cwd: ${cwd ?: "home"}."
             val hooks = ctx.hooks ?: return ToolResult.error("Refused: OMP subagents need per-task approval. Enable OMP Auto in Backstage settings or use execute_task so the phone can ask you.")
             if (!hooks.confirmAlways(question)) return ToolResult.error("Not done: the user did not approve $question Do not retry it unless the user asks again.")

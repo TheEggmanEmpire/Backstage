@@ -41,6 +41,7 @@ data class PromptContext(
     val ompHint: String = "",
     /** Shared user-editable guidance, independent of skill installation. */
     val globalInstructions: String = com.eggman.backstage.data.Settings.DEFAULT_GLOBAL_INSTRUCTIONS,
+    val hiddenAvailable: Boolean = false,
 )
 
 /**
@@ -79,6 +80,13 @@ object SystemPrompt {
         - Use a specific app only when the user names it ("open Chrome", "in Firefox"). default_apps lists the defaults again.
     """.trimIndent()
 
+    fun hiddenScreenRules(phoneAllowed: Boolean): String = """
+        ## Hidden screen
+        Work on the hidden screen in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. Use launch_app to change apps.
+        An app can be open in one working place only. If it is in use on the phone, desktop or another hidden screen, ask the user to free it or pick another app.
+        For a sign-in, CAPTCHA or similar step the user must perform, use show_on_phone and wait for the user's approval and completion. ${if (!phoneAllowed) "Phone actions remain off-limits after the handoff." else ""}
+    """.trimIndent()
+
     fun build(c: PromptContext): String = buildString {
         val now = ZonedDateTime.ofInstant(java.time.Instant.ofEpochMilli(c.nowMs), c.zone)
         appendLine("You are Backstage, an assistant that runs on the user's Android phone. You answer questions and you get things done by operating real apps for the user.")
@@ -109,16 +117,18 @@ object SystemPrompt {
                 appendLine("You operate ${c.targetDescription ?: "the phone's own screen"} directly, as the user would with their finger. The user may be watching. Coordinates are screen pixels.")
                 appendLine("Use back/home/recents via press_key, launch_app or open_url to switch apps, and swipe/scroll to move around.")
             }
+            TargetKind.HIDDEN -> appendLine(hiddenScreenRules(c.phoneAllowed))
             null -> appendLine("No screen is attached to this conversation yet; screen tools will pick the right one when needed.")
         }
         if (c.desktopAvailable && c.target != TargetKind.DESKTOP) appendLine("A Dextop desktop is available: desktop_start moves your work there so the phone stays free.")
-        if (c.desktopAvailable) {
+        if (c.hiddenAvailable && c.target == TargetKind.DESKTOP) appendLine("Hidden screens are available for independent screen subagents.")
+        if (c.desktopAvailable && c.target != TargetKind.HIDDEN) {
             appendLine()
             appendLine(SCREENS_AND_WINDOWS.trimIndent())
             when (c.target) {
                 TargetKind.DESKTOP -> appendLine(DESKTOP_TASK)
                 TargetKind.PHONE -> appendLine(PHONE_TASK)
-                null -> Unit
+                TargetKind.HIDDEN, null -> Unit
             }
             if (c.target == TargetKind.DESKTOP && !c.phoneAllowed) appendLine(DESKTOP_ONLY)
         }

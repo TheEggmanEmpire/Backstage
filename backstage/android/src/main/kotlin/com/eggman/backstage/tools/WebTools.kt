@@ -261,7 +261,7 @@ class BrowserSearchTool : Tool {
     override val description = "Show a web search to the user in their default browser (on the task's screen), using the search engine " +
         "they chose in Settings. Use it when the user wants to see a search in the browser; to just look something up, use web_search."
     override val schema = Schema.obj("query" to Schema.str("Search words"), Schema.target, required = listOf("query"))
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val q = args.string("query").trim()

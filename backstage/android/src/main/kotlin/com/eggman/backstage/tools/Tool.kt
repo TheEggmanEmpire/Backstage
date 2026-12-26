@@ -243,6 +243,8 @@ interface ToolContext {
     val phoneAllowed: Boolean get() = true
     /** False on a task the user put on the Phone: desktop tools and desktop window changes are refused. */
     val desktopAllowed: Boolean get() = true
+    val hiddenAllowed: Boolean get() = true
+    val taskRequest: com.eggman.backstage.agent.api.TaskRequest? get() = null
     /**
      * What the user said for this task (request, later instructions, answers to ask_user), newest last; null for a
      * direct MCP call, whose caller is explicit. Tools that change something only on the user's explicit wish
@@ -313,14 +315,20 @@ object Schema {
     fun enum(desc: String, vararg values: String) = str(desc).put("enum", JSONArray(values.toList()))
     fun arr(desc: String, items: JSONObject) = JSONObject().put("type", "array").put("description", desc).put("items", items)
 
-    val target = "target" to enum("Where to act: desktop (Dextop desktop display) or phone (the phone's own screen). Default: the task's current target.", "desktop", "phone")
+    val target = "target" to enum("Where to act: desktop, phone or hidden. Default: the task's current target.", "desktop", "phone", "hidden")
 }
 
 fun parseTarget(value: String?): TargetKind? = when (value?.trim()?.lowercase()) {
-    "desktop", "dex" -> TargetKind.DESKTOP
+    "desktop", "dex", "dextop" -> TargetKind.DESKTOP
+    "hidden", "hidden_screen" -> TargetKind.HIDDEN
     "phone", "screen", "main" -> TargetKind.PHONE
     else -> null
 }
 
 /** The task a call belongs to ([ToolContext.taskOwner], else its own hooks). */
 val ToolContext.taskKey: Any? get() = taskOwner ?: hooks
+
+internal fun screenTarget(value: String?): TargetKind? {
+    if (value.isNullOrBlank() || value.equals("auto", true)) return null
+    return parseTarget(value) ?: throw ToolArgumentException("target must be desktop, phone or hidden")
+}

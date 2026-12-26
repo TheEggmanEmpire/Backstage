@@ -8,6 +8,7 @@ import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.view.Display
 import android.view.WindowManager
+import com.eggman.backstage.host.hiddenScreenWith
 
 /**
  * grouped control of the phone's own screen (display 0) through accessibility: node
@@ -194,6 +195,9 @@ class PhoneExecutor(
     override suspend fun launchApp(packageName: String, slot: String?, bounds: Box?, window: LaunchWindow, position: PopupPosition): ActionResult {
         val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: return ActionResult.fail("$packageName has no launchable activity")
+        com.eggman.backstage.host.DesktopHosts.hiddenScreenWith(packageName)?.let {
+            return ActionResult.fail(com.eggman.backstage.host.HiddenScreenPolicy.IN_USE)
+        }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val popup = window == LaunchWindow.POPUP
         val safe = safeArea()

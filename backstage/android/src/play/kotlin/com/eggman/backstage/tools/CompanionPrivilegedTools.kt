@@ -40,7 +40,7 @@ internal class CompanionPrivilegedTool(
                 if (it.length > 1_000) throw ToolArgumentException("Normalized ADB command must be at most 1000 characters")
             }
         } else raw
-        if (!autoApprove() && ctx.hooks?.confirmAlways("Run ADB command as shell: `$command`?") != true) {
+        if (!ctx.autoApproves(autoApprove) && ctx.hooks?.confirmAlways("Run ADB command as shell: `$command`?") != true) {
             return ToolResult.error("ADB command was not approved in Backstage.")
         }
         val timeoutSeconds = (args.optInt("timeout_seconds") ?: 60).coerceIn(5, 300)

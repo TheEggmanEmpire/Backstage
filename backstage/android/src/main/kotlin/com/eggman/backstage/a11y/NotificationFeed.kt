@@ -15,7 +15,7 @@ object NotificationFeed {
     private val buffer = ArrayDeque<NotificationEntry>()
     private val _events = MutableSharedFlow<NotificationEntry>(extraBufferCapacity = 16)
 
-    /** New notifications as they arrive ( may use this for notification-triggered tasks). */
+    /** Accessibility notifications for consumers of the recent feed. */
     val events: SharedFlow<NotificationEntry> = _events.asSharedFlow()
 
     /** Packages whose notifications are never recorded (our own, system UI noise). */
@@ -24,7 +24,7 @@ object NotificationFeed {
     fun add(entry: NotificationEntry) {
         if (entry.packageName in ignoredPackages || entry.text.isBlank()) return
         synchronized(buffer) {
-            // Collapse exact repeats (progress notifications re-post constantly).
+            // Collapse matching entries at the head of the recent feed.
             val last = buffer.lastOrNull()
             if (last != null && last.packageName == entry.packageName && last.text == entry.text) {
                 buffer.removeLast()

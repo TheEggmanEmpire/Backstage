@@ -17,6 +17,10 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardOpenOption
 import java.time.Instant
 import java.util.zip.ZipEntry
+import com.eggman.backstage.rules.AutomationAccess
+import com.eggman.backstage.rules.AutomationCodec
+import com.eggman.backstage.rules.AutomationStore
+import com.eggman.backstage.rules.DeviceEvents
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
@@ -66,7 +70,8 @@ object SettingsBackup {
         com.eggman.backstage.privileged.PrivilegeProviders.PREFERENCES, "FlutterSharedPreferences",
         "freedextop_input", "dextop_display_environment", "dextop_topology_layout", "dextop_plasma",
         "dextop_auto_ui", "dextop_auto_runtime", "dextop_linux_controllers", "linux-store-sources",
-        "linux-execution", "linux_android_settings", "linux_shortcut_settings", "linux-usb",
+        "linux-execution", "linux_android_settings", "linux_shortcut_settings", "linux-usb", AutomationCodec.PREFS,
+        com.eggman.backstage.routines.RoutineCodec.PREFS,
     )
     private val secretKeys = setOf("weather_key", "search_key", "search_custom_header_value", "mcp_token", "plugin_secret", "omp_harness_token", "omp_termux_token")
 
@@ -134,6 +139,8 @@ object SettingsBackup {
                         secret = true
                     }
                     if (file == "backstage_schedules" && key == "tasks") value = withoutScheduleHistory(value as String)
+                    if (file == AutomationCodec.PREFS) value = AutomationCodec.portable(key, value as String)
+                    if (file == com.eggman.backstage.routines.RoutineCodec.PREFS) value = com.eggman.backstage.routines.RoutineCodec.portable(value as String)
                 }
                 values.put(key, encode(value).apply { if (secret) put("secret", true) })
             }
@@ -235,7 +242,12 @@ object SettingsBackup {
     }
 
     /** Decode, validate ALL entries, and encrypt ALL secrets before invoking the writer even once. */
-    fun import(input: InputStream, cipher: SecretCipher, store: Store): Result {
+    fun import(input: InputStream, cipher: SecretCipher, store: Store): Result =
+        importValidated(input, cipher, store)
+
+    private fun importValidated(
+        input: InputStream, cipher: SecretCipher, store: Store, context: Context? = null,
+    ): Result {
         val files = linkedMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
         var total = 0L
@@ -296,6 +308,8 @@ object SettingsBackup {
                 val secret = item.optBoolean("secret", false)
                 require(!secret || value is String) { "Secret must be a string" }
                 if (!includeKey(file, key)) return@entry
+                if (file == AutomationCodec.PREFS) require(value is String && !secret) { "Invalid automation setting." }
+                if (file == com.eggman.backstage.routines.RoutineCodec.PREFS) require(value is String && !secret) { "Invalid routines." }
                 if (value is String) {
                     require(!value.startsWith(PREFIX)) { "Backup contains device-bound ciphertext" }
                     value = when {
@@ -311,6 +325,12 @@ object SettingsBackup {
                             }
                         }
                         file == "backstage_schedules" && key == "tasks" -> withoutScheduleHistory(value)
+                        file == com.eggman.backstage.routines.RoutineCodec.PREFS -> com.eggman.backstage.routines.RoutineCodec.portable(value)
+                        file == AutomationCodec.PREFS -> AutomationCodec.portable(
+                            key, value, importing = true,
+                            ruleAccessible = { context != null && AutomationAccess.ruleProblem(context, it) == null },
+                            eventAccessible = { context != null && AutomationAccess.eventProblem(context, it) == null },
+                        )
                         else -> value
                     }
                 }
@@ -339,6 +359,8 @@ object SettingsBackup {
     }
 
     internal fun includeKey(file: String, key: String): Boolean = when (file) {
+        AutomationCodec.PREFS -> key == AutomationCodec.RULES || key == AutomationCodec.EVENTS
+        com.eggman.backstage.routines.RoutineCodec.PREFS -> key == com.eggman.backstage.routines.RoutineCodec.KEY
         "backstage_a11y" -> key == "user_turned_off"
         "backstage_skill_sync" -> key == "config" || key.startsWith("token_")
         "dextop_privilege_provider" -> key == "selected"
@@ -471,8 +493,10 @@ object SettingsBackup {
         com.eggman.backstage.skills.SkillStore.shared(app.filesDir) // runs start-up recovery first, once per process
         // The tree swap must not interleave with a GitHub mirror commit; syncSoon runs after the gate is released.
         com.eggman.backstage.skills.SkillStore.withFilesLock(java.io.File(app.filesDir, "skills")) {
-            import(input, KeystoreCipher(), AndroidStore(app))
+            importValidated(input, KeystoreCipher(), AndroidStore(app), app)
         }.let { imported ->
+            AutomationStore.get(app).changed()
+            DeviceEvents.refresh(app, startService = true)
             // The restore is already committed; report scheduling failures without calling it a failed import.
             // The restored tree differs from the last sync status (mirrored folders are not in backups): forget it so the
             // next run downloads again instead of short-circuiting on an unchanged commit, and run once even with auto-sync off.

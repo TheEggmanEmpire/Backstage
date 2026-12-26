@@ -53,7 +53,7 @@ internal class CompanionSkillScriptTool(
         }
         val seconds = (args.optInt("timeout_seconds") ?: 120).coerceIn(5, 300)
         val archive = withContext(Dispatchers.IO) { snapshot(store, name, path) }
-        if (!autoApprove()) {
+        if (!ctx.autoApproves(autoApprove)) {
             if (ctx.hooks?.confirmAlways("Run $name/$path with $interpreter as shell (uid 2000), timeout ${seconds}s? Arguments: ${JSONArray(argv)}.") != true) {
                 return ToolResult.error("Skill script was not approved in Backstage.")
             }

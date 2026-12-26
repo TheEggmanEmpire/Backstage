@@ -75,7 +75,11 @@ class AndroidDeviceServices(private val context: Context, private val settings: 
         true
     }.getOrDefault(false)
 
-    override fun recentNotifications(): List<NotificationEntry> = NotificationFeed.recent()
+    /** One-time codes are masked in this list while a task started by a notification rule runs. */
+    override fun recentNotifications(): List<NotificationEntry> = NotificationFeed.recent().let { recent ->
+        if (com.eggman.backstage.rules.AutomationRules.current?.ruleTaskRunning != true) recent
+        else recent.map { it.copy(text = com.eggman.backstage.rules.OneTimeCodes.maskShown(it.text)) }
+    }
 
     override val desktop: DesktopHost? get() = DesktopHosts.current
 

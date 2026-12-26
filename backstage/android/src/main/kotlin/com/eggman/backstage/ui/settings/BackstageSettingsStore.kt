@@ -20,6 +20,10 @@ interface BackstageSettingsStore {
     fun providerCredentialsConfigured(): Boolean = providerConfigured()
     fun apiKey(providerId: String = this.providerId): String
     fun setApiKey(providerId: String, key: String)
+    fun subAgentModel(providerId: String): String? = null
+    fun setSubAgentModel(providerId: String, model: String?) {}
+    fun subAgentModels(providerId: String): List<String> = listOf(model(providerId)).filter { it.isNotBlank() }
+
     fun model(providerId: String = this.providerId): String
     fun modelOptions(providerId: String = this.providerId): List<String> = Provider.parse(providerId)?.suggestedModels.orEmpty()
     fun enabledModels(providerId: String = this.providerId): Set<String> = setOf(model(providerId)).filter(String::isNotBlank).toSet()
@@ -229,6 +233,9 @@ class CoreSettingsStore(private val s: Settings) : BackstageSettingsStore {
         get() = s.chatGptTokens
         set(v) { s.chatGptTokens = v }
     override fun setApiKey(providerId: String, key: String) = s.setApiKey(provider(providerId), key)
+    override fun subAgentModel(providerId: String) = s.subAgentModel(provider(providerId))
+    override fun setSubAgentModel(providerId: String, model: String?) = s.setSubAgentModel(provider(providerId), model)
+    override fun subAgentModels(providerId: String) = s.subAgentModels(provider(providerId))
     override fun model(providerId: String) = s.model(provider(providerId))
     override fun modelOptions(providerId: String) = s.modelOptions(provider(providerId))
     override fun enabledModels(providerId: String) = s.enabledModels(provider(providerId))

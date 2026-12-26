@@ -3,6 +3,12 @@ package com.eggman.backstage.agent
 import com.eggman.backstage.agent.api.AgentController
 import com.eggman.backstage.agent.api.AgentState
 import com.eggman.backstage.host.DesktopHost
+import com.eggman.backstage.host.DesktopHosts
+import com.eggman.backstage.host.hidden
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * The two "stop" controls:
@@ -23,8 +29,11 @@ object SessionStop {
     /** Whether there is anything for [stopAgent] to stop: a task runs, waits, is paused or queued. */
     fun agentActive(state: AgentState): Boolean = state.busy || state.current?.paused == true
 
+    private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun stopAgent(controller: AgentController?) {
         runCatching { controller?.cancelAll() }
+        DesktopHosts.hidden()?.let { host -> cleanup.launch { host.closeHiddenScreens() } }
     }
 
     fun stopAgentAndDesktop(controller: AgentController?, host: DesktopHost?, nowMs: Long = System.currentTimeMillis()) {

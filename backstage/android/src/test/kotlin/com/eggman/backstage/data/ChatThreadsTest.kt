@@ -138,4 +138,21 @@ class ChatThreadsTest {
         c.submit(TaskRequest("third", Source.TASKER, interactive = false)).await()
         assertEquals(2, s.get(s.currentId.value)!!.messageCount)
     }
+
+    @Test fun aChatThatContinuesANotificationRulesRunKeepsAskingAndNeverUsesOmp() = runTest {
+        val env = FakeEnv(this, ScriptedLlm(script(text("Summary: ..."))))
+        val s = store()
+        env.threadStore = s
+        env.settings.agentEngine = AgentEngine.OMP
+        val c = AgentControllerImpl(env, StandardTestDispatcher(testScheduler))
+        val run = c.submit(TaskRequest("summarise messages", Source.RULE, interactive = false)).await()
+        // The native loop answered: omp was not even tried.
+        assertEquals(TaskStatus.SUCCEEDED, run.status)
+        assertFalse(c.transcript.value.any { it.text.contains("omp unavailable") })
+        val thread = run.request.attachments.getValue("thread")
+        env.llmClient = ScriptedLlm(script(text("ok")))
+        assertTrue(c.submit(TaskRequest("go on", Source.CHAT, attachments = mapOf("thread" to thread))).await().request.untrusted)
+        env.llmClient = ScriptedLlm(script(text("ok")))
+        assertFalse(c.submit(TaskRequest("hello", Source.CHAT, attachments = mapOf("thread" to s.newThread()))).await().request.untrusted)
+    }
 }

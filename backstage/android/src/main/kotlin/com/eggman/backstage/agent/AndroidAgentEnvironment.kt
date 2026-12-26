@@ -18,6 +18,10 @@ import com.eggman.backstage.exec.PhoneExecutor
 import com.eggman.backstage.exec.TargetContext
 import com.eggman.backstage.exec.TargetKind
 import com.eggman.backstage.host.DesktopHosts
+import com.eggman.backstage.host.HiddenScreenHost
+import com.eggman.backstage.host.hidden
+import com.eggman.backstage.host.extras
+import com.eggman.backstage.exec.HiddenExecutor
 import com.eggman.backstage.llm.LlmClient
 import com.eggman.backstage.llm.LlmFactory
 import com.eggman.backstage.llm.ProviderConfig
@@ -26,9 +30,12 @@ import com.eggman.backstage.privileged.Privileged
 import com.eggman.backstage.tools.AndroidDeviceServices
 import com.eggman.backstage.tools.DeviceServices
 import com.eggman.backstage.tools.ToolRegistry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Production [AgentEnvironment]: Android services, Dextop host, accessibility, SQLite history. */
 class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
@@ -81,12 +88,15 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
     @Volatile private var phone: PhoneExecutor? = null
     @Volatile private var desktop: DesktopExecutor? = null
 
+    private val hiddenExecutors = java.util.concurrent.ConcurrentHashMap<String, HiddenExecutor>()
+
     override fun llm(config: ProviderConfig): LlmClient = LlmFactory.create(config)
 
     private fun privileged(): Boolean = Privileged.available() || runCatching { DesktopHosts.current?.privilegedAvailable() == true }.getOrDefault(false)
 
     override fun targetContext(request: TaskRequest, conversationTarget: TargetKind?): TargetContext {
         val host = DesktopHosts.current
+        val hiddenProblem = hiddenProblem()
         return TargetContext(
             requested = request.target,
             defaultTarget = settings.defaultTarget,
@@ -98,22 +108,66 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
             autoStartDesktop = settings.mayAutoStartDesktop,
             conversationTarget = conversationTarget,
             externalPhoneAllowed = settings.externalPhoneControl,
+            hiddenAvailable = hiddenProblem == null,
+            hiddenProblem = hiddenProblem,
         )
     }
 
-    override suspend fun executor(kind: TargetKind): Executor = execLock.withLock {
-        if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
-            AccessibilityAutoEnable.ensureConnected(context)
-        }
-        when (kind) {
-            TargetKind.PHONE -> phone ?: PhoneExecutor(context, ownPackages).also { phone = it }
-            TargetKind.DESKTOP -> desktopExecutor()
-        }.also { e ->
-            (e as? com.eggman.backstage.exec.A11yExecutorBase)?.let {
-                it.screenshotQuality = settings.screenshotQuality
-                it.screenshotScale = settings.screenshotScale
+    override suspend fun executor(kind: TargetKind): Executor = executor(kind, HiddenScreenHost.MAIN_OWNER)
+
+    override suspend fun executor(kind: TargetKind, owner: String): Executor {
+        return if (kind == TargetKind.HIDDEN) {
+            hiddenProblem()?.let(::error)
+            if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
+                execLock.withLock { AccessibilityAutoEnable.ensureConnected(context) }
             }
+            val known = hiddenExecutors[owner]
+            val screen = try {
+                checkNotNull(DesktopHosts.hidden()).openHiddenScreen(owner)
+            } catch (e: CancellationException) {
+                // The display may exist although nobody received it.
+                if (known?.hiddenScreen?.open != true) withContext(NonCancellable) { releaseHidden(owner) }
+                throw e
+            }
+            screen.operationProblem()?.let { reason -> screen.close(); error(reason) }
+            if (phoneLocked() && !screen.runsWhileLocked) {
+                screen.close()
+                error("Unlock the phone to work on this hidden screen.")
+            }
+            hiddenExecutors.compute(owner) { _, previous ->
+                previous?.takeIf { it.hiddenScreen === screen } ?: HiddenExecutor(screen, ownPackages)
+            }!!.withScreenshotSettings()
+        } else execLock.withLock {
+            if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
+                AccessibilityAutoEnable.ensureConnected(context)
+            }
+            val executor = if (kind == TargetKind.PHONE) phone ?: PhoneExecutor(context, ownPackages).also { phone = it }
+                           else desktopExecutor()
+            executor.withScreenshotSettings()
         }
+    }
+
+    private fun Executor.withScreenshotSettings(): Executor = apply {
+        if (this is com.eggman.backstage.exec.A11yExecutorBase) {
+            screenshotQuality = settings.screenshotQuality
+            screenshotScale = settings.screenshotScale
+        }
+    }
+
+    private fun hiddenProblem(): String? {
+        if (PLAY_DISTRIBUTION) return "Hidden screens are unavailable in this build."
+        val host = DesktopHosts.hidden() ?: return "This build has no hidden screen host."
+        if (!settings.onboardingDone) return "Finish Backstage setup before opening a hidden screen."
+        if (phoneLocked() && DesktopHosts.extras()?.runWhileLocked() != true)
+            return "Unlock the phone to use a hidden screen."
+        return host.hiddenScreenProblem()
+    }
+
+    override suspend fun releaseHidden(owner: String) {
+        val executor = hiddenExecutors.remove(owner)
+        // The executor may still hold a screen that was closed and replaced: the live one of this owner goes too.
+        val live = DesktopHosts.hidden()?.hiddenScreens()?.firstOrNull { it.owner == owner }
+        listOfNotNull(executor?.hiddenScreen, live).distinct().forEach { it.close() }
     }
 
     /** Keyguard up, or the phone's own screen off (then a desktop in the phone's display group sleeps too). */
@@ -194,7 +248,10 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         }
     }
 
-    override fun peekExecutor(kind: TargetKind): Executor? = when (kind) {
+    override fun peekExecutor(kind: TargetKind): Executor? = peekExecutor(kind, HiddenScreenHost.MAIN_OWNER)
+
+    override fun peekExecutor(kind: TargetKind, owner: String): Executor? = when (kind) {
+        TargetKind.HIDDEN -> hiddenExecutors[owner]?.takeIf { it.hiddenScreen.open }
         TargetKind.PHONE -> phone
         TargetKind.DESKTOP -> desktop?.takeIf { d ->
             val host = DesktopHosts.current
@@ -213,6 +270,8 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
             accessibilityEnabled = AgentAccessibility.instance != null,
             accessibilityHost = DistributionAccessibility.hostAvailable,
             companionStatus = DistributionAccessibility.status,
+            hiddenCanStartWhileLocked = !PLAY_DISTRIBUTION && DesktopHosts.hidden() != null &&
+                privileged && extras?.runWhileLocked() == true,
             accessibilityGaps = DistributionAccessibility.gaps(),
             privilegedAvailable = privileged,
             hostPresent = host != null,
@@ -268,7 +327,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         }
         // A desktop that keeps running while locked (or will be started/restarted that way) needs no phone screen:
         // leave the phone dark and locked.
-        if (ReadinessCheck.needsPhoneScreen(readinessInputs(), target)) wakeIfNeeded()
+        if (target != TargetKind.HIDDEN && ReadinessCheck.needsPhoneScreen(readinessInputs(), target)) wakeIfNeeded()
     }
 
     /** One frame of the running desktop is black throughout (same capture path as the desktop executor). */

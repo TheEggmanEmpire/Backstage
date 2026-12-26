@@ -163,7 +163,7 @@ class SubAgentManagerTest {
         val shared = SharedUserChannel(base)
         val m = SubAgentManager(backgroundScope, 10, run = { awaitCancellation() })
         m.spawn("Hotels", "x", false, null)
-        val run = SubAgentRun("a1", "Hotels", 0, "x", false, 5, m)
+        val run = SubAgentRun("a1", "Hotels", 0, "x", com.eggman.backstage.agent.api.SubAgentScreen.NONE, 5, m)
         val q = async { shared.forSubAgent(run).ask("Which city?", emptyList()) }
         delay(1)
         val c = async { shared.main.confirm("Send it") }

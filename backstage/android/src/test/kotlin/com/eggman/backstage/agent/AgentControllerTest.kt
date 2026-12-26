@@ -264,6 +264,23 @@ class AgentControllerTest {
         assertEquals(1, llm3.requests.size)
     }
 
+    @Test fun aRuleTaskAsksWhateverTheConfirmationSettingsSay() = runTest {
+        val (c, env) = controller(ScriptedLlm(script(call("confirm_action", """{"action":"Send"}"""), text("sent"))))
+        env.settings.askTimeoutSec = 30
+        env.settings.nonInteractiveConfirm = NonInteractiveConfirm.ALLOW
+        for (confirmSensitive in listOf(true, false)) {
+            env.settings.confirmSensitive = confirmSensitive
+            env.llmClient = ScriptedLlm(script(call("confirm_action", """{"action":"Send"}"""), text("sent")))
+            val h = c.submit(TaskRequest("answer them", Source.RULE, interactive = false))
+            runCurrent()
+            assertEquals(TaskStatus.WAITING_FOR_USER, c.state.value.current!!.status)
+            assertEquals(TaskStatus.FAILED, h.await().status)
+            // The same settings approve an ordinary unattended task unasked.
+            env.llmClient = ScriptedLlm(script(call("confirm_action", """{"action":"Send"}"""), text("sent")))
+            assertEquals(TaskStatus.SUCCEEDED, c.submit(TaskRequest("send it", Source.TASKER, interactive = false)).await().status)
+        }
+    }
+
     private fun TestScope.smsController(llm: LlmClient, dc: com.eggman.backstage.tools.ToolsTest.FakeDeviceControl): Pair<AgentControllerImpl, FakeEnv> {
         val env = FakeEnv(this, llm, com.eggman.backstage.tools.ToolsTest.DcServices(dc))
         return AgentControllerImpl(env, StandardTestDispatcher(testScheduler)) to env

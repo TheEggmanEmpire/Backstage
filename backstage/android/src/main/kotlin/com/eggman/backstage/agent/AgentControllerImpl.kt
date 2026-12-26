@@ -7,6 +7,7 @@ import com.eggman.backstage.agent.api.PendingQuestion
 import com.eggman.backstage.agent.api.PlanStep
 import com.eggman.backstage.agent.api.Readiness
 import com.eggman.backstage.agent.api.Source
+import com.eggman.backstage.agent.api.SubAgentScreen
 import com.eggman.backstage.agent.api.Target
 import com.eggman.backstage.agent.api.TaskChatLine
 import com.eggman.backstage.agent.api.TaskHandle
@@ -35,6 +36,13 @@ import com.eggman.backstage.tools.ToolContext
 import com.eggman.backstage.tools.ToolRegistry
 import com.eggman.backstage.tools.ToolResult
 import com.eggman.backstage.omp.engine.OmpDisplayRedactor
+import com.eggman.backstage.routines.Routine
+import com.eggman.backstage.routines.RoutineLaunch
+import com.eggman.backstage.routines.RoutinePlayer
+import com.eggman.backstage.routines.RoutineResult
+import com.eggman.backstage.routines.RoutineRunRequest
+import com.eggman.backstage.routines.RoutineTask
+import com.eggman.backstage.routines.RoutineTools
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -45,6 +53,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import com.eggman.backstage.host.HiddenScreenHost.Companion.MAIN_OWNER
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,11 +109,15 @@ class AgentControllerImpl(
 
 
     private class Queued(val id: String, val request: TaskRequest, val done: CompletableDeferred<TaskSnapshot>, val queuedAt: Long,
-        val externalConfirmation: String? = null)
+        val externalConfirmation: String? = null, val replay: Replay? = null)
+
+    private class Replay(val routine: Routine, val values: Map<String, String>, val result: CompletableDeferred<RoutineResult> = CompletableDeferred())
 
     private val lock = Any()
     private val queue = ArrayDeque<Queued>()
     private var worker: Job? = null
+    /** Active time of the running agent task; a pause inside one of its tools stops this clock too. */
+    @Volatile private var activeTimer: ActiveTimer? = null
     private var currentJob: Job? = null
     private var currentId: String? = null
     private class PendingAnswer(val taskId: String, val uiOnly: Boolean, val deferred: CompletableDeferred<String>)
@@ -121,6 +135,8 @@ class AgentControllerImpl(
         val threadId: String? = null,
     )
     private var conversation = Conversation()
+    private var hiddenConversation: Conversation? = null
+    private var hiddenIdle: Job? = null
     /** The running task's subagents (null without a task or with the omp engine). */
     @Volatile private var subAgentManager: SubAgentManager? = null
     /** Each running subagent's conversation, so instructions from the main agent can join it between steps. */
@@ -131,6 +147,14 @@ class AgentControllerImpl(
     override fun submit(request: TaskRequest): TaskHandle {
         val q = Queued(UUID.randomUUID().toString(), request, CompletableDeferred(), env.now())
         return enqueue(q)
+    }
+
+    /** Replays a saved routine as a task of its own: queue, Stop, pause, approvals, notification and history work as for any task. */
+    fun submitRoutine(run: RoutineRunRequest): RoutineLaunch {
+        val routine = requireNotNull(RoutineTools.find(run.id)) { "This routine was deleted." }
+        val replay = Replay(routine, run.values)
+        val request = TaskRequest("Run routine “${routine.name}”", Source.CHAT, routine.target.apiTarget())
+        return RoutineLaunch(enqueue(Queued(UUID.randomUUID().toString(), request, CompletableDeferred(), env.now(), replay = replay)), replay.result)
     }
 
     private fun enqueue(q: Queued): TaskHandle {
@@ -259,7 +283,11 @@ class AgentControllerImpl(
                 }
                 val taskJob = scope.launch(start = CoroutineStart.LAZY) {
                     ExecutionLease.agent {
-                        if (n.externalConfirmation != null) runExternalConfirmation(n) else runTask(n)
+                        when {
+                            n.externalConfirmation != null -> runExternalConfirmation(n)
+                            n.replay != null -> runReplay(n, n.replay)
+                            else -> runRecorded(n)
+                        }
                     }
                 }
                 currentJob = taskJob
@@ -352,6 +380,14 @@ class AgentControllerImpl(
         return if (stale) store.newThread() else store.currentId.value
     }
 
+    /** A chat message that goes on in the thread of a notification rule's run, where the stranger's text still counts. */
+    private fun continuesUntrusted(request: TaskRequest): Boolean {
+        if (!isChatSource(request.source) || request.attachments["conversation"] == "new") return false
+        val store = env.threads ?: return false
+        val thread = store.get(request.attachments[THREAD_KEY]?.takeIf { it.isNotBlank() } ?: store.currentId.value)
+        return thread?.entries?.any { it.source == Source.RULE.name } == true
+    }
+
     /** What a finished task adds to its thread: the message, steps, questions and answers, and the outcome. */
     private fun threadEntries(taskId: String, request: TaskRequest, finished: TaskSnapshot): List<com.eggman.backstage.data.ThreadEntry> {
         val items = _transcript.value.filter { it.taskId == taskId }
@@ -397,6 +433,8 @@ class AgentControllerImpl(
             Source.TASKER -> "Tasker"
             Source.BROADCAST -> "Automation"
             Source.MCP -> "MCP"
+            Source.RULE -> "Notification rule"
+            Source.EVENT -> "Device event"
             else -> return null
         }
         val store = env.threads ?: return null
@@ -412,7 +450,7 @@ class AgentControllerImpl(
         activeDisplayRedactor = OmpDisplayRedactor(env.settings.existingOmpDisplaySecrets())
         var snap = startingSnapshot(q).copy(status = TaskStatus.RUNNING)
         publish(snap)
-        val channel = Channel(q.id, interactive = true, preAuthorized = false, ActiveTimer(env.now()), {}, { change ->
+        val channel = Channel(q.id, interactive = true, preAuthorized = false, untrusted = false, ActiveTimer(env.now()), {}, { change ->
             snap = change(snap)
             publish(snap)
         })
@@ -436,11 +474,82 @@ class AgentControllerImpl(
         }
     }
 
+    /** Runs an agent task with its device steps recorded, so save_routine can offer them. */
+    private suspend fun runRecorded(q: Queued) {
+        RoutineTools.recorder.begin(q.id)
+        try {
+            // Only the rule's own instruction may name a routine; the notification travels as an attachment.
+            val instruction = q.request.prompt.takeIf { q.request.source == Source.RULE }
+            withContext(RoutineTask(q.id, q.request.source, instruction, ::awaitResumed)) { runTask(q) }
+        } finally {
+            activeTimer = null
+            RoutineTools.recorder.finish(q.id, _state.value.current?.let { it.id == q.id && it.status == TaskStatus.SUCCEEDED } == true)
+        }
+    }
+
+    private suspend fun awaitResumed() {
+        if (!pauseFlag.value) return
+        val timer = activeTimer
+        timer?.pause(env.now())
+        try { pauseFlag.first { !it } } finally { timer?.resume(env.now()) }
+    }
+
+    private suspend fun runReplay(q: Queued, replay: Replay) {
+        activeDisplayRedactor = null
+        val routine = replay.routine
+        var snap = startingSnapshot(q).copy(status = TaskStatus.RUNNING, maxSteps = routine.steps.size, resolvedTarget = q.request.target)
+        val update = { change: (TaskSnapshot) -> TaskSnapshot -> snap = change(snap); publish(snap) }
+        publish(snap)
+        log(q.id, TranscriptItem.Kind.USER, q.request.prompt)
+        var outcome: RoutineResult? = null
+        try {
+            hiddenIdle?.cancelAndJoin()
+            env.releaseHidden(MAIN_OWNER)
+            hiddenConversation = null
+            val decision = TargetResolver.resolve(env.targetContext(q.request, null))
+            if (decision.kind != routine.target) throw TaskNotReady(decision.reason)
+            env.beforeTask(q.request)
+            val channel = Channel(q.id, interactive = true, preAuthorized = false, untrusted = false, ActiveTimer(env.now()), {}, update)
+            outcome = RoutinePlayer({ env.executor(it, MAIN_OWNER) }, channel::confirmAlways, beforeStep = { number, text ->
+                awaitResumed()
+                log(q.id, TranscriptItem.Kind.ACTION, text)
+                update { it.copy(step = number, shownActions = number, lastAction = text) }
+            }, playDistribution = PLAY_DISTRIBUTION).playInTask(routine, replay.values)
+            snap = snap.copy(status = if (outcome is RoutineResult.Completed) TaskStatus.SUCCEEDED else TaskStatus.FAILED, result = outcome.summary)
+        } catch (_: CancellationException) {
+            snap = snap.copy(status = TaskStatus.CANCELLED, result = "Stopped.")
+        } catch (failure: Throwable) {
+            snap = snap.copy(status = TaskStatus.FAILED, result = failure.message ?: "The routine could not run.")
+        } finally {
+            withContext(NonCancellable) {
+                env.releaseHidden(MAIN_OWNER)
+                com.eggman.backstage.cursor.AgentCursor.hide()
+                val finished = snap.copy(question = null, finishedAtMs = env.now())
+                log(q.id, when (finished.status) {
+                    TaskStatus.SUCCEEDED -> TranscriptItem.Kind.ASSISTANT
+                    TaskStatus.CANCELLED -> TranscriptItem.Kind.STATUS
+                    else -> TranscriptItem.Kind.ERROR
+                }, finished.result.orEmpty())
+                publish(finished)
+                val entries = _transcript.value.filter { it.taskId == q.id }.map { TranscriptEntry(it.kind.name.lowercase(), it.text, it.detail, it.timeMs) }
+                runCatching {
+                    env.history.save(TaskRecord(snapshot = finished, target = routine.target.label, inputTokens = 0, outputTokens = 0, costUsd = null,
+                        model = "", error = finished.result.takeIf { finished.status == TaskStatus.FAILED }, transcript = entries))
+                }
+                // The result comes first: whoever awaits the task then finds the handoff prompt.
+                outcome?.let(replay.result::complete) ?: replay.result.cancel()
+                q.done.complete(finished)
+            }
+        }
+    }
+
     private suspend fun runTask(q: Queued) {
         activeDisplayRedactor = null
         val settings = env.settings
-        val engineChoice = settings.agentEngine
-        val request = q.request
+        val request = if (continuesUntrusted(q.request)) q.request.copy(untrusted = true) else q.request
+        val untrusted = com.eggman.backstage.tools.UntrustedTasks.untrusted(request)
+        // omp has a shell and file tools of its own that never ask, so untrusted tasks run in the native loop.
+        val engineChoice = if (untrusted) com.eggman.backstage.data.AgentEngine.BACKSTAGE else settings.agentEngine
         val started = env.now()
         var snap = TaskSnapshot(
             id = q.id, request = request, status = TaskStatus.RUNNING, step = 0, maxSteps = settings.maxSteps, plan = emptyList(),
@@ -451,7 +560,7 @@ class AgentControllerImpl(
         fun mutate(f: (TaskSnapshot) -> TaskSnapshot): TaskSnapshot = synchronized(snapLock) { f(snap).also { snap = it } }
         publish(snap)
         val meter = UsageMeter(settings.prices())
-        val timer = ActiveTimer(started)
+        val timer = ActiveTimer(started).also { activeTimer = it }
         var targetUsed: TargetKind? = null
         var error: String? = null
         var model = ""
@@ -495,6 +604,9 @@ class AgentControllerImpl(
         val startupScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.currentCoroutineContext() + startup)
 
         try {
+            hiddenIdle?.cancelAndJoin()
+            // A task needs every hidden screen it may open; direct calls wait until it ends anyway.
+            env.releaseHidden(com.eggman.backstage.mcp.MCP_SCREEN_OWNER)
             val config = settings.providerConfig().copy(sessionId = q.id)
             if (engineChoice == com.eggman.backstage.data.AgentEngine.OMP) {
                 activeDisplayRedactor = OmpDisplayRedactor(listOf(config.apiKey) + settings.existingOmpDisplaySecrets())
@@ -513,9 +625,19 @@ class AgentControllerImpl(
             val skillsAsync = startupScope.async {
                 runCatching { env.services.skills?.list()?.let(com.eggman.backstage.skills.SkillPrompt::build) }.getOrNull().orEmpty()
             }
-            env.beforeTask(request)
+            // The preparation must not wake the phone for a task that stays on a hidden screen.
+            val wantsHidden = TargetResolver.wantsHidden(env.targetContext(request, conv.target))
+            env.beforeTask(if (wantsHidden) request.copy(target = Target.HIDDEN) else request)
             val targetContext = env.targetContext(request, conv.target)
             val decision = TargetResolver.resolve(targetContext)
+            if (wantsHidden && decision.kind == null) throw TaskNotReady(decision.reason)
+            if (hiddenConversation !== conv || decision.kind != TargetKind.HIDDEN) env.releaseHidden(MAIN_OWNER)
+            if (decision.kind == TargetKind.HIDDEN) {
+                env.executor(TargetKind.HIDDEN, MAIN_OWNER)
+                hiddenConversation = conv
+                conv.target = TargetKind.HIDDEN
+                targetUsed = TargetKind.HIDDEN
+            }
             // A local request that resolves to the phone ("on my phone") may use it; remote sources only through the
             // external-phone gate; the decision alone cannot grant remote callers the phone.
             val phoneAllowed = TargetResolver.phoneAllowed(targetContext) ||
@@ -526,10 +648,12 @@ class AgentControllerImpl(
             // (each run would otherwise pay for model turns that cannot do anything). Chat still answers questions.
             if (!request.interactive) ReadinessCheck.unattendedProblem(decision, env.readinessInputs())?.let { throw TaskNotReady(it) }
             val preAuthorized = ConfirmationWaiver.applies(request) || request.source == Source.SCHEDULE
+            fun sensitiveGuard() = if (untrusted) SensitiveActionGuard(true, preAuthorized, com.eggman.backstage.tools.UntrustedTasks.APPROVAL_WINDOW)
+                else SensitiveActionGuard(settings.confirmSensitive, preAuthorized)
             val planMode = request.planMode ?: settings.planMode
             val interactive = request.interactive
 
-            val channel = Channel(q.id, interactive, preAuthorized, timer, { a -> synchronized(userWords) { userWords += a } }) { mutate(it); publish(snap) }
+            val channel = Channel(q.id, interactive, preAuthorized, untrusted, timer, { a -> synchronized(userWords) { userWords += a } }) { mutate(it); publish(snap) }
             // The main agent and its subagents ask the user one at a time through the same channel.
             val shared = SharedUserChannel(channel)
             val subAgentsOn = engineChoice != com.eggman.backstage.data.AgentEngine.OMP
@@ -542,25 +666,34 @@ class AgentControllerImpl(
             val manager = if (!subAgentsOn) null else SubAgentManager(
                 scope = startupScope, defaultMaxActions = (settings.maxSteps / 2).coerceAtLeast(MIN_SUBAGENT_ACTIONS),
                 run = { r -> runSubAgent(r) },
+                openOwnScreen = { owner ->
+                    val current = env.targetContext(request, conv.target)
+                    check(current.hiddenAvailable) { current.hiddenProblem ?: "The hidden screen is unavailable." }
+                    env.executor(TargetKind.HIDDEN, owner)
+                },
+                releaseOwnScreen = env::releaseHidden,
+                selectModel = { modelId, providerId -> settings.subAgentConfig(config, modelId, providerId) },
                 onChange = { liveSubAgents?.let { live -> _state.update { st -> st.copy(current = st.current?.takeIf { it.id == q.id }?.copy(subAgents = live())) } } },
             ).also { m -> subAgentManager = m; liveSubAgents = m::views }
             val toolCtx = { hooks: AgentHooks ->
                 mainHooks = hooks
-                val base = TaskToolContext(env, hooks, decision, phoneAllowed, { synchronized(userWords) { userWords.toList() } }) { k ->
+                val base = TaskToolContext(env, hooks, decision, phoneAllowed, { synchronized(userWords) { userWords.toList() } },
+                    taskRequest = request) { k ->
                     targetUsed = k; conv.target = k
+                    if (k == TargetKind.HIDDEN) hiddenConversation = conv
                     if (snap.resolvedTarget != k.apiTarget()) { mutate { it.copy(resolvedTarget = k.apiTarget()) }; publish(snap) }
                 }
                 if (manager == null) base
                 else SubAgentToolContext(base, taskOwner = hooks, subAgents = manager, turns = { if (screenShared.get()) screenTurns else null })
             }
             val hostPresent = env.services.desktop != null
-            val prompt = SystemPrompt.build(
-                PromptContext(
+            val promptContext = PromptContext(
                     target = decision.kind,
                     targetDescription = decision.kind?.let { env.peekExecutor(it)?.description },
-                    desktopAvailable = hostPresent,
+                    desktopAvailable = hostPresent && decision.kind != TargetKind.HIDDEN,
+                    hiddenAvailable = targetContext.hiddenAvailable,
                     planMode = planMode,
-                    confirmSensitive = settings.confirmSensitive,
+                    confirmSensitive = settings.confirmSensitive || untrusted,
                     interactive = interactive,
                     vision = config.vision,
                     nowMs = env.now(),
@@ -586,8 +719,8 @@ class AgentControllerImpl(
                     desktopShortcuts = if (PLAY_DISTRIBUTION || !hostPresent) "" else runCatching {
                         com.eggman.backstage.exec.DesktopShortcuts.promptLine(com.eggman.backstage.tools.desktopShortcutEnv(env.services.desktop))
                     }.getOrDefault(""),
-                ),
             )
+            val prompt = SystemPrompt.build(promptContext)
             val registry = env.registry.plus(remoteToolsAsync.await())
             val loopConfig = LoopConfig(
                     system = if (manager != null) prompt + "\n\n" + SubAgentPrompt.MAIN else prompt,
@@ -595,10 +728,10 @@ class AgentControllerImpl(
                     planMode = planMode,
                     maxTokens = settings.maxOutputTokens,
                     retry = RetryPolicy(maxAttempts = settings.llmMaxRetries + 1),
-                    guard = SensitiveActionGuard(settings.confirmSensitive, preAuthorized),
+                    guard = sensitiveGuard(),
                     availability = TaskTools.availability(
                         ToolRegistry.Availability.of(env.services, desktop = hostPresent, vision = config.vision, planMode = planMode),
-                        hostPresent, decision.kind, phoneAllowed,
+                        hostPresent, decision.kind, phoneAllowed, targetContext.hiddenAvailable,
                     ).copy(subAgents = manager != null),
                     appRules = settings.appRules,
                     contextWindow = settings.contextWindow(),
@@ -726,23 +859,46 @@ class AgentControllerImpl(
                     }
                 }
             runSubAgent = { r ->
-                if (r.screen) screenShared.set(true)
+                val sharedScreen = r.screenKind == SubAgentScreen.SHARED
+                val privateScreen = r.screenKind == SubAgentScreen.OWN
+                if (sharedScreen) screenShared.set(true)
+                val screenTarget = when (r.screenKind) {
+                    SubAgentScreen.SHARED -> conv.target ?: decision.kind
+                    SubAgentScreen.OWN -> TargetKind.HIDDEN
+                    SubAgentScreen.NONE -> null
+                }
+                val childProvider = r.providerConfig ?: config
+                val childModel = env.llm(childProvider.copy(sessionId = "${q.id}:${r.id}"))
+                val childPrompt = SystemPrompt.build(promptContext.copy(
+                    target = screenTarget,
+                    targetDescription = screenTarget?.let { env.peekExecutor(it, r.screenOwner ?: MAIN_OWNER)?.description },
+                    desktopAvailable = sharedScreen && hostPresent && screenTarget != TargetKind.HIDDEN,
+                    phoneAllowed = sharedScreen && phoneAllowed,
+                    vision = childProvider.vision,
+                    desktopBlock = if (sharedScreen && screenTarget != TargetKind.HIDDEN) promptContext.desktopBlock else "",
+                ))
                 val childCtx = { hooks: AgentHooks ->
-                    // A subagent without the screen cannot reach either screen, whatever tool name its model sends.
-                    val base = TaskToolContext(env, hooks, decision.copy(kind = conv.target ?: decision.kind), phoneAllowed && r.screen,
-                        { synchronized(userWords) { userWords.toList() } }, desktopAllowed = r.screen && decision.kind != TargetKind.PHONE) { }
+                    val base = TaskToolContext(env, hooks, decision.copy(kind = screenTarget), phoneAllowed && sharedScreen,
+                        { synchronized(userWords) { userWords.toList() } },
+                        desktopAllowed = sharedScreen && decision.kind != TargetKind.PHONE && decision.kind != TargetKind.HIDDEN,
+                        hiddenAllowed = privateScreen || (sharedScreen && screenTarget == TargetKind.HIDDEN),
+                        screenOwner = r.screenOwner ?: MAIN_OWNER, taskRequest = request, visionForTask = childProvider.vision) { }
                     SubAgentToolContext(base, taskOwner = mainHooks ?: hooks, parentLink = manager!!.link(r),
-                        turns = { if (screenShared.get()) screenTurns else null })
+                        turns = { if (sharedScreen) screenTurns else null })
                 }
                 val childConfig = loopConfig.copy(
-                    system = prompt + "\n\n" + SubAgentPrompt.child(r),
+                    system = childPrompt + "\n\n" + SubAgentPrompt.child(r),
                     maxActions = r.maxActions,
                     planMode = false,
                     primary = false,
                     taskBudget = taskBudget,
-                    guard = SensitiveActionGuard(settings.confirmSensitive, preAuthorized),
-                    availability = loopConfig.availability.copy(planMode = false, subAgents = false, subAgentChild = true)
-                        .let { if (r.screen) it else it.copy(desktop = false, phone = false) },
+                    guard = sensitiveGuard(),
+                    contextWindow = settings.contextWindow(childProvider.provider, childProvider.model),
+                    availability = loopConfig.availability.copy(planMode = false, subAgents = false, subAgentChild = true,
+                        desktop = sharedScreen && loopConfig.availability.desktop,
+                        phone = sharedScreen && loopConfig.availability.phone,
+                        hidden = privateScreen || (sharedScreen && screenTarget == TargetKind.HIDDEN),
+                        vision = childProvider.vision),
                 )
                 val childListener = object : LoopListener {
                     override suspend fun beforeStep() {
@@ -765,12 +921,15 @@ class AgentControllerImpl(
                     override fun onRetry(attempt: Int, delayMs: Long, error: LlmException) {
                         r.note("AI provider unavailable (${error.kind.name.lowercase()}), retrying in ${delayMs / 1000}s…")
                     }
-                    override fun onUsage(model: String, usage: Usage) = synchronized(meter) { meter.record(model, usage) }
+                    override fun onUsage(model: String, usage: Usage) {
+                        synchronized(meter) { meter.record(model, usage) }
+                        r.recordUsage(model, usage)
+                    }
                     override fun onScreenWait(waiting: Boolean) = r.waiting(waiting)
                 }
                 val conversation = ArrayList<Message>().also { it += Message.user(r.task); childConversations[r.id] = it }
                 AgentLoop(
-                    llm = llm, registry = registry, config = childConfig, user = shared.forSubAgent(r),
+                    llm = childModel, registry = registry, config = childConfig, user = shared.forSubAgent(r),
                     contextFactory = childCtx,
                     contextManager = ContextManager(keepImages = settings.keepScreenshots, collapseBatch = 4),
                     listener = childListener,
@@ -853,6 +1012,15 @@ class AgentControllerImpl(
             }
             startup.cancel()
             withContext(NonCancellable) {
+                // A chat's follow-up may continue in the same app; every other ending closes the screen.
+                val keepHidden = hiddenConversation === conv && isChatSource(request.source) &&
+                    snap.status == TaskStatus.SUCCEEDED && conv.target == TargetKind.HIDDEN
+                if (keepHidden) {
+                    hiddenIdle = scope.launch { delay(HIDDEN_KEEP_MS); env.releaseHidden(MAIN_OWNER) }
+                } else {
+                    runCatching { env.releaseHidden(MAIN_OWNER) }
+                    hiddenConversation = null
+                }
                 com.eggman.backstage.cursor.AgentCursor.hide()
                 synchronized(lock) { pendingAnswer = null }
                 repairDangling(conv.messages)
@@ -909,7 +1077,7 @@ class AgentControllerImpl(
         if (decision.needsDesktopStart) return null
         if (kind == TargetKind.DESKTOP && env.peekExecutor(TargetKind.DESKTOP) == null && !env.targetContext(TaskRequest("", Source.CHAT), null).desktopActive) return null
         return runCatching {
-            val exec = env.executor(kind)
+            val exec = env.executor(kind, MAIN_OWNER)
             var screen = exec.screen()
             repeat(2) {
                 if (screen.elements.isNotEmpty() || screen.foregroundPackage in env.ownPackages()) return@repeat
@@ -998,6 +1166,7 @@ class AgentControllerImpl(
         private val taskId: String,
         private val interactive: Boolean,
         private val preAuthorized: Boolean,
+        private val untrusted: Boolean,
         private val timer: ActiveTimer,
         private val onAnswer: (String) -> Unit,
         private val update: ((TaskSnapshot) -> TaskSnapshot) -> Unit,
@@ -1034,10 +1203,11 @@ class AgentControllerImpl(
         }
 
         override suspend fun confirm(action: String): Boolean {
-            if (!settings.confirmSensitive || preAuthorized) return true
+            if ((!settings.confirmSensitive && !untrusted) || preAuthorized) return true
             if (!interactive) {
                 when (settings.nonInteractiveConfirm) {
-                    NonInteractiveConfirm.ALLOW -> return true
+                    // Someone else's message started an untrusted task: only a person approves its steps.
+                    NonInteractiveConfirm.ALLOW -> if (!untrusted) return true
                     NonInteractiveConfirm.DENY -> return deniedUnattended(action)
                     NonInteractiveConfirm.ALLOW_IF_REQUESTED -> Unit // fall through: a person may still answer from the notification
                 }
@@ -1093,6 +1263,8 @@ class AgentControllerImpl(
     companion object {
         const val INTERACTIVE_WAIT_MS = 10 * 60_000L
         const val CONFIRM_WAIT_MS = 5 * 60_000L
+        /** How long the main agent's hidden screen stays open for a chat follow-up. */
+        const val HIDDEN_KEEP_MS = 60_000L
         /** Prefix of an instruction given with resume(taskId, instruction), as the model reads it. */
         const val RESUME_NOTE_PREFIX = "While you were working, I added this instruction (where it conflicts with the task, follow it): "
         private const val MAX_NOTE_CHARS = 4_000
@@ -1119,11 +1291,16 @@ object TaskTools {
      * A PHONE task gets no desktop tools; a desktop-gated task no phone-only tools. Without a desktop host (phone-only
      * builds) the phone is the only screen, but remote callers still need the phone-control opt-in.
    */
-    fun availability(base: ToolRegistry.Availability, hostPresent: Boolean, target: TargetKind?, phoneAllowed: Boolean): ToolRegistry.Availability =
-        base.copy(
-            desktop = hostPresent && target != TargetKind.PHONE,
-            phone = phoneAllowed,
-        )
+    const val HIDDEN_DESKTOP_GATED = "This task works on a hidden screen. Open apps there with launch_app."
+
+    fun availability(
+        base: ToolRegistry.Availability, hostPresent: Boolean, target: TargetKind?, phoneAllowed: Boolean,
+        hiddenAvailable: Boolean = base.hidden,
+    ): ToolRegistry.Availability = base.copy(
+        desktop = hostPresent && target != TargetKind.PHONE && target != TargetKind.HIDDEN,
+        phone = phoneAllowed,
+        hidden = hiddenAvailable && target != TargetKind.PHONE,
+    )
 }
 
 /** The task cannot run at all (no target, accessibility off); [message] says what to set up. No model call is made. */
@@ -1134,10 +1311,13 @@ internal class TaskToolContext(
     private val env: AgentEnvironment,
     override val hooks: AgentHooks?,
     private val decision: TargetDecision,
-    override val phoneAllowed: Boolean = true,
+    override val phoneAllowed: Boolean = decision.kind != TargetKind.HIDDEN,
     private val words: () -> List<String>? = { null },
-    /** False on a task the user put on the Phone: desktop tools refuse (the task stays on the phone screen). */
-    override val desktopAllowed: Boolean = decision.kind != TargetKind.PHONE,
+    override val desktopAllowed: Boolean = decision.kind != TargetKind.PHONE && decision.kind != TargetKind.HIDDEN,
+    override val hiddenAllowed: Boolean = decision.kind != TargetKind.PHONE,
+    private val screenOwner: String = MAIN_OWNER,
+    override val taskRequest: TaskRequest? = null,
+    private val visionForTask: Boolean? = null,
     private val onTarget: (TargetKind) -> Unit,
 ) : ToolContext, PeekableContext {
     @Volatile override var currentTarget: TargetKind? = decision.kind
@@ -1147,24 +1327,30 @@ internal class TaskToolContext(
 
     override suspend fun executor(kind: TargetKind?): Executor {
         val k = kind ?: currentTarget ?: decision.kind ?: throw IllegalStateException(decision.reason)
-        // Gated to the desktop: no tool argument (target "phone") may move the task onto the user's phone screen.
-        if (k == TargetKind.PHONE && !phoneAllowed) throw IllegalStateException(TargetResolver.PHONE_GATED)
-        if (k == TargetKind.DESKTOP && !desktopAllowed) throw IllegalStateException(TaskTools.DESKTOP_GATED)
-        val e = env.executor(k)
+        gate(k)?.let(::error)
+        val e = env.executor(k, screenOwner)
         if (k != currentTarget) switchTarget(k)
         return e
     }
 
+    private fun gate(kind: TargetKind): String? = when (kind) {
+        TargetKind.PHONE -> TargetResolver.PHONE_GATED.takeUnless { phoneAllowed }
+        TargetKind.DESKTOP -> (if (decision.kind == TargetKind.HIDDEN) TaskTools.HIDDEN_DESKTOP_GATED else TaskTools.DESKTOP_GATED)
+            .takeUnless { desktopAllowed }
+        TargetKind.HIDDEN -> "This task has no access to a hidden screen.".takeUnless { hiddenAllowed }
+    }
+
     override fun switchTarget(kind: TargetKind) {
+        gate(kind)?.let(::error)
         currentTarget = kind
         onTarget(kind)
     }
 
-    override fun peek(kind: TargetKind): Executor? = env.peekExecutor(kind)
+    override fun peek(kind: TargetKind): Executor? = if (gate(kind) == null) env.peekExecutor(kind, screenOwner) else null
 
     override val services: DeviceServices get() = env.services
     /** Read once per task: providerConfig decrypts the API key with the Keystore on every call. */
-    override val visionEnabled: Boolean by lazy { env.settings.providerConfig().vision }
+    override val visionEnabled: Boolean by lazy { visionForTask ?: env.settings.providerConfig().vision }
     override val autoScreenshot: Boolean get() = env.settings.autoScreenshot
 }
 
@@ -1193,4 +1379,5 @@ object ConfirmationWaiver {
 internal fun TargetKind.apiTarget(): Target = when (this) {
     TargetKind.DESKTOP -> Target.DESKTOP
     TargetKind.PHONE -> Target.PHONE
+    TargetKind.HIDDEN -> Target.HIDDEN
 }

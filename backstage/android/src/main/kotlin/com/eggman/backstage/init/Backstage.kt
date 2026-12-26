@@ -55,6 +55,8 @@ object Backstage {
         environment.settings.appVersion = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "1.0"
         controller = AgentControllerImpl(environment)
         Agents.controller = controller
+        com.eggman.backstage.routines.RoutineTools.install(context)
+        com.eggman.backstage.routines.RoutineTools.submitFromUi = controller::submitRoutine
         NotificationFeed.ignoredPackages = NotificationFeed.ignoredPackages + context.packageName
         bridge = installDesktopBridge(context, bridgeClassName)
         if (!PLAY_DISTRIBUTION) {
@@ -82,6 +84,7 @@ object Backstage {
             runCatching { com.eggman.backstage.a11y.DetectorPause.recover(context) }
         }
         initialized = true
+        runCatching { com.eggman.backstage.rules.AutomationRules.install(context) }.onFailure { Log.w(TAG, "automation rules", it) }
         // MCP settings take effect at once, whoever writes them (settings page, store, restore): enabling starts the
         // server, disabling stops it, a new port or LAN choice rebinds it.
         val settings = environment.settings

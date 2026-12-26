@@ -254,7 +254,7 @@ class WindowControlTool : Tool {
             ?: throw ToolArgumentException("action must be one of ${com.eggman.backstage.exec.WindowAction.values().joinToString { it.wire }}")
         val screenRaw = args.optString("screen")
         val screen = parseTarget(screenRaw) ?: if (screenRaw == null && ctx.currentTarget == TargetKind.PHONE) TargetKind.PHONE else null
-        if (screenRaw != null && parseTarget(screenRaw) == null) throw ToolArgumentException("screen must be desktop or phone")
+        if (screenRaw != null && screen !in setOf(TargetKind.DESKTOP, TargetKind.PHONE)) throw ToolArgumentException("screen must be desktop or phone")
         val position = com.eggman.backstage.exec.PopupPosition.parse(args.optString("position"))
             ?: throw ToolArgumentException("position must be center, top_left, top_right, bottom_left or bottom_right")
         val bounds = parseBounds(args)?.let { com.eggman.backstage.host.TaskBounds(it.left, it.top, it.right, it.bottom) }
@@ -476,28 +476,48 @@ class DesktopRestartTool : Tool {
     }
 }
 
-/** Move the task between the DeX desktop and the phone's own screen, optionally to that screen's home. */
+/** Switches the active screen within the task's allowed targets. */
 class SwitchScreenTool : Tool {
     override val name = "switch_screen"
-    override val description = "Switch which screen you work on: desktop (DeX, started when needed) or phone (the phone's " +
-        "own screen). home=true also goes to that screen's home screen. Following tools act on the chosen screen."
+    override val description = "Switch which screen you work on. Following tools act on the chosen screen."
     override val schema = Schema.obj(
-        "screen" to Schema.enum("The screen to work on", "desktop", "phone"),
+        "screen" to Schema.enum("The screen to work on", "desktop", "phone", "hidden"),
         "home" to Schema.bool("Also go to that screen's home screen (default false)"),
         required = listOf("screen"),
     )
-    override val targets = setOf(TargetKind.DESKTOP, TargetKind.PHONE)
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
-        val kind = when (args.string("screen").trim().lowercase()) {
-            "desktop", "dex", "dextop" -> TargetKind.DESKTOP
-            "phone" -> TargetKind.PHONE
-            else -> throw ToolArgumentException("screen must be desktop or phone")
-        }
-        val exec = try { ctx.executor(kind) } catch (e: IllegalStateException) { return ToolResult.error(e.message ?: "That screen is not available.") }
+        val kind = parseTarget(args.string("screen")) ?: throw ToolArgumentException("screen must be desktop, phone or hidden")
+        val home = args.optBool("home") == true
+        if (home && kind == TargetKind.HIDDEN) return ToolResult.error("The hidden screen has no Home. Use launch_app.")
+        val exec = ctx.executor(kind)
         ctx.switchTarget(kind)
-        if (args.optBool("home") == true) exec.key("home")
-        val words = if (kind == TargetKind.DESKTOP) "the desktop" else "the phone screen"
-        return ToolResult("Now working on $words: ${exec.description}.\n\n" + Observe.fullListing(exec, exec.screen(), ctx))
+        if (home) exec.key("home")
+        return ToolResult("Now working on ${exec.description}.\n\n" + Observe.fullListing(exec, exec.screen(), ctx))
+    }
+}
+
+class ShowOnPhoneTool : Tool {
+    override val name = "show_on_phone"
+    override val description = "Ask the user to move the active app from the hidden screen to the phone for a step only they can do."
+    override val schema = Schema.obj()
+    override val agentOnly = true
+    override val mutating = true
+    override val targets = setOf(TargetKind.HIDDEN)
+
+    override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
+        if (ctx.currentTarget != TargetKind.HIDDEN) return ToolResult.error("Work on a hidden screen before handing over an app.")
+        val exec = ctx.executor(TargetKind.HIDDEN) as? com.eggman.backstage.exec.HiddenExecutor
+            ?: return ToolResult.error("The hidden screen is unavailable.")
+        val tasks = exec.hiddenScreen.tasks() ?: return ToolResult.error("The hidden screen's app could not be verified.")
+        val app = tasks.firstOrNull { it.focused || it.visible }
+            ?: return ToolResult.error("There is no app on the hidden screen to show.")
+        if (ctx.hooks?.confirmAlways("Move ${app.name} to the phone so you can continue in the app?") != true)
+            return ToolResult.error("The user did not approve moving the app to the phone.")
+        val current = exec.hiddenScreen.tasks()?.firstOrNull { it.focused || it.visible }
+        if (current?.taskId != app.taskId) return ToolResult.error("The active app changed. Ask again for the current app.")
+        val result = exec.showOnPhone(app.taskId)
+        return ToolResult(result.message, isError = !result.ok)
     }
 }

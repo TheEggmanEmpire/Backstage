@@ -66,7 +66,7 @@ private class CompanionOmpSubagentTool(
         listOfNotNull(model, cwd).forEach { require(it.length <= 4_000 && '\u0000' !in it) { "Invalid model or cwd" } }
         require(cwd == null || cwd.startsWith('/')) { "cwd must be absolute" }
         val wait = (args.optInt("wait_seconds") ?: 120).coerceIn(0, 600)
-        if (!autoApprove()) {
+        if (!ctx.autoApproves(autoApprove)) {
             val question = "Run OMP subagent as the companion shell user: `${task}`? Model: $model; cwd: ${cwd ?: "home"}."
             val hooks = ctx.hooks ?: return ToolResult.error("Refused: OMP subagents need per-task approval. Enable OMP Auto or use execute_task so the phone can ask you.")
             if (!hooks.confirmAlways(question)) return ToolResult.error("Not done: the user did not approve the OMP task. Do not retry it unless the user asks again.")

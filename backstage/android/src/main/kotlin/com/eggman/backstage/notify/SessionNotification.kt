@@ -53,6 +53,8 @@ object SessionNotification {
 
     /** Set by the agent service while the MCP server runs (one line in the card, plus "Stop MCP server"). */
     @Volatile var mcpLine: String? = null
+    /** Shown while device event triggers keep the foreground service up. */
+    @Volatile var eventsLine: String? = null
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private var lastPostedAt = 0L
@@ -111,6 +113,7 @@ object SessionNotification {
             state, presentation(), mcpLine,
             target = runCatching { com.eggman.backstage.ui.settings.SettingsStores.peek()?.defaultTarget }.getOrNull(),
             phoneMode = com.eggman.backstage.shell.ShellLifecycle.phoneMode.value,
+            eventsLine = eventsLine,
         )
 
     /** Posts (or removes) the card; throttled. Any thread. */

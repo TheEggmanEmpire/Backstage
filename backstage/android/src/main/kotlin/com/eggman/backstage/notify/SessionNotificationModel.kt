@@ -36,6 +36,7 @@ data class SessionNotificationModel(
 
     companion object {
         const val MAX_TEXT = 400
+        const val EVENTS_LINE = "Watching for device events"
         const val PUBLIC_TITLE = "Backstage is running"
         const val PUBLIC_TEXT = "Unlock to see what the agent is doing."
         const val MESSAGE_LABEL = "Message the agent"
@@ -85,6 +86,7 @@ data class SessionNotificationModel(
         fun targetLine(t: com.eggman.backstage.agent.api.Target?): String? = when (t) {
             com.eggman.backstage.agent.api.Target.DESKTOP -> "Messages go to: DeX desktop"
             com.eggman.backstage.agent.api.Target.PHONE -> "Messages go to: Phone"
+            com.eggman.backstage.agent.api.Target.HIDDEN -> "Messages go to: Hidden screen"
             com.eggman.backstage.agent.api.Target.AUTO -> "Messages go to: Auto"
             null -> null
         }
@@ -95,10 +97,11 @@ data class SessionNotificationModel(
             mcpLine: String? = null,
             target: com.eggman.backstage.agent.api.Target? = null,
             phoneMode: Boolean = false,
+            eventsLine: String? = null,
         ): SessionNotificationModel {
             val task = state.current?.takeUnless { it.status.terminal }
             val desktop = presentation != Presentation.NONE
-            if (task == null && !desktop && mcpLine == null) return HIDDEN_MODEL
+            if (task == null && !desktop && mcpLine == null && eventsLine == null) return HIDDEN_MODEL
             val title = when {
                 task?.status == TaskStatus.WAITING_FOR_USER -> "Backstage needs your answer"
                 task?.paused == true -> "Backstage is paused"
@@ -112,6 +115,7 @@ data class SessionNotificationModel(
                 desktopLine(presentation, phoneMode)?.let(::add)
                 targetLine(target)?.let(::add)
                 mcpLine?.let(::add)
+                eventsLine?.let(::add)
             }.joinToString("\n")
             val question = task?.question?.takeIf { task.status == TaskStatus.WAITING_FOR_USER }
             val questionOffset = if (question != null) detail(task).length - question.text.length else 0

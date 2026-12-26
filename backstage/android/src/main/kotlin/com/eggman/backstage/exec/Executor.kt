@@ -5,7 +5,8 @@ import com.eggman.backstage.a11y.UiSettleDetector
 /** Concrete place the agent acts on (the API-level [com.eggman.backstage.agent.api.Target] adds AUTO). */
 enum class TargetKind(val label: String) {
     DESKTOP("desktop"),
-    PHONE("phone");
+    PHONE("phone"),
+    HIDDEN("hidden");
 }
 
 /** A JPEG/PNG screenshot ready for a vision model, with the scale relative to display pixels. */
@@ -77,6 +78,10 @@ interface Executor {
      * fullscreen on display 0 unless [window] is [LaunchWindow.POPUP] (a pop-up inside the safe area).
    */
     suspend fun launchApp(packageName: String, slot: String? = null, bounds: Box? = null, window: LaunchWindow = LaunchWindow.DEFAULT, position: PopupPosition = PopupPosition.CENTER): ActionResult
+    /** What the user would lose when [packageName] opens here (ask before [launchApp]); null when nothing. */
+    fun launchWarning(packageName: String): String? = null
+    /** The user agreed to [launchWarning]. */
+    fun allowLaunch(packageName: String) = Unit
     suspend fun openUri(uri: String): ActionResult
     /** Waits for the UI to stop changing after an action (bounded). */
     suspend fun awaitSettle(maxMs: Long = 3_000)

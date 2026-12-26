@@ -50,6 +50,7 @@ class ToolRegistry(val tools: List<Tool>) {
         val subAgents: Boolean = false,
         /** The agent is a subagent (message_parent). */
         val subAgentChild: Boolean = false,
+        val hidden: Boolean = false,
     ) {
         companion object {
             /** What the given device services can actually do. */
@@ -78,7 +79,8 @@ class ToolRegistry(val tools: List<Tool>) {
             if (t.name in SCREEN_TOOLS && !a.screen) return false
         }
         if (t.targets.isNotEmpty()) {
-            val ok = (TargetKind.DESKTOP in t.targets && a.desktop) || (TargetKind.PHONE in t.targets && a.phone)
+            val ok = (TargetKind.DESKTOP in t.targets && a.desktop) || (TargetKind.PHONE in t.targets && a.phone) ||
+                (TargetKind.HIDDEN in t.targets && a.hidden && !PLAY_DISTRIBUTION)
             if (!ok) return false
         }
         if ((t.name.startsWith("omp_subagent") || t.name == "run_skill_script") && (!a.omp || !a.adb)) return false
@@ -95,8 +97,9 @@ class ToolRegistry(val tools: List<Tool>) {
         if (t.name in SKILL_TOOLS && !a.skills) return false
         if (t.name in SubAgentTools.MAIN && !a.subAgents) return false
         if (t.name == SubAgentTools.CHILD && !a.subAgentChild) return false
+        if (t.name in ROUTINE_TOOLS && a.subAgentChild) return false
         // Without any screen (a subagent that works without it) the window and hand-over tools have nothing to act on.
-        if (!a.desktop && !a.phone && t.name in SCREEN_ADJACENT) return false
+        if (!a.desktop && !a.phone && t.name in SCREEN_ADJACENT && !(a.hidden && t.name == "switch_screen")) return false
         return true
     }
 
@@ -118,11 +121,16 @@ class ToolRegistry(val tools: List<Tool>) {
         if (PLAY_DISTRIBUTION && name in SCREEN_TOOLS && !DistributionAccessibility.screenAvailable) {
             return ToolResult.error(requireNotNull(DistributionAccessibility.status))
         }
+        if (tool.targets == setOf(TargetKind.DESKTOP) && !ctx.desktopAllowed)
+            return ToolResult.error("Desktop tools are unavailable for this task.")
         if (args.has("_raw")) return ToolResult.error("Arguments for $name were not valid JSON: ${args.optString("_raw").take(200)}")
         return try {
             val a = Args(args)
             if (tool.irreversible) approve(ctx, tool, a)?.let { return it }
-            tool.run(ctx, a)
+            UntrustedTasks.question(ctx.taskRequest, tool, args)?.let { question ->
+                if (ctx.hooks?.confirmAlways(question) != true) return ToolResult.error("Not done: the user did not approve “$name”. Do not retry it unless the user asks again.")
+            }
+            com.eggman.backstage.routines.RoutineTools.track(ctx, tool, a) { tracked -> tool.run(tracked, a) }
         } catch (c: CancellationException) {
             throw c
         } catch (e: ToolArgumentException) {
@@ -149,6 +157,7 @@ class ToolRegistry(val tools: List<Tool>) {
         )
         /** Tools without a screen target that still act on or hand over a screen. */
         val SCREEN_ADJACENT = setOf("window_control", "window_state", "pending_user_action", "switch_screen")
+        val ROUTINE_TOOLS = setOf("save_routine", "list_routines", "run_routine")
         val SKILL_TOOLS = setOf("list_skills", "use_skill", "read_skill_file", "run_skill_script")
 
         fun noApprover(name: String) = "Refused: $name cannot be undone and needs the phone user's approval, which a direct MCP call " +
@@ -168,8 +177,8 @@ class ToolRegistry(val tools: List<Tool>) {
             ) + DeviceControlTools.all() + listOf(
                 DesktopStartTool(), DesktopStatusTool(), DesktopPresentationTool(), LaunchAppTool("desktop_launch_app", forceDesktop = true),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopRightClickTool(), DesktopScrollWheelTool())), DesktopWindowListTool(), DesktopCloseWindowsTool(),
-                *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), WindowStateTool(), WindowControlTool(),
-                UpdatePlanTool(), ActSequenceTool(), *SubAgentTools.all(), AskUserTool(), PendingUserActionTool(), ConfirmActionTool(), MoveFloatingWidgetTool(), FinishTool(),
+                *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), ShowOnPhoneTool(), WindowStateTool(), WindowControlTool(),
+                UpdatePlanTool(), ActSequenceTool(), *com.eggman.backstage.rules.RuleTools.all(), *SubAgentTools.all(), *com.eggman.backstage.routines.RoutineTools.all(), AskUserTool(), PendingUserActionTool(), ConfirmActionTool(), MoveFloatingWidgetTool(), FinishTool(),
             ),
         )
     }

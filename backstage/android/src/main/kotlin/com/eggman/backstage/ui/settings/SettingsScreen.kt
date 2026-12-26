@@ -432,6 +432,7 @@ internal fun ProviderSection(store: BackstageSettingsStore, apiKeyOnly: Boolean 
                         model = modelDraft.trim(); modelDraft = model; store.setModel(providerId, model)
                     }, enabled = modelDraft.isNotBlank()) { Text("Use") } })
             }
+            if (!credentialsOnly) SubAgentModelSetting(store, providerId)
             var showEndpoint by remember { mutableStateOf(apiKeyOnly || !PLAY_DISTRIBUTION) }
             if (PLAY_DISTRIBUTION && !apiKeyOnly) TextButton(onClick = { showEndpoint = !showEndpoint }) {
                 Text(if (showEndpoint) "Hide advanced endpoint settings" else "Advanced endpoint settings")
@@ -578,6 +579,25 @@ private fun StandingInstructions(store: BackstageSettingsStore) {
 }
 
 @Composable
+private fun SubAgentModelSetting(store: BackstageSettingsStore, providerId: String) {
+    var selected by remember(providerId) { mutableStateOf(store.subAgentModel(providerId)) }
+    var expanded by remember { mutableStateOf(false) }
+    Text("Model for subagents", style = MaterialTheme.typography.labelLarge)
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton(onClick = { expanded = true }) { Text(selected ?: "Same as main") }
+        androidx.compose.material3.DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            (listOf(null) + store.subAgentModels(providerId)).forEach { model ->
+                androidx.compose.material3.DropdownMenuItem(text = { Text(model ?: "Same as main") }, onClick = {
+                    selected = model
+                    store.setSubAgentModel(providerId, model)
+                    expanded = false
+                })
+            }
+        }
+    }
+}
+
+@Composable
 private fun AgentWorkflowSettings(store: BackstageSettingsStore) {
     SettingToggle("Plan Mode", "Writes a checklist first and works through it step by step", { store.planMode }) { store.planMode = it }
     NumberSetting("Safety limit: actions per task (20–200)", store.maxSteps, Modifier.fillMaxWidth()) { store.maxSteps = it }
@@ -585,8 +605,8 @@ private fun AgentWorkflowSettings(store: BackstageSettingsStore) {
     NumberSetting("Chat history: chats kept (5–500)", store.chatThreadsMax, Modifier.fillMaxWidth()) { store.chatThreadsMax = it }
     Text("Where the agent works", style = MaterialTheme.typography.labelLarge)
     var target by remember { mutableStateOf(store.defaultTarget) }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        TARGET_ORDER.forEach { t ->
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        targetChoices().forEach { t ->
             FilterChip(target == t, { target = t; store.defaultTarget = t; com.eggman.backstage.shell.ShellLifecycle.onTargetChosen(t) }, { Text(targetLabel(t)) })
         }
     }
@@ -594,6 +614,7 @@ private fun AgentWorkflowSettings(store: BackstageSettingsStore) {
         when (target) {
             Target.DESKTOP -> "Gated to the DeX desktop: the agent only operates apps there (mini window or background) and never touches your phone screen. The chat's DeX desktop / Phone / Auto chips (in the app and in the popup chat) change this same choice; a message that says \"on my phone\" or \"on DeX\" goes there."
             Target.PHONE -> "The agent operates apps on your phone screen."
+            Target.HIDDEN -> "The agent opens apps on a phone-sized screen of its own that is not shown, so the phone and the desktop stay free. An app can only be open in one place."
             Target.AUTO -> "Advanced: desktop when available, the phone screen otherwise or when a request refers to it."
         },
         style = MaterialTheme.typography.bodySmall,
@@ -1017,7 +1038,12 @@ internal object DesktopFocusText {
 }
 
 /** DeX desktop first: it is the default, gated target. */
-internal val TARGET_ORDER = listOf(Target.DESKTOP, Target.PHONE, Target.AUTO)
+internal val TARGET_ORDER = listOf(Target.DESKTOP, Target.PHONE, Target.HIDDEN, Target.AUTO)
+
+internal fun targetChoices(): List<Target> = TARGET_ORDER.filter {
+    it != Target.HIDDEN || (!PLAY_DISTRIBUTION &&
+        com.eggman.backstage.host.DesktopHosts.current is com.eggman.backstage.host.HiddenScreenHost)
+}
 
 internal val UNATTENDED_ORDER = listOf(NonInteractiveConfirm.DENY, NonInteractiveConfirm.ALLOW_IF_REQUESTED, NonInteractiveConfirm.ALLOW)
 
@@ -1036,5 +1062,6 @@ internal fun unattendedDetail(c: NonInteractiveConfirm): String = when (c) {
 internal fun targetLabel(t: Target): String = when (t) {
     Target.DESKTOP -> "DeX desktop"
     Target.PHONE -> "Phone"
+    Target.HIDDEN -> "Hidden screen"
     Target.AUTO -> "Auto"
 }

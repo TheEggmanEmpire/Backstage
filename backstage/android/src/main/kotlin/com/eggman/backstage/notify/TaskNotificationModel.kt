@@ -54,7 +54,7 @@ data class TaskNotificationModel(
          * Results of these sources do not ring: the user did not just ask for them (automations, the MCP client that
          * gets the result itself, schedules with their own notification) or watched them in the app (chat).
        */
-        val SILENT_RESULT_SOURCES = setOf(Source.CHAT, Source.TASKER, Source.BROADCAST, Source.SCHEDULE, Source.MCP)
+        val SILENT_RESULT_SOURCES = setOf(Source.CHAT, Source.TASKER, Source.BROADCAST, Source.SCHEDULE, Source.MCP, Source.RULE, Source.EVENT)
 
         /** Identifies the question a notification shows (null when the task waits for nothing). */
         fun questionKey(s: TaskSnapshot): String? =

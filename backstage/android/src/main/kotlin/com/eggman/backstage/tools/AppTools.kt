@@ -52,7 +52,7 @@ class LaunchAppTool(
         "app" to Schema.str("App name or package as the user named it, or a category for the user's default app: " +
             com.eggman.backstage.exec.AppRole.values().joinToString { it.key }),
         *(if (forceDesktop) emptyArray() else arrayOf(
-            "screen" to Schema.enum("Where to open it: desktop (DeX desktop) or phone (the phone's own screen). Default: the task's screen.", "desktop", "phone"),
+            "screen" to Schema.enum("Where to open it: desktop, phone or hidden. Default: the task's screen.", "desktop", "phone", "hidden"),
         )),
         "window" to Schema.enum("fullscreen (phone default), popup (small floating window, only on request), maximized (desktop: fills the desktop)", "fullscreen", "popup", "maximized"),
         "position" to Schema.enum("Phone pop-up position (window popup)", "center", "top_left", "top_right", "bottom_left", "bottom_right"),
@@ -60,7 +60,7 @@ class LaunchAppTool(
         "bounds" to Schema.arr("Desktop window bounds [left, top, right, bottom] (desktop only)", Schema.int("px")),
         required = listOf("app"),
     )
-    override val targets = if (forceDesktop) setOf(TargetKind.DESKTOP) else BOTH
+    override val targets = if (forceDesktop) setOf(TargetKind.DESKTOP) else SCREENS
     override val mutating = true
 
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
@@ -87,6 +87,10 @@ class LaunchAppTool(
         if ((slot != null || bounds != null) && exec.kind != TargetKind.DESKTOP) {
             return ToolResult.error("Window slots/bounds only apply on the desktop. On the phone use window popup (and position).")
         }
+        exec.launchWarning(app.packageName)?.let { warning ->
+            if (ctx.hooks?.confirmAlways(warning) != true) return ToolResult.error("Not opened: the user did not agree. Use another app or screen.")
+            exec.allowLaunch(app.packageName)
+        }
         val mark = exec.actionMark()
         val r = exec.launchApp(app.packageName, slot, bounds, window, PopupPosition.parse(args.optString("position")) ?: PopupPosition.CENTER)
         val note = if (default != null) " (the user's ${default.role.title}: ${DefaultAppsTool.howText(default)})"
@@ -96,7 +100,7 @@ class LaunchAppTool(
 }
 
 /** The screen a tool call names: `screen` (desktop|phone), or the older `target`; null = the task's current screen. */
-internal fun screenArg(args: Args): TargetKind? = parseTarget(args.optString("screen") ?: args.optString("target"))
+internal fun screenArg(args: Args): TargetKind? = screenTarget(args.optString("screen") ?: args.optString("target"))
 
 class ListAppsTool : Tool {
     override val name = "list_apps"
@@ -129,7 +133,7 @@ class OpenUrlTool : Tool {
     override val description = "Open a URL or deep link (https:, mailto:, tel:, geo:, sms:, market:, app-specific schemes or intent: URIs) in the matching app: web links open in the user's default browser (on the task's screen), mailto: in their " +
         "email app, geo: in their maps app. Prefer this over navigating menus when a link exists."
     override val schema = Schema.obj("url" to Schema.str("URL or URI"), Schema.target, required = listOf("url"))
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val url = args.string("url").trim()

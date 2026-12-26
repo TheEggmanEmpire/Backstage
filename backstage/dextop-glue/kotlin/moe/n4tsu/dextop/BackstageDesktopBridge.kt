@@ -36,9 +36,12 @@ import com.eggman.backstage.host.DesktopLaunchPolicy
 import com.eggman.backstage.host.DesktopStartProfile
 import com.eggman.backstage.host.DesktopTyping
 import com.eggman.backstage.host.FrameHandoff
+import com.eggman.backstage.host.HiddenScreen
+import com.eggman.backstage.host.HiddenScreenHost
 import com.eggman.backstage.host.LockedModeStatus
 import com.eggman.backstage.host.PresentationNames
 import com.eggman.backstage.host.desktopStartPresentationReached
+import com.eggman.backstage.host.hiddenScreenWith
 import com.eggman.backstage.host.Reconnecting
 import com.eggman.backstage.host.ShellPayloads
 import java.util.concurrent.CopyOnWriteArrayList
@@ -70,7 +73,7 @@ import com.eggman.backstage.privileged.ShizukuSetup
  *
  * Registered by the library's BackstageInitProvider, which calls [install] reflectively at process start.
  */
-object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
+object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost {
     private const val TAG = "BackstageBridge"
     private const val WINDOWING_MODE_FREEFORM = 5
     private const val PRESENTATION_WAIT_MS = 3_000L
@@ -118,6 +121,20 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         InputDispatcher(access) { _, _, _, failure -> lastInjectFailure.set(failure) }
     }
     private val taskBridge by lazy { TaskBridge({ name, iface -> access.service(name, iface) }, TAG) }
+    @Volatile private var hidden: BackstageHiddenScreens? = null
+
+    override fun hiddenScreenProblem(): String? {
+        val screens = hidden ?: return "The hidden screen host is unavailable."
+        return screens.hiddenScreenProblem()
+    }
+
+    override suspend fun openHiddenScreen(owner: String): HiddenScreen =
+        checkNotNull(hidden) { "The hidden screen host is unavailable." }.openHiddenScreen(owner)
+
+    override fun hiddenScreens(): List<HiddenScreen> = hidden?.hiddenScreens().orEmpty()
+
+    override suspend fun closeHiddenScreens() { hidden?.closeHiddenScreens() }
+
     private val main by lazy { Handler(Looper.getMainLooper()) }
     /** Gives the phone its focus back shortly after desktop input, off the input lane. */
     private val focusExecutor = Executors.newSingleThreadScheduledExecutor { task ->
@@ -213,6 +230,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             }
         })
         dex?.install()
+        hidden = BackstageHiddenScreens(context.applicationContext, this, { privileged() }, ::runWhileLocked,
+            taskBridge, ::desktopTask, ::injectOnDisplay, ::givePhoneFocus).also { it.start() }
         DesktopHosts.current = this
     }
 
@@ -646,6 +665,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
      * move its task off the phone. Tasks the user is not looking at may move.
    */
     override fun launchRefusal(packageName: String): String? {
+        if (DesktopHosts.hiddenScreenWith(packageName) != null) return com.eggman.backstage.host.HiddenScreenPolicy.IN_USE
         val presentation = presentation()
         if (!DesktopFocusPolicy.background(presentation) || !privileged()) return null
         val tasks = runCatching { taskBridge.tasks(Display.DEFAULT_DISPLAY) }
@@ -1013,7 +1033,11 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
    */
     private fun inject(event: InputEvent, displayId: Int): Boolean {
         // A queued event may outlive its desktop (unplug/stop/reconfigure). Never stamp it with a stale/default id.
-        if (!DesktopDisplayPolicy.inputTarget(displayId, geometry()?.displayId)) return false
+        return injectOnDisplay(event, displayId) { DesktopDisplayPolicy.inputTarget(displayId, geometry()?.displayId) }
+    }
+
+    private fun injectOnDisplay(event: InputEvent, displayId: Int, valid: () -> Boolean): Boolean {
+        if (displayId <= 0 || !valid()) return false
         var reconnected = false
         val accepted = dispatchers.call(broken = { ok: Boolean ->
             val failed = !ok && lastInjectFailure.get() != null && privileged()
@@ -1024,7 +1048,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             failed
         }) { dispatcher ->
             lastInjectFailure.set(null)
-            dispatcher.send(event, displayId)
+            valid() && dispatcher.send(event, displayId)
         }
         // Task proxies of the old runtime are stale too.
         if (reconnected) runCatching { taskBridge.reset() }
@@ -1070,6 +1094,11 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         if (!DesktopFocusPolicy.returnFocusToPhone(desktopFocusMode(), presentation()) || !privileged()) return
         runCatching { phoneFrontTask()?.let(taskBridge::focus) }
             .onFailure { Log.w(TAG, "returning the focus to the phone failed", it) }
+    }
+
+    /** Focus for the phone's front app after input on a hidden screen, once the platform has settled. */
+    private fun givePhoneFocus() = POINTER_FOCUS_RETURN_MS.forEach { delay ->
+        runCatching { focusExecutor.schedule({ if (privileged()) runCatching { phoneFrontTask()?.let(taskBridge::focus) } }, delay, TimeUnit.MILLISECONDS) }
     }
 
     /** The task the user sees in front on the phone (not picture-in-picture), or null. */
@@ -1150,7 +1179,11 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     }
 
     /** SOURCE_TOUCHSCREEN, TOOL_TYPE_FINGER, deviceId 0 (Samsung rejects the phone panel's id on other displays). */
-    internal fun touch(displayId: Int, downTime: Long, eventTime: Long, action: Int, x: Float, y: Float): Boolean {
+    internal fun touch(displayId: Int, downTime: Long, eventTime: Long, action: Int, x: Float, y: Float): Boolean =
+        touchEvent(downTime, eventTime, action, x, y) { inject(it, displayId) }
+
+    internal fun touchEvent(downTime: Long, eventTime: Long, action: Int, x: Float, y: Float,
+                           send: (InputEvent) -> Boolean): Boolean {
         val properties = MotionEvent.PointerProperties().apply {
             id = 0
             toolType = MotionEvent.TOOL_TYPE_FINGER
@@ -1166,7 +1199,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
             0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
         )
         return try {
-            inject(event, displayId)
+            send(event)
         } finally {
             event.recycle()
         }
@@ -1221,20 +1254,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
     override fun launchIntent(intent: Intent, bounds: Rect?): Boolean {
         if (geometry() == null) return false
         val ownPackage = appContext?.packageName ?: return false
-        val selector = intent.selector
-        if (!DesktopIntentPolicy.targetAllowed(
-                intent.component?.packageName, intent.`package`,
-                selector?.component?.packageName ?: selector?.`package`, ownPackage,
-            )
-        ) {
-            Log.w(TAG, "refusing a desktop launch aimed at $ownPackage itself")
-            return false
-        }
-        val safe = Intent(intent).apply {
-            flags = DesktopIntentPolicy.sanitizedFlags(flags)
-            clipData = null
-            this.selector = null
-        }
+        val safe = sanitizeLaunchIntent(intent, ownPackage) ?: return false
         if (refusedForPhone(targetPackage(safe))) return false
         if (externalDesktop()) {
             val id = dex?.geometry()?.displayId ?: return false
@@ -1248,6 +1268,20 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras {
         }
         val launched = MirrorService.Backstage.launchIntent(safe, bounds)
         return launched.also { if (it) returnPhoneFocusSoon(LAUNCH_FOCUS_RETURN_MS) }
+    }
+
+    internal fun sanitizeLaunchIntent(intent: Intent, ownPackage: String): Intent? {
+        val selector = intent.selector
+        if (!DesktopIntentPolicy.targetAllowed(
+                intent.component?.packageName, intent.`package`,
+                selector?.component?.packageName ?: selector?.`package`, ownPackage,
+            )
+        ) return null
+        return Intent(intent).apply {
+            flags = DesktopIntentPolicy.sanitizedFlags(flags)
+            clipData = null
+            this.selector = null
+        }
     }
 
     /** The app an Intent starts: explicit component/package, else what it resolves to (null when ambiguous). */

@@ -45,7 +45,7 @@ import com.eggman.backstage.agent.api.SubAgentView
 @Composable
 fun SubAgentsCard(subAgents: List<SubAgentView>, modifier: Modifier = Modifier) {
     var expandedIds by remember { mutableStateOf(emptySet<String>()) }
-    val scrollable = subAgents.size > 3 || subAgents.any { it.id in expandedIds }
+    val scrollable = subAgents.size > 3 || subAgents.any { it.id in expandedIds || (it.screenOwner != null && !it.status.finished) }
     val rowsModifier = if (scrollable) Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()) else Modifier
 
     Card(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -95,6 +95,10 @@ private fun SubAgentRow(view: SubAgentView, expanded: Boolean, onToggle: () -> U
             }
             Text(detail, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        view.model?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelSmall) }
+        view.screenOwner?.takeUnless { view.status.finished }?.let { owner ->
+            HiddenScreenPreview(owner, "${view.name}'s hidden screen", Modifier.padding(start = 16.dp), height = 72.dp)
         }
         if (expanded) {
             Column(Modifier.padding(start = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

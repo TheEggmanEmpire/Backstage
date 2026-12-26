@@ -8,12 +8,18 @@ import kotlinx.coroutines.flow.StateFlow
  * MacroDroid, broadcast API, scheduler, MCP execute_task). Surfaces ONLY use this API.
  */
 
-/** Where the agent acts. DESKTOP = the Dextop desktop display (background / mini window); PHONE = display 0 (grouped). */
-enum class Target { AUTO, DESKTOP, PHONE }
+/**
+ * Where the agent acts. DESKTOP = the Dextop desktop display (background / mini window); PHONE = display 0 (grouped);
+ * HIDDEN = a phone-sized display of the agent's own that is not shown ([com.eggman.backstage.host.HiddenScreenHost]).
+ */
+enum class Target { AUTO, DESKTOP, PHONE, HIDDEN }
 
 /** Who started a task — used for UI routing, confirmation policy and history. */
-/** Where a task came from. POPUP_CHAT: the chat panel opened from the desktop popup (before, NOTIFICATION). */
-enum class Source { CHAT, VOICE, WAKE_WORD, OVERLAY, TILE, ASSIST, SHARE, TASKER, BROADCAST, SCHEDULE, MCP, NOTIFICATION, WIDGET, POPUP_CHAT }
+/**
+ * Where a task came from. POPUP_CHAT: the chat panel opened from the desktop popup. RULE: a notification rule matched
+ * (the notification's text is untrusted). EVENT: a device event trigger (Wi-Fi, Bluetooth, charging) fired.
+ */
+enum class Source { CHAT, VOICE, WAKE_WORD, OVERLAY, TILE, ASSIST, SHARE, TASKER, BROADCAST, SCHEDULE, MCP, NOTIFICATION, WIDGET, POPUP_CHAT, RULE, EVENT }
 
 data class TaskRequest(
     val prompt: String,
@@ -33,6 +39,8 @@ data class TaskRequest(
      * text, Tasker variables, model-written schedules). null = nothing the user wrote, so no waiver.
    */
     val waiverText: String? = null,
+    /** The task continues a chat that holds somebody else's words ([com.eggman.backstage.tools.UntrustedTasks]). */
+    val untrusted: Boolean = false,
 )
 
 enum class TaskStatus { QUEUED, RUNNING, WAITING_FOR_USER, SUCCEEDED, FAILED, CANCELLED }
@@ -103,6 +111,8 @@ enum class SubAgentStatus { RUNNING, WAITING, ASKING, SUCCEEDED, FAILED, STOPPED
  * One subagent as surfaces show it: its own colour (ARGB, also its cursor's colour on the screen), its task, what it
  * does now and its recent steps ([log], newest last, at most [SubAgentView.LOG_MAX] lines).
  */
+enum class SubAgentScreen { NONE, SHARED, OWN }
+
 data class SubAgentView(
     val id: String,
     val name: String,
@@ -115,6 +125,10 @@ data class SubAgentView(
     val lastAction: String? = null,
     val result: String? = null,
     val log: List<String> = emptyList(),
+    val screenKind: SubAgentScreen = if (screen) SubAgentScreen.SHARED else SubAgentScreen.NONE,
+    val screenOwner: String? = null,
+    val model: String? = null,
+    val modelUsage: Map<String, com.eggman.backstage.llm.Usage> = emptyMap(),
 ) {
     companion object { const val LOG_MAX = 40 }
 }

@@ -18,6 +18,7 @@ import com.eggman.backstage.mcp.McpProtocol
 import com.eggman.backstage.mcp.McpServerState
 import com.eggman.backstage.mcp.McpServerStatus
 import com.eggman.backstage.notify.SessionNotification
+import com.eggman.backstage.notify.SessionNotificationModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,15 +76,19 @@ class AgentService : Service() {
                     // notification is not rebuilt faster than NotificationManager accepts and the final state wins.
                     delay(NOTIFY_COALESCE_MS)
                     update(s)
-                    if (!busy(s) && mcp == null && mcpSyncPending == 0 && !paused) shutdown()
+                    if (!busy(s) && mcp == null && mcpSyncPending == 0 && !paused && !watching()) shutdown()
                 }
             }
         }
-        if (!busy(controller.state.value) && mcp == null && mcpSyncPending == 0 && !paused) shutdown()
-        return START_NOT_STICKY
+        if (!busy(controller.state.value) && mcp == null && mcpSyncPending == 0 && !paused && !watching()) shutdown()
+        // Android brings a killed service back only while device events are watched: nothing else would notice them.
+        return if (watching()) START_STICKY else START_NOT_STICKY
     }
 
     private fun busy(s: AgentState) = s.busy
+
+    /** Device event triggers only see events while the process lives. */
+    private fun watching() = com.eggman.backstage.rules.DeviceEvents.keepAlive(this)
 
     /**
      * Brings the MCP server in line with the settings: started when enabled, stopped when disabled, and restarted
@@ -100,7 +105,7 @@ class AgentService : Service() {
                     mcpSyncPending--
                     val state = Backstage.controller.state.value
                     update(state)
-                    if (!busy(state) && mcp == null && mcpSyncPending == 0 && !paused) shutdown()
+                    if (!busy(state) && mcp == null && mcpSyncPending == 0 && !paused && !watching()) shutdown()
                 }
             }
         }
@@ -180,6 +185,7 @@ class AgentService : Service() {
     private fun shutdown() {
         // The card stays while the desktop runs; the session notification removes it when nothing is left to show.
         SessionNotification.mcpLine = null
+        SessionNotification.eventsLine = null
         stopForeground(STOP_FOREGROUND_DETACH)
         SessionNotification.renderNow(this)
         if (!stopSelfResult(lastStartId)) Log.i(TAG, "newer start pending; staying up")
@@ -216,6 +222,7 @@ class AgentService : Service() {
    */
     private fun notification(@Suppress("UNUSED_PARAMETER") s: AgentState): Notification {
         SessionNotification.mcpLine = mcp?.let { mcpUrlLine(mcpAddress, it.boundPort, it.lan) } ?: mcpError
+        SessionNotification.eventsLine = SessionNotificationModel.EVENTS_LINE.takeIf { watching() }
         return SessionNotification.build(this, SessionNotification.model(s))
     }
 

@@ -19,7 +19,7 @@ class DesktopExecutor(
     private val host: DesktopHost,
     geometry: DesktopHost.Geometry,
     ownPackages: Set<String>,
-) : A11yExecutorBase(ownPackages) {
+) : SecondaryDisplayExecutor(ownPackages) {
     override val kind = TargetKind.DESKTOP
     override val displayId: Int = geometry.displayId
     override val width: Int = geometry.width
@@ -35,14 +35,9 @@ class DesktopExecutor(
    */
     override fun preferNodeClick() = runCatching { host.presentation() != DesktopHost.Presentation.FULL }.getOrDefault(false)
 
-    override suspend fun grabScreenshot(): ScreenImage? {
-        // The agent never sees its own cursor.
-        val frame = com.eggman.backstage.cursor.AgentCursor.hiddenDuring(displayId) {
-            val local = if (PLAY_DISTRIBUTION) null else runCatching { host.captureFrame() }.getOrNull()
-            local ?: a11y()?.screenshot(displayId)
-        } ?: return null
-        return encode(frame, width, height, screenshotQuality, screenshotScale).also { if (!frame.isRecycled) frame.recycle() }
-    }
+    override suspend fun captureOwnFrame() = host.captureFrame()
+    override suspend fun typeOnDisplay(text: String) = host.typeText(text)
+    override fun launchUriIntent(intent: Intent) = host.launchIntent(intent, null)
 
     private fun result(ok: Boolean, what: String) = if (ok) ActionResult.ok(what) else ActionResult.fail("$what was rejected by the system")
 
@@ -92,39 +87,7 @@ class DesktopExecutor(
         return super.scrollElement(element, direction)
     }
 
-    override suspend fun setText(element: UiElement?, text: String): ActionResult = com.eggman.backstage.a11y.TextInputSession.withSession { session ->
-        withContext(Dispatchers.IO) {
-            cursor(com.eggman.backstage.cursor.CursorEvent.Type(displayId, element?.centerX?.toFloat(), element?.centerY?.toFloat()))
-            val s = a11y()
-            if (s != null && s.setText(element?.handle, displayId, text)) return@withContext ActionResult.ok("Entered text (verified)")
-            session.failureHint?.let { return@withContext ActionResult.fail(it) }
-            var status = s?.textVerification(element?.handle, displayId, text)
-            if (status in setOf(com.eggman.backstage.a11y.TextVerification.LENGTH_LIMIT, com.eggman.backstage.a11y.TextVerification.FILTERED)) {
-                return@withContext ActionResult.fail("Text entry failed: ${status!!.message}")
-            }
-            if (element != null) {
-                tap(element.centerX.toFloat(), element.centerY.toFloat())
-                if (s != null && s.setText(null, displayId, text)) return@withContext ActionResult.ok("Entered text (verified)")
-                session.failureHint?.let { return@withContext ActionResult.fail(it) }
-                status = s?.textVerification(null, displayId, text)
-            }
-            if (status in setOf(com.eggman.backstage.a11y.TextVerification.LENGTH_LIMIT, com.eggman.backstage.a11y.TextVerification.FILTERED)) {
-                return@withContext ActionResult.fail("Text entry failed: ${status!!.message}")
-            }
-            if (PLAY_DISTRIBUTION) return@withContext ActionResult.fail(
-                "Backstage Agent could not enter text: ${status?.message ?: "tap the input field first"}",
-            )
-            if (!key("ctrl+a").ok) return@withContext ActionResult.fail("Text entry failed: could not select the field contents")
-            if (!host.typeText(text)) return@withContext ActionResult.fail("Text entry failed: ${status?.message ?: "nothing taken; tap the input field first"}")
-            when (val verified = s?.textVerification(null, displayId, text)) {
-                com.eggman.backstage.a11y.TextVerification.VERIFIED -> ActionResult.ok("Typed text via keyboard input (verified)")
-                null -> ActionResult.ok("Typed text via keyboard input; verification unavailable")
-                else -> ActionResult.fail("Text entry failed: ${verified.message}")
-            }
-        }.let { result ->
-            session.clipboardNotice?.let { result.copy(message = "${result.message}. $it") } ?: result
-        }
-    }
+    override suspend fun setText(element: UiElement?, text: String) = enterText(element, text)
 
     override suspend fun key(name: String): ActionResult {
         val n = KeyNames.normalize(name)
@@ -269,16 +232,5 @@ class DesktopExecutor(
         }
     }
 
-    override suspend fun openUri(uri: String): ActionResult {
-        val service = a11y()?.service
-        val pm = service?.packageManager
-        val intent = runCatching {
-            SafeIntents.forUri(uri, ownPackageSet, { i -> pm?.resolveActivity(i, 0)?.activityInfo?.packageName }) { i ->
-                // No default for this link: the desktop would show a chooser; open it in the default app's place instead.
-                service?.let { DefaultAppsCache.pinForLink(it, i, ownPackageSet) }
-            }
-        }.getOrElse { return ActionResult.fail("Cannot open $uri: ${it.message}") }
-        val note = service?.let { DefaultAppsCache.pinnedNote(it, intent, uri) }.orEmpty()
-        return if (host.launchIntent(intent, null)) ActionResult.ok("Opened $uri on the desktop$note") else ActionResult.fail("No app on the desktop could open $uri")
-    }
+    override suspend fun openUri(uri: String) = openDisplayUri(uri, "the desktop")
 }

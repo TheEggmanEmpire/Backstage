@@ -63,7 +63,7 @@ class RunSkillScriptTool(
         val seconds = (args.optInt("timeout_seconds") ?: 120).coerceIn(5, 600)
         val effective = if (shellUser) seconds.coerceAtMost(300) else seconds
         // What the user approves is this exact content: a GitHub sync or edit while the prompt waits must not swap it.
-        val askUser = !autoApprove()
+        val askUser = !ctx.autoApproves(autoApprove)
         val approvedVersion = if (askUser) skillVersion(store, name, path) ?: return ToolResult.error("The skill's files could not be read.") else null
         if (askUser) {
             val hooks = ctx.hooks ?: return ToolResult.error("Refused: skill scripts need per-task approval. Use execute_task so the phone can ask you, or enable skill scripts Auto in Settings → Skills.")

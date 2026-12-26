@@ -84,7 +84,7 @@ class AdbCommandTool(
         if (command.length > 1_000) throw ToolArgumentException("Normalized ADB command must be at most 1000 characters")
         val timeoutMs = (args.optInt("timeout_seconds") ?: 60).coerceIn(5, 300) * 1_000L
         if (!available()) return ToolResult.error("ADB commands need privileged access: start Shizuku/Stellar or Dextop wireless debugging.")
-        if (!autoApprove()) {
+        if (!ctx.autoApproves(autoApprove)) {
             val question = "Run ADB command as shell: `${command}`?"
             val hooks = ctx.hooks ?: return ToolResult.error("Refused: ADB commands need per-command approval. Enable ADB Auto in Backstage settings or use execute_task so the phone can ask you.")
             if (!hooks.confirmAlways(question)) return ToolResult.error("Not done: the user did not approve $question Do not retry it unless the user asks again.")

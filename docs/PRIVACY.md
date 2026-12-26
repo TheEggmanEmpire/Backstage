@@ -1,6 +1,6 @@
 # Backstage privacy policy
 
-Last updated: 2 December 2026. Applies to Backstage.
+Last updated: 26 December 2026. Applies to Backstage.
 Publisher: TheEggmanEmpire. Source and contact: [project repository](https://github.com/TheEggmanEmpire/Backstage).
 Do not post private information in a public GitHub issue.
 
@@ -25,7 +25,7 @@ When you enable agent control and start a task, the agent can receive visible te
 and, when vision is enabled, screenshots of the selected display. Screen content may contain messages, contact
 details, documents, location, financial or health information, and other sensitive information from other apps.
 The agent sends relevant context to your selected AI endpoint to produce responses and determine actions. You
-choose the desktop or phone target. Turning off the relevant accessibility service stops its screen access.
+choose the desktop, phone or hidden screen target. Turning off the relevant accessibility service stops its screen access.
 Stellar and Shizuku Plus provide local desktop privileges. The GitHub build also supports Dextop's embedded
 wireless debugging.
 
@@ -52,6 +52,16 @@ on your device or local network, depending on where that endpoint runs.
 - **Device tools:** with applicable permissions and user-enabled tools, tasks can access location, contacts,
   calendar events, installed-app information and device status. Relevant results can enter AI context or be
   returned to an authorized MCP client. Grant only permissions needed for your tasks.
+- **Notification rules:** with notification access, Backstage reads incoming notifications on the device to match
+  them against your rules. Only a notification that matches is passed to a task: its app, title, sender and text,
+  with recognized one-time codes masked, then go to the selected AI endpoint. A reply is sent through the
+  notification's own app after you approve it. Without rules, no notification content is passed to a task by this
+  feature. You can revoke notification access in Android settings.
+- **Device events:** when you create such a trigger, Backstage watches Wi-Fi, Bluetooth, charging or battery state on
+  the device. Naming a Wi-Fi network requires location permission including background location (GitHub build only),
+  because Android protects network names with it; Backstage does not use it to track your position.
+- **Routines:** saved steps contain app names, visible labels and text typed during the recorded task. Text recognized
+  as private is left out. Routines stay on the device and are part of a settings export.
 - **Search and web:** searches go to your selected search service (including optional Kagi or a custom engine).
   Opening links, importing skills from URLs/GitHub, provider model discovery, and downloading optional models
   contact the relevant hosts. Weather lookups can send a place or coordinates to OpenWeatherMap. Update

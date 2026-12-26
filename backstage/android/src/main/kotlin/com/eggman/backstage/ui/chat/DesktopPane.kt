@@ -78,7 +78,7 @@ object DesktopPaneRules {
      * running task works on the phone ([com.eggman.backstage.shell.ShellLifecycle.phoneMode]).
    */
     fun visible(target: Target, hostPresent: Boolean, phoneMode: Boolean = false): Boolean =
-        hostPresent && target != Target.PHONE && !phoneMode
+        hostPresent && (target == Target.DESKTOP || target == Target.AUTO) && !phoneMode
 
     /** IN_APP: the picture. No session: a Start button. Otherwise a status line while it moves here (or stays away). */
     fun content(presentation: Presentation): Content = when (presentation) {

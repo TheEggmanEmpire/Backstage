@@ -1,5 +1,9 @@
 package com.eggman.backstage.mcp
 
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.agent.AgentEnvironment
 import com.eggman.backstage.agent.ExecutionLease
@@ -43,6 +47,22 @@ class BackstageMcpTools(
     /** Wakes the screen (null in tests / builds without the capability). Returns the screen-on state. */
     private val wake: (suspend () -> Boolean)? = null,
 ) : McpToolProvider {
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+    private var hiddenIdle: kotlinx.coroutines.Job? = null
+    private val hiddenIdleLock = Mutex()
+
+    /** One direct call at a time uses the hidden screen of direct calls; it closes a minute after the last one. */
+    private suspend fun <T> withHiddenLease(block: suspend () -> T): T = hiddenIdleLock.withLock {
+        hiddenIdle?.cancelAndJoin()
+        try {
+            block()
+        } finally {
+            if (env.peekExecutor(TargetKind.HIDDEN, MCP_SCREEN_OWNER) != null) {
+                hiddenIdle = scope.launch { kotlinx.coroutines.delay(60_000); env.releaseHidden(MCP_SCREEN_OWNER) }
+            }
+        }
+    }
+
     /** JSON-RPC request key → task id of a running execute_task, for `notifications/cancelled`. */
     private val runningTasks = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -60,7 +80,7 @@ class BackstageMcpTools(
                 "the agent's final result. Blocks until the task ends (default limit 300 s).",
             Schema.obj(
                 "task" to Schema.str("What the agent should do, in natural language"),
-                "target" to Schema.enum("Where to act: auto (default), desktop (background desktop) or phone (phone screen)", "auto", "desktop", "phone"),
+                "target" to Schema.enum("Where to act: auto (default), desktop (background desktop), phone (phone screen) or hidden", "auto", "desktop", "phone", "hidden"),
                 "plan_mode" to Schema.bool("Make the agent keep a step checklist (default: the user's setting)"),
                 "timeout_seconds" to Schema.int("Give up after this many seconds (default 300, max 3600)"),
                 "allow_irreversible" to Schema.bool("Allow sending/paying/deleting without asking the phone's user (default false: such steps are denied)"),
@@ -74,7 +94,7 @@ class BackstageMcpTools(
                 "shows txt, dsc, a stable nid, its flags (clickable, scrollable, editable, checked, focused, selected) and bounds b=\"l,t,r,b\" " +
                 "(aim at the middle). format=list numbers the elements and gives their centre points. Structured JSON is attached as well.",
             Schema.obj(
-                "target" to Schema.enum("auto (default: running desktop, else phone), desktop or phone", "auto", "desktop", "phone"),
+                "target" to Schema.enum("auto (default: running desktop, else phone), desktop, phone or hidden", "auto", "desktop", "phone", "hidden"),
                 "format" to Schema.enum("markup (default) or list", "markup", "list"),
                 "include_screenshot" to Schema.bool("Also attach a JPEG screenshot"),
             ),
@@ -84,10 +104,10 @@ class BackstageMcpTools(
         McpTool(
             "get_device_status",
             "Readiness report as JSON: screen_on, locked, accessibility_enabled, ready and, when not ready, reason (what needs fixing); " +
-                "target (where a task would run: desktop or phone) with ready computed for it — a desktop that keeps running while " +
+                "target (where a task would run: desktop, phone or hidden) with ready computed for it — a desktop that keeps running while " +
                 "the phone is locked is ready even when the phone is locked or dark; desktop (available, active, works_while_locked); " +
                 "also provider_configured, privileged_available, desktop_active and problems.",
-            Schema.obj("target" to Schema.enum("Report readiness for this target: auto (default, what execute_task would use), desktop or phone", "auto", "desktop", "phone")),
+            Schema.obj("target" to Schema.enum("Report readiness for this target: auto (default, what execute_task would use), desktop, phone or hidden", "auto", "desktop", "phone", "hidden")),
             readOnly = true,
             title = "Get device status",
         ),
@@ -101,6 +121,7 @@ class BackstageMcpTools(
 
     private fun lowLevelTools(): List<McpTool> {
         val a = ToolRegistry.Availability.of(env.services, desktop = env.services.desktop != null, vision = true, planMode = false)
+            .copy(hidden = env.targetContext(TaskRequest("", Source.MCP), null).hiddenAvailable)
         val own = env.registry.forMcp(a).map { t -> McpTool(t.name, t.description, t.schema, readOnly = !t.mutating, destructive = t.mutating) }
         // interoperability names, listed when every tool they forward to is offered.
         val names = own.mapTo(HashSet()) { it.name }
@@ -134,7 +155,8 @@ class BackstageMcpTools(
         "", "auto" -> Target.AUTO
         "desktop" -> Target.DESKTOP
         "phone" -> Target.PHONE
-        else -> throw McpInvalidParams("target must be auto, desktop or phone")
+        "hidden" -> Target.HIDDEN
+        else -> throw McpInvalidParams("target must be auto, desktop, phone or hidden")
     }
 
     private fun busy(): Boolean = controller().state.value.busy
@@ -149,6 +171,10 @@ class BackstageMcpTools(
      * phone is left dark and locked in the owner's pocket.
    */
     private suspend fun preflight(target: Target, task: String): String? {
+        val decision = decide(target, task)
+        if (decision != null && decision.kind == null && (target == Target.HIDDEN ||
+                (target == Target.AUTO && (env.settings.defaultTarget == Target.HIDDEN || TargetResolver.mentionsHidden(task)))))
+            return decision.reason
         var r = controller().readiness()
         if (PLAY_DISTRIBUTION && env.readinessInputs().companionStatus != null) return when {
             !r.providerConfigured -> r.problems.firstOrNull { it.startsWith("AI provider") } ?: "Set up an AI provider."
@@ -156,9 +182,10 @@ class BackstageMcpTools(
             else -> null
         }
         if (!r.accessibilityEnabled) return "Backstage's accessibility service is off, so nothing can be operated. " + r.problems.firstOrNull { "ccessibility" in it }.orEmpty()
-        val kind = decide(target, task)?.kind
+        val kind = decision?.kind
         if (ReadinessCheck.needsPhoneScreen(env.readinessInputs(), kind)) {
             if (!r.screenOn) {
+                if (kind == TargetKind.HIDDEN) return "Switch on the phone to use the hidden screen without locked mode."
                 wake?.invoke()
                 r = controller().readiness()
                 if (!r.screenOn) return "Display is dark and the remote wake did not work; someone at the phone must switch it on."
@@ -216,18 +243,23 @@ class BackstageMcpTools(
     }
 
     private suspend fun resolveExecutor(a: JSONObject): Executor {
-        val kind = when (targetArg(a)) {
-            Target.DESKTOP -> {
-                val d = TargetResolver.resolve(env.targetContext(TaskRequest("", Source.MCP, Target.DESKTOP), null))
-                if (d.kind == null) throw McpInvalidParams(d.reason)
-                TargetKind.DESKTOP
+        val target = targetArg(a)
+        val explicit = if (target == Target.AUTO && env.settings.defaultTarget == Target.HIDDEN) Target.HIDDEN else target
+        val kind = when (explicit) {
+            Target.DESKTOP, Target.HIDDEN -> {
+                val decision = decide(explicit)
+                decision?.kind ?: throw McpInvalidParams(decision?.reason ?: "That screen is unavailable.")
             }
             Target.PHONE -> TargetKind.PHONE
-            Target.AUTO -> defaultKind() // observation never starts a desktop implicitly
+            Target.AUTO -> defaultKind()
         }
-        // reading the phone screen is gated like acting on it ("Remote callers may use the phone screen").
         if (kind == TargetKind.PHONE && !env.targetContext(TaskRequest("", Source.MCP), null).externalPhoneAllowed) {
             throw McpInvalidParams(TargetResolver.PHONE_LOCKED)
+        }
+        if (kind == TargetKind.HIDDEN) {
+            if (busy()) return env.peekExecutor(kind) ?: env.peekExecutor(kind, MCP_SCREEN_OWNER)
+                ?: throw McpInvalidParams("There is no active hidden screen to observe.")
+            return withHiddenLease { env.executor(kind, MCP_SCREEN_OWNER) }
         }
         return env.executor(kind)
     }
@@ -257,13 +289,14 @@ class BackstageMcpTools(
         val kind = decision?.kind
         val phoneScreen = ReadinessCheck.needsPhoneScreen(i, kind)
         val screenReady = ReadinessCheck.readyFor(r, i, kind)
-        val ready = if (PLAY_DISTRIBUTION && i.companionStatus != null) r.providerConfigured else screenReady
+        val ready = (decision == null || kind != null) && (if (PLAY_DISTRIBUTION && i.companionStatus != null) r.providerConfigured else screenReady)
         val reason = when {
             !r.accessibilityEnabled -> if (PLAY_DISTRIBUTION) i.companionStatus ?: "Screen access unavailable."
             else "Accessibility service off: " + (r.problems.firstOrNull { "ccessibility" in it } ?: "enable it on the phone.")
             phoneScreen && !r.screenOn -> "Display off: call wake_device first."
             phoneScreen && !r.unlocked -> "Phone locked: the owner has to unlock it."
             !r.providerConfigured -> r.problems.firstOrNull { it.startsWith("AI provider") } ?: "No AI provider configured."
+            decision != null && kind == null -> decision.reason
             else -> null
         }
         val desktop = JSONObject()
@@ -328,7 +361,7 @@ class BackstageMcpTools(
         return ExecutionLease.direct {
             if (busy()) return@direct McpCallResult.text("Backstage is busy with a task; try again when it is done", isError = true)
             com.eggman.backstage.tools.Observe.invalidate()
-            val result = try { env.registry.execute(McpToolContext(env), name, a) }
+            val result = try { withHiddenLease { env.registry.execute(McpToolContext(env), name, a) } }
             finally { com.eggman.backstage.tools.Observe.invalidate() }
             val content = mutableListOf(McpContent("text", text = result.text))
             result.image?.let { content += McpContent("image", data = it.base64, mimeType = it.mediaType) }
@@ -345,11 +378,19 @@ class McpToolContext(private val env: AgentEnvironment) : ToolContext, PeekableC
     override suspend fun executor(kind: TargetKind?): Executor {
         val k = kind ?: currentTarget ?: run {
             val c = env.targetContext(TaskRequest("", Source.MCP), null)
-            if (c.hostPresent && c.desktopActive) TargetKind.DESKTOP else TargetKind.PHONE
+            when {
+                c.defaultTarget == Target.HIDDEN -> TargetKind.HIDDEN
+                c.hostPresent && c.desktopActive -> TargetKind.DESKTOP
+                else -> TargetKind.PHONE
+            }
         }
         if (k == TargetKind.PHONE && !phoneAllowed) throw ToolFailure(TargetResolver.PHONE_LOCKED)
+        if (k == TargetKind.HIDDEN) {
+            val context = env.targetContext(TaskRequest("", Source.MCP, Target.HIDDEN), null)
+            if (!context.hiddenAvailable) throw ToolFailure(context.hiddenProblem ?: "The hidden screen is unavailable.")
+        }
         currentTarget = k
-        return env.executor(k)
+        return if (k == TargetKind.HIDDEN) env.executor(k, MCP_SCREEN_OWNER) else env.executor(k)
     }
 
     /** A direct MCP call may change the phone's windows only with "Remote callers may use the phone screen". */
@@ -357,9 +398,12 @@ class McpToolContext(private val env: AgentEnvironment) : ToolContext, PeekableC
         get() = runCatching { env.targetContext(TaskRequest("", Source.MCP), null).externalPhoneAllowed }.getOrDefault(false)
 
     override fun switchTarget(kind: TargetKind) { currentTarget = kind }
-    override fun peek(kind: TargetKind): Executor? = env.peekExecutor(kind)
+    override fun peek(kind: TargetKind): Executor? = if (kind == TargetKind.HIDDEN) env.peekExecutor(kind, MCP_SCREEN_OWNER) else env.peekExecutor(kind)
     override val services: DeviceServices get() = env.services
     override val hooks: AgentHooks? = null
     override val visionEnabled: Boolean = true
     override val autoScreenshot: Boolean = false
 }
+
+/** Owner of the hidden screen direct tool calls work on. */
+internal const val MCP_SCREEN_OWNER = "mcp"

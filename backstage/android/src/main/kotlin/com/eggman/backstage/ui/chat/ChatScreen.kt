@@ -111,7 +111,11 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
             ThreadButtons(vm)
         }
         // the live desktop at the top (DeX desktop / Auto chip only); the popup chat does not get it.
-        DesktopPane(vm)
+        val selected by vm.target.collectAsState()
+        if ((current?.resolvedTarget.takeIf { active } ?: selected) == Target.HIDDEN) {
+            HiddenScreenPreview(com.eggman.backstage.host.HiddenScreenHost.MAIN_OWNER, "Hidden screen",
+                Modifier.padding(horizontal = 12.dp, vertical = 4.dp), height = 128.dp)
+        } else DesktopPane(vm)
         if (!coreInstalled) Banner("The agent core is not available in this build.", null, null)
         else if (!active) com.eggman.backstage.agent.ReadinessCheck.setupProblems(state.ready).firstOrNull()?.let { Banner(it, "Fix", onOpenSetup) }
 
@@ -156,6 +160,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
 internal fun targetDescription(t: com.eggman.backstage.agent.api.Target): String = when (t) {
     com.eggman.backstage.agent.api.Target.DESKTOP -> "DeX desktop: the agent works on the DeX desktop, never on your phone screen"
     com.eggman.backstage.agent.api.Target.PHONE -> "Phone: the agent works on your phone's own screen"
+    com.eggman.backstage.agent.api.Target.HIDDEN -> "Hidden screen: the agent works on a screen of its own that is not shown"
     com.eggman.backstage.agent.api.Target.AUTO -> "Auto: the desktop when it runs, otherwise the phone"
 }
 
@@ -174,7 +179,7 @@ internal fun ChatTargetRow(vm: AgentViewModel, modifier: Modifier = Modifier) {
     val adbAutoApprove by com.eggman.backstage.ui.settings.rememberAdbAutoApprove(vm.settings)
     val adbAvailable by com.eggman.backstage.ui.settings.rememberAdbAvailable()
     FlowRow(modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        com.eggman.backstage.ui.settings.TARGET_ORDER.forEach { t ->
+        com.eggman.backstage.ui.settings.targetChoices().forEach { t ->
             FilterChip(selected = target == t, onClick = { vm.setTarget(t) },
                 modifier = Modifier.semantics { contentDescription = targetDescription(t) },
                 label = { Text(com.eggman.backstage.ui.settings.targetLabel(t), fontSize = 12.sp) })
@@ -403,4 +408,6 @@ fun sourceLabel(s: Source): String = when (s) {
     Source.NOTIFICATION -> "Notification"
     Source.WIDGET -> "Widget"
     Source.POPUP_CHAT -> "Popup chat"
+    Source.RULE -> "Notification rule"
+    Source.EVENT -> "Device event"
 }

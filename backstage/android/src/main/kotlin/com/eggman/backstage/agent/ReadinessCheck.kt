@@ -29,6 +29,7 @@ data class ReadinessInputs(
     /** What the connected accessibility service's configuration does not grant the agent (AccessibilityBridge). */
     val accessibilityGaps: List<String> = emptyList(),
     val companionStatus: String? = null,
+    val hiddenCanStartWhileLocked: Boolean = false,
 )
 
 object ReadinessCheck {
@@ -107,7 +108,11 @@ object ReadinessCheck {
 
     /** Whether the phone's screen state matters for a task on [target] (false: a desktop that works while locked). */
     fun needsPhoneScreen(i: ReadinessInputs, target: com.eggman.backstage.exec.TargetKind?): Boolean =
-        !(target == com.eggman.backstage.exec.TargetKind.DESKTOP && desktopWorksWhileLocked(i))
+        when (target) {
+            com.eggman.backstage.exec.TargetKind.DESKTOP -> !desktopWorksWhileLocked(i)
+            com.eggman.backstage.exec.TargetKind.HIDDEN -> !i.hiddenCanStartWhileLocked
+            else -> true
+        }
 
     /** [ready] for a task on [target]: screen on and unlocked are required only where the phone's screen matters. */
     fun readyFor(r: Readiness, i: ReadinessInputs, target: com.eggman.backstage.exec.TargetKind?): Boolean =

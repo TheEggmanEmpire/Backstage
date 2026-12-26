@@ -84,6 +84,10 @@ fun ScheduleScreen(modifier: Modifier = Modifier) {
         if (tasks.isEmpty()) Text("Run the agent on a timetable, e.g. \"Every weekday at 8:00 summarise my unread email\".",
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         tasks.forEach { t -> ScheduleRow(context, t, onEdit = { editing = t }, onChanged = { version++ }) }
+        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        com.eggman.backstage.ui.rules.AutomationSections()
+        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        com.eggman.backstage.ui.routines.RoutinesSection()
     }
     editing?.let { t ->
         ScheduleEditor(t, onDismiss = { editing = null }, onSave = { saved ->

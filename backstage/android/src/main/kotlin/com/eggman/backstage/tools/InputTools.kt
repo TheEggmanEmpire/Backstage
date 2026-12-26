@@ -15,7 +15,7 @@ class TapTool : Tool {
     override val name = "tap"
     override val description = "Tap an element by index (preferred) or at x,y. Returns the updated screen so you can verify the effect."
     override val schema = Schema.obj(*indexOrPoint)
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
@@ -30,7 +30,7 @@ class LongPressTool : Tool {
     override val name = "long_press"
     override val description = "Long-press an element by index or at x,y (context menus, selection, drag start)."
     override val schema = Schema.obj(*indexOrPoint, "duration_ms" to Schema.int("Hold time, default 700"))
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
@@ -52,7 +52,7 @@ class SwipeTool : Tool {
         Schema.target,
         required = listOf("x1", "y1", "x2", "y2"),
     )
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
@@ -73,7 +73,7 @@ class ScrollTool : Tool {
         Schema.target,
         required = listOf("direction"),
     )
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)
@@ -108,7 +108,7 @@ class TypeTextTool : Tool {
         Schema.target,
         required = listOf("text"),
     )
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val text = args.json.optString("text")
@@ -214,7 +214,7 @@ class PressKeyTool : Tool {
     override val name = "press_key"
     override val description = "Press a key or system button: back, home, recents, all_apps, enter, delete, tab, escape, space, up/down/left/right, page_up/page_down, search, menu, volume_up/volume_down, media_play_pause, notifications, quick_settings, or a chord like ctrl+c (desktop). On the desktop the recent-apps view also lists the phone's apps: never close apps there (use desktop_close_windows)."
     override val schema = Schema.obj("key" to Schema.str("Key name or chord"), Schema.target, required = listOf("key"))
-    override val targets = BOTH
+    override val targets = SCREENS
     override val mutating = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val exec = ctx.exec(args)

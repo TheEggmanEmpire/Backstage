@@ -26,6 +26,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <uses-permission
         android:name="android.permission.WRITE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
@@ -210,7 +213,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="On-device AI agent: runs user-requested app automation tasks and an optional local MCP server for the user's own AI clients" />
+                android:value="On-device AI agent: runs user-requested app automation tasks with optional device event monitoring and a local MCP server for the user's own AI clients" />
         </service>
 
         <activity
@@ -328,6 +331,34 @@
             android:authorities="${applicationId}.backstage-skill-sync-init"
             android:exported="false"
             android:initOrder="10" />
+
+        <service
+            android:name="com.eggman.backstage.rules.RuleNotificationListener"
+            android:label="Backstage notification rules"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name="com.eggman.backstage.rules.AutomationActionReceiver"
+            android:exported="false" />
+        <activity
+            android:name="com.eggman.backstage.rules.EventStartActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay"
+            android:noHistory="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
+
+        <!-- Run form of a routine pinned to the home screen. Not exported: only a shortcut this app created opens it. -->
+        <activity
+            android:name="com.eggman.backstage.ui.routines.RoutineShortcutActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Backstage.Agent"
+            android:excludeFromRecents="true"
+            android:taskAffinity="" />
 
         <!-- Scheduled & recurring tasks -->
         <receiver

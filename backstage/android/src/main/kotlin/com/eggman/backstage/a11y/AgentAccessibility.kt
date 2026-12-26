@@ -46,7 +46,7 @@ class AgentAccessibility internal constructor(
 
     private fun recordNotification(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString().orEmpty()
-        if (pkg == service.packageName) return
+        if (pkg.isBlank() || pkg == service.packageName) return
         val n = event.parcelableData as? android.app.Notification
         val title = n?.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString().orEmpty()
         val body = n?.extras?.getCharSequence(android.app.Notification.EXTRA_BIG_TEXT)?.toString()

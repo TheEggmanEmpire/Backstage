@@ -15,9 +15,17 @@ import com.eggman.backstage.agent.api.TaskSnapshot
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.schedule.ScheduledTask
+import com.eggman.backstage.rules.AutomationActionReceiver
+import com.eggman.backstage.rules.EventStartActivity
+import com.eggman.backstage.rules.OneTimeCodes
+import com.eggman.backstage.rules.RuleAction
+import com.eggman.backstage.rules.RuleRun
 
 /** Channels + builders shared by every  surface. */
 object Notifications {
+    internal const val RULE_CHANNEL = "bs_rule_approvals"
+    private const val AUTOMATION_CARD_ID = 0x4253_3000
+
     const val ID_TASK_STATUS = 0x4253_0001
     const val ID_WAKE_WORD = 0x4253_0002
     const val ID_BUBBLE = 0x4253_0003
@@ -55,6 +63,8 @@ object Notifications {
                     .apply { description = "Shown while the floating agent bubble is on screen" },
                 NotificationChannel(NotifyChannels.SCHEDULE, "Scheduled tasks", NotificationManager.IMPORTANCE_HIGH)
                     .apply { description = "A scheduled task was missed, or waits for you to unlock the phone or for the agent to be free" },
+                NotificationChannel(RULE_CHANNEL, "Automation approvals", NotificationManager.IMPORTANCE_HIGH)
+                    .apply { description = "Start, skip or stop a notification rule or device event run" },
                 NotificationChannel(NotifyChannels.AUTOMATION, "Automation", NotificationManager.IMPORTANCE_LOW)
                     .apply { description = "Tasker, MacroDroid and broadcast API events" },
             ),
@@ -247,6 +257,89 @@ object Notifications {
                 .build(),
         )
     }
+
+    internal fun ruleApprovalAvailable(context: Context): Boolean {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+        return nm.areNotificationsEnabled() && nm.getNotificationChannel(RULE_CHANNEL)?.importance?.let {
+            it != NotificationManager.IMPORTANCE_NONE
+        } == true
+    }
+
+    internal fun ruleApproval(context: Context, run: RuleRun): Boolean {
+        val asking = run.state == RuleRun.State.ASKING
+        val counting = run.state == RuleRun.State.COUNTING
+        val cancel = ruleAction(context, run.token, if (asking) RuleAction.SKIP else RuleAction.STOP)
+        val text = when {
+            asking -> run.rule.instruction
+            counting -> "Starts after ${run.rule.countdownSeconds} seconds. Press Stop to cancel."
+            else -> "Waiting for the agent or an unlocked screen. Press Stop to cancel."
+        }
+        val source = OneTimeCodes.maskShown(run.notification.sender).replace(Regex("\\s+"), " ").trim().take(100)
+            .ifBlank { run.notification.packageName }
+        val builder = automationCard(context, run.rule.name, "$source\n$text")
+            .setTimeoutAfter((run.expiresAt - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(1))
+            .setDeleteIntent(cancel)
+            .setOnlyAlertOnce(true)
+        if (asking) {
+            builder.addAction(Notification.Action.Builder(icon(context), "Start", ruleAction(context, run.token, RuleAction.START))
+                .setAuthenticationRequired(true).build())
+        }
+        if (counting) builder.setShowWhen(true).setWhen(System.currentTimeMillis() + (run.startsAt - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            .setUsesChronometer(true).setChronometerCountDown(true)
+        builder.addAction(Notification.Action.Builder(icon(context), if (asking) "Skip" else "Stop", cancel).build())
+        return postAutomation(context, run.token, builder)
+    }
+
+    internal fun eventWaiting(context: Context, token: String, name: String, text: String): Boolean {
+        val start = PendingIntent.getActivity(context, 0,
+            Intent(context, EventStartActivity::class.java)
+                .setData(android.net.Uri.parse("backstage-event://start/$token")),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+        val builder = automationCard(context, name, text).setTimeoutAfter(600_000)
+            .addAction(Notification.Action.Builder(icon(context), "Start", start).setAuthenticationRequired(true).build())
+        return postAutomation(context, token, builder)
+    }
+
+    internal fun ruleLimit(context: Context, id: String, name: String) {
+        val builder = automationCard(context, name, "Hourly rule limit reached. Runs resume when a slot opens.")
+            .setAutoCancel(true).setContentIntent(openAppIntent(context))
+        postAutomation(context, "limit/$id", builder)
+    }
+
+    private fun automationCard(context: Context, title: String, text: String) =
+        Notification.Builder(context, RULE_CHANNEL)
+            .setSmallIcon(R.drawable.bs_ic_agent)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setShowWhen(false)
+
+    private fun postAutomation(context: Context, token: String, builder: Notification.Builder): Boolean = runCatching {
+        ensureChannels(context)
+        if (!ruleApprovalAvailable(context)) return false
+        context.getSystemService(NotificationManager::class.java).notify(token, AUTOMATION_CARD_ID, builder.build())
+    }.isSuccess
+
+    internal fun cancelAutomation(context: Context, token: String) {
+        runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(token, AUTOMATION_CARD_ID) }
+    }
+
+    /** Removes approval and waiting cards; the hourly limit notice stays. */
+    internal fun cancelStaleAutomation(context: Context) {
+        runCatching {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            nm.activeNotifications.filter { it.id == AUTOMATION_CARD_ID && it.tag?.startsWith("limit/") != true }
+                .forEach { nm.cancel(it.tag, it.id) }
+        }
+    }
+
+    private fun ruleAction(context: Context, token: String, action: RuleAction): PendingIntent = PendingIntent.getBroadcast(
+        context, 0, Intent(context, AutomationActionReceiver::class.java).setAction(action.name)
+            .setData(android.net.Uri.parse("backstage-rule://approval/$token")),
+        PendingIntent.FLAG_IMMUTABLE,
+    )
 
     /** Persistent notification for a foreground service (wake word / bubble). */
     fun foreground(

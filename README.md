@@ -56,6 +56,8 @@ operates its apps for you, in the background, with your own model and keys.
   under the hood to drive it on Android more effectively.
 - **Desktop and phone**: the agent works on the virtual desktop in the background or on the phone screen; commands
   such as "open Maps on the desktop" or "launch WhatsApp on the phone" pick the right screen.
+- **Hidden screens** (experimental, Android 14+): the agent can work on a phone-sized screen of its own that is not
+  shown; subagents can each have one and work at the same time.
 - **Fast native control**: precise taps, long presses, swipes, scrolling and right-clicks, and app launching.
 - **ADB shell**: the agent runs shell commands with ADB rights, so it can also install and remove apps.
 - **Built-in tools**: web search and page reading, calendar, alarms and timers, weather, clipboard and notifications.
@@ -67,6 +69,10 @@ operates its apps for you, in the background, with your own model and keys.
 **Automation**
 
 - **Scheduled tasks**: run tasks at set times from the Automate tab; the agent can also schedule them itself.
+- **Notification rules**: run an instruction when a matching notification arrives, with your approval or after a
+  countdown.
+- **Device events**: start tasks on Wi-Fi, Bluetooth, charging or battery changes.
+- **Routines**: replay the steps of a finished task without the AI model.
 - **Tasker, MacroDroid and broadcasts**: start tasks from your automation apps or any Android broadcast.
 - **Voice**: speak tasks, hear the replies, and wake the agent with an on-device wake word.
 - **Always at hand**: a floating chat bubble, a Quick Settings tile and notification actions.

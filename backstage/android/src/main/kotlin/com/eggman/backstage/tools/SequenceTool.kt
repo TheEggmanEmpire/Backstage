@@ -25,7 +25,7 @@ class ActSequenceTool : Tool {
         Schema.target,
         required = listOf("steps"),
     )
-    override val targets = BOTH
+    override val targets = SCREENS
     override val agentOnly = true
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult =
         ToolResult.error("act_sequence runs only inside an agent task; call the steps one by one.")

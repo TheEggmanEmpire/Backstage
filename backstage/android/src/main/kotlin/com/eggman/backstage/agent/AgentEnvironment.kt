@@ -31,8 +31,14 @@ interface AgentEnvironment {
     /** Executor for [kind]; starts the desktop when needed. Throws IllegalStateException with a readable reason. */
     suspend fun executor(kind: TargetKind): Executor
 
+    suspend fun executor(kind: TargetKind, owner: String): Executor = executor(kind)
+
     /** Existing executor without starting anything (null when none yet). */
     fun peekExecutor(kind: TargetKind): Executor?
+
+    fun peekExecutor(kind: TargetKind, owner: String): Executor? = peekExecutor(kind)
+
+    suspend fun releaseHidden(owner: String) {}
 
     fun readinessInputs(): ReadinessInputs
 

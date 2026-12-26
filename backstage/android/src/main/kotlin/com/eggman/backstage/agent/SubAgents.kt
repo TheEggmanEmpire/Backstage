@@ -1,7 +1,9 @@
 package com.eggman.backstage.agent
 
 import com.eggman.backstage.agent.api.PlanStep
+import com.eggman.backstage.agent.api.SubAgentScreen
 import com.eggman.backstage.agent.api.SubAgentStatus
+import com.eggman.backstage.llm.ProviderConfig
 import com.eggman.backstage.agent.api.SubAgentView
 import com.eggman.backstage.cursor.AgentCursor
 import com.eggman.backstage.cursor.CursorOwner
@@ -11,6 +13,8 @@ import com.eggman.backstage.tools.ToolContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
@@ -19,6 +23,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 interface SubAgentHost {
     /** Starts a subagent; throws [IllegalArgumentException] with a readable reason when it cannot start. */
     fun spawn(name: String, task: String, screen: Boolean, maxActions: Int?): SubAgentView
+    suspend fun spawn(
+        name: String, task: String, screen: SubAgentScreen, maxActions: Int?,
+        model: String? = null, provider: String? = null,
+    ): SubAgentView {
+        require(screen != SubAgentScreen.OWN) { "A private hidden screen is unavailable." }
+        require(model == null && provider == null) { "Model selection is unavailable for subagents." }
+        return spawn(name, task, screen == SubAgentScreen.SHARED, maxActions)
+    }
+
     /** Queues [text] for the subagent's next step; false when it is unknown or already finished. */
     fun message(id: String, text: String): Boolean
     /** Waits until all of [ids] (empty: all) finished or [timeoutMs] passed; their results count as delivered. */
@@ -75,11 +88,21 @@ class SubAgentRun internal constructor(
     val name: String,
     val color: Int,
     val task: String,
-    val screen: Boolean,
+    val screenKind: SubAgentScreen,
     val maxActions: Int,
     private val manager: SubAgentManager,
 ) {
     val owner = CursorOwner(id, color, name)
+    val screenOwner = if (screenKind == SubAgentScreen.OWN) java.util.UUID.randomUUID().toString() else null
+    val screen: Boolean get() = screenKind != SubAgentScreen.NONE
+    internal var providerConfig: ProviderConfig? = null
+    internal var model: String? = null
+    private val modelUsage = linkedMapOf<String, com.eggman.backstage.llm.Usage>()
+
+    fun recordUsage(model: String, usage: com.eggman.backstage.llm.Usage) = manager.update(this) {
+        modelUsage[model] = (modelUsage[model] ?: com.eggman.backstage.llm.Usage()) + usage
+        this.model = model
+    }
     internal var status = SubAgentStatus.RUNNING
     internal var actions = 0
     internal var lastAction: String? = null
@@ -88,6 +111,10 @@ class SubAgentRun internal constructor(
     internal val inbox = ArrayDeque<String>()
     internal var delivered = false
     internal var job: Job? = null
+
+    internal fun logUsage() {
+        modelUsage.forEach { (model, usage) -> line("$model · ${usage.inputTokens} input tokens · ${usage.outputTokens} output tokens") }
+    }
 
     /** Instructions from the main agent not yet read (the subagent's next step reads them). */
     fun takeInbox(): List<String> = manager.locked { inbox.toList().also { inbox.clear() } }
@@ -117,7 +144,7 @@ class SubAgentRun internal constructor(
         while (log.size > SubAgentView.LOG_MAX) log.removeFirst()
     }
 
-    internal fun view() = SubAgentView(id, name, color, task, status, screen, actions, lastAction, result, log.toList())
+    internal fun view() = SubAgentView(id, name, color, task, status, screen, actions, lastAction, result, log.toList(), screenKind, screenOwner, model, modelUsage.toMap())
 
     companion object { const val LINE_MAX = 240 }
 }
@@ -133,6 +160,12 @@ class SubAgentManager(
     private val onChange: () -> Unit = {},
     private val maxRunning: Int = MAX_RUNNING,
     private val maxTotal: Int = MAX_TOTAL,
+    private val openOwnScreen: suspend (String) -> Unit = { error("A private hidden screen is unavailable.") },
+    private val releaseOwnScreen: suspend (String) -> Unit = {},
+    private val selectModel: (String?, String?) -> ProviderConfig? = { model, provider ->
+        require(model == null && provider == null) { "Model selection is unavailable for subagents." }
+        null
+    },
 ) : SubAgentHost {
     private val lock = Any()
     private val runs = ArrayList<SubAgentRun>()
@@ -145,11 +178,32 @@ class SubAgentManager(
         onChange()
     }
 
-    override fun spawn(name: String, task: String, screen: Boolean, maxActions: Int?): SubAgentView {
+    override fun spawn(name: String, task: String, screen: Boolean, maxActions: Int?): SubAgentView =
+        start(reserve(name, task, if (screen) SubAgentScreen.SHARED else SubAgentScreen.NONE, maxActions))
+
+    override suspend fun spawn(
+        name: String, task: String, screen: SubAgentScreen, maxActions: Int?, model: String?, provider: String?,
+    ): SubAgentView {
+        val config = selectModel(model, provider)
+        val r = reserve(name, task, screen, maxActions)
+        r.providerConfig = config
+        r.model = config?.model
+        try {
+            r.screenOwner?.let { openOwnScreen(it) }
+            return start(r)
+        } catch (t: Exception) {
+            synchronized(lock) { runs.remove(r) }
+            withContext(NonCancellable) { r.screenOwner?.let { releaseOwnScreen(it) } }
+            if (t is CancellationException) throw t
+            throw IllegalArgumentException(t.message ?: "Could not start the subagent.")
+        }
+    }
+
+    private fun reserve(name: String, task: String, screen: SubAgentScreen, maxActions: Int?): SubAgentRun {
         val t = task.trim()
         require(t.isNotEmpty()) { "task is empty: give the subagent a complete, self-contained task" }
         require(t.length <= MAX_TASK_CHARS) { "task is longer than $MAX_TASK_CHARS characters" }
-        val r = synchronized(lock) {
+        return synchronized(lock) {
             require(runs.count { !it.status.finished } < maxRunning) {
                 "$maxRunning subagents are already running: wait for one (wait_subagents) or stop one first"
             }
@@ -160,7 +214,10 @@ class SubAgentManager(
             val budget = (maxActions ?: defaultMaxActions).coerceIn(1, defaultMaxActions.coerceAtLeast(1) * 2)
             SubAgentRun("a$n", clean, PALETTE[(n - 1) % PALETTE.size], t, screen, budget, this).also { runs += it }
         }
-        r.line("Started: ${t.replace(Regex("\\s+"), " ").take(160)}")
+    }
+
+    private fun start(r: SubAgentRun): SubAgentView {
+        locked { r.line("Started: ${r.task.replace(Regex("\\s+"), " ").take(160)}") }
         // ATOMIC: a subagent stopped before it started still runs its finally and records how it ended.
         r.job = scope.launch(r.owner, start = kotlinx.coroutines.CoroutineStart.ATOMIC) {
             var outcome: LoopOutcome? = null
@@ -172,6 +229,11 @@ class SubAgentManager(
             } catch (t: Throwable) {
                 failure = "Error: ${t.message ?: t.javaClass.simpleName}"
             } finally {
+                withContext(NonCancellable) {
+                    r.screenOwner?.let { owner ->
+                        runCatching { releaseOwnScreen(owner) }.onFailure { r.note("The hidden screen could not be closed.") }
+                    }
+                }
                 AgentCursor.hide(r.owner)
                 update(r) {
                     status = when {
@@ -180,6 +242,7 @@ class SubAgentManager(
                         else -> SubAgentStatus.STOPPED
                     }
                     result = outcome?.summary ?: failure ?: result ?: "Stopped."
+                    logUsage()
                     line("${if (status == SubAgentStatus.SUCCEEDED) "Done" else if (status == SubAgentStatus.STOPPED) "Stopped" else "Failed"}: ${result.orEmpty()}")
                 }
             }
@@ -285,7 +348,10 @@ class SubAgentManager(
         /** One line per subagent for the model: id, name, status, steps, and the result or the latest step. */
         fun describe(v: SubAgentView): String = buildString {
             append("${v.id} “${v.name}”: ${statusWord(v.status)}")
-            append(" (${v.actions} actions${if (v.screen) ", screen" else ""})")
+            append(" (${v.actions} actions")
+            if (v.screen) append(", ${v.screenKind.name.lowercase()} screen")
+            v.model?.let { append(", ").append(it) }
+            append(")")
             if (v.status.finished) append("\nResult: ").append(v.result.orEmpty())
             else v.lastAction?.let { append(" · last: ").append(it) }
         }
@@ -347,10 +413,11 @@ object SubAgentPrompt {
         you use the screen), start subagents with spawn_subagent. Each runs in parallel with its own conversation and
         reports back; they do not see this conversation, so give each a complete, self-contained task with everything it
         needs. Do simple or strictly sequential work yourself.
-        - screen=false (default) for work without the device screen (web, calendar, memory, ...): these really run in parallel.
-        - screen=true only when the part needs the screen. Screen subagents take turns with you and each other on the same
-          screen, one action at a time, each with its own coloured cursor; give the screen to one subagent at a time unless
-          each works in its own window on the desktop.
+        - screen=none (default) for work without the device screen.
+        - screen=own for independent app tasks that can run in parallel. Each subagent gets a separate hidden screen.
+          Give them different apps. If a hidden screen is unavailable, choose shared when the task needs a screen.
+        - screen=shared when the helper needs your current app state. Shared-screen subagents take turns with you.
+        - The default model comes from Settings. Supply model and optionally provider to use another configured model.
         - wait_subagents collects results (it also returns their messages); message_subagent sends one more instruction;
           list_subagents shows who does what; stop_subagent ends one. At most ${SubAgentManager.MAX_RUNNING} run at once.
         - Results and messages that arrive while you work are added to the conversation before your next step.
@@ -362,7 +429,9 @@ object SubAgentPrompt {
         append("## You are a subagent\n")
         append("You are subagent ${r.id} “${r.name}”, started by the main Backstage agent for one part of a larger request. ")
         append("Your task is the first user message; work only on it. You cannot start subagents. ")
-        if (r.screen) {
+        if (r.screenKind == SubAgentScreen.OWN) {
+            append("You work on your own hidden screen and may act independently. ")
+        } else if (r.screen) {
             append("You share the screen with the main agent and other subagents: you act in turns, so the screen may ")
             append("change between your looks. Look again before acting when in doubt, and stay in the app or window of your task. ")
         } else {

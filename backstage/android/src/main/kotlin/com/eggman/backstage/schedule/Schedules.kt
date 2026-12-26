@@ -11,9 +11,12 @@ import com.eggman.backstage.agent.api.TaskRequest
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.SurfaceScope
+import com.eggman.backstage.host.hidden
 import com.eggman.backstage.notify.Notifications
 import com.eggman.backstage.ui.StatusText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Android wiring for [ScheduleEngine]: SharedPreferences storage + AlarmManager alarms. */
@@ -52,17 +55,11 @@ object Schedules {
                 agentAvailable = AgentAccess.controller() != null,
                 locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == true,
                 busy = StatusText.isActive(state.current) || state.queueSize > 0,
-                // A running desktop alone is not enough: with the default display flags it sleeps with the phone and the
-                // keyguard covers it. Only a desktop that keeps running while locked can take the run: one created that
-                // way, or (with the opt-in) one the task starts, or restarts when it predates the opt-in.
-                desktopRunsWhileLocked = runCatching {
-                    com.eggman.backstage.agent.LockedDesktop.worksWhileLocked(
-                        AgentAccess.host(),
-                        autoStart = com.eggman.backstage.data.Settings(app).mayAutoStartDesktop,
-                    )
-                }.getOrDefault(false),
+                desktopRunsWhileLocked = ScheduleRunPolicy.desktopAvailableWhileLocked(app),
                 target = task.target,
                 manual = manual,
+                hiddenRunsWhileLocked = ScheduleRunPolicy.hiddenAvailableWhileLocked(),
+                default = com.eggman.backstage.data.Settings(app).defaultTarget,
             ),
         )
         when (decision) {
@@ -83,7 +80,9 @@ object Schedules {
                 return "Waiting: the agent is on another task."
             }
             ScheduleRunPolicy.Decision.RUN, ScheduleRunPolicy.Decision.RUN_ON_DESKTOP -> {
-                if (!submit(app, task, if (decision == ScheduleRunPolicy.Decision.RUN_ON_DESKTOP) Target.DESKTOP else task.target))
+                if (!submit(app, task, if (decision != ScheduleRunPolicy.Decision.RUN_ON_DESKTOP) task.target
+                    else if (task.target == Target.HIDDEN || task.target == Target.AUTO && com.eggman.backstage.data.Settings(app).defaultTarget == Target.HIDDEN) Target.HIDDEN
+                    else Target.DESKTOP))
                     return "Not started: the agent is not ready (finish setup in Backstage)."
                 if (busyNow) {
                     engine(app).recordResult(id, "QUEUED", "Queued behind the agent's current task; it starts when that one ends")
@@ -205,6 +204,11 @@ class ScheduleBootReceiver : BroadcastReceiver() {
         val pending = goAsync()
         SurfaceScope.launch {
             try {
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+                    withContext(Dispatchers.Main.immediate) {
+                        com.eggman.backstage.rules.DeviceEvents.refresh(context, startService = true)
+                    }
+                }
                 Schedules.reschedule(context)
                 if (intent.action == Intent.ACTION_BOOT_COMPLETED) com.eggman.backstage.voice.WakeWord.onBoot(context)
             } finally {
@@ -230,14 +234,37 @@ object ScheduleRunPolicy {
         val desktopRunsWhileLocked: Boolean,
         val target: Target,
         val manual: Boolean,
+        val hiddenRunsWhileLocked: Boolean = false,
+        val default: Target = Target.DESKTOP,
     )
 
     fun decide(i: Inputs): Decision = when {
         !i.agentAvailable -> Decision.UNAVAILABLE
         i.manual -> Decision.RUN
-        i.locked && i.target != Target.PHONE && i.desktopRunsWhileLocked -> if (i.busy) Decision.WAIT_FOR_AGENT else Decision.RUN_ON_DESKTOP
+        i.locked && targetWhileLocked(i.target, true, i.desktopRunsWhileLocked, i.hiddenRunsWhileLocked, i.default) != null -> if (i.busy) Decision.WAIT_FOR_AGENT else Decision.RUN_ON_DESKTOP
         i.locked -> Decision.WAIT_FOR_UNLOCK
         i.busy -> Decision.WAIT_FOR_AGENT
         else -> Decision.RUN
     }
+
+    /** [default]: where the user lets the agent work; an AUTO run follows it to the hidden screen. */
+    fun targetWhileLocked(target: Target, locked: Boolean, desktop: Boolean, hidden: Boolean = false, default: Target = Target.DESKTOP): Target? =
+        if (!locked) target else when (if (target == Target.AUTO && default == Target.HIDDEN) Target.HIDDEN else target) {
+            Target.AUTO, Target.DESKTOP -> Target.DESKTOP.takeIf { desktop }
+            Target.HIDDEN -> Target.HIDDEN.takeIf { hidden }
+            Target.PHONE -> null
+        }
+
+    fun desktopAvailableWhileLocked(context: Context): Boolean = runCatching {
+        com.eggman.backstage.agent.LockedDesktop.worksWhileLocked(
+            AgentAccess.host(), autoStart = com.eggman.backstage.data.Settings(context).mayAutoStartDesktop,
+        )
+    }.getOrDefault(false)
+
+    /** A hidden screen is created for the run, so it only needs the user's "run while locked" choice and shell access. */
+    fun hiddenAvailableWhileLocked(): Boolean = runCatching {
+        val host = AgentAccess.host()
+        !com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION && host is com.eggman.backstage.host.HiddenScreenHost &&
+            host.privilegedAvailable() && (host as? com.eggman.backstage.host.DesktopHostExtras)?.runWhileLocked() == true
+    }.getOrDefault(false)
 }

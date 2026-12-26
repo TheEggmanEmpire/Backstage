@@ -25,6 +25,7 @@ object CurrentTarget {
 
     /** The target one message runs with: [selected], unless its text explicitly names the other screen. Pure. */
     fun forMessage(selected: Target, text: String): Target = when {
+        TargetResolver.mentionsHidden(text) -> Target.HIDDEN
         phoneWords.containsMatchIn(text) -> Target.PHONE
         TargetResolver.mentionsDesktop(text) -> Target.DESKTOP
         else -> selected

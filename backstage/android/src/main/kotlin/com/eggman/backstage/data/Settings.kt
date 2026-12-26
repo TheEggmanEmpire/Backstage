@@ -195,6 +195,34 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
         p.putString("model_${provider.name}", id)
     }
 
+    /** Optional model chosen for helpers using the selected provider. */
+    fun subAgentModel(provider: Provider = this.provider): String? =
+        p.getString("subagent_model_${provider.name}")?.takeIf { it.isNotBlank() }
+    fun setSubAgentModel(provider: Provider, model: String?) =
+        p.putString("subagent_model_${provider.name}", model?.trim()?.takeIf { it.isNotEmpty() })
+
+    fun subAgentModels(provider: Provider = this.provider): List<String> =
+        (enabledModels(provider) + modelOptions(provider)).sorted()
+
+    fun subAgentConfig(main: ProviderConfig, modelId: String?, providerId: String?): ProviderConfig {
+        fun named(p: Provider) = providerId != null && (p.name.equals(providerId.trim(), true) || p.label.equals(providerId.trim(), true))
+        val provider = if (providerId.isNullOrBlank() || named(main.provider)) main.provider else {
+            // The task's own provider is usable whatever it needs; any other one must have a key of its own.
+            val available = Provider.entries.filter { p ->
+                p == main.provider || providerConfig(p).let { it.apiKey.isNotBlank() && it.problem(requireModel = false) == null }
+            }
+            available.firstOrNull(::named) ?: throw IllegalArgumentException("Provider is unavailable. Configured providers: " +
+                available.joinToString { it.name.lowercase() })
+        }
+        val base = if (provider == main.provider) main else providerConfig(provider)
+        val choices = (subAgentModels(provider) + base.model).filter { it.isNotBlank() }.distinct()
+        val id = modelId?.trim()?.takeIf { it.isNotEmpty() } ?: subAgentModel(provider)?.takeIf { it in choices } ?: base.model
+        require(id in choices) { "Unknown model for ${provider.label}. Choices: ${choices.joinToString().ifEmpty { "none" }}" }
+        val output = base.copy(model = id, vision = if (id == base.model) base.vision else vision && visionForModel(provider, id))
+        require(output.problem() == null) { "${provider.label} is not configured for the selected model." }
+        return output
+    }
+
     /** Include the selected ID when reading preferences that store it separately. */
     fun enabledModels(provider: Provider = this.provider): Set<String> {
         val stored = p.getString("models_enabled_${provider.name}")
@@ -232,10 +260,12 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
         p.putString("models_${provider.name}", models.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n"))
 
     /** Vision: user override, then what the provider's model list reported, then the recommended list, then the default. */
-    fun visionSupported(provider: Provider = this.provider): Boolean =
+    fun visionSupported(provider: Provider = this.provider): Boolean = visionForModel(provider, model(provider))
+
+    private fun visionForModel(provider: Provider, id: String): Boolean =
         p.getString("vision_${provider.name}")?.toBooleanStrictOrNull()
-            ?: detectedCapability(provider, model(provider), "vision")
-            ?: provider.recommendedInfo(model(provider))?.vision
+            ?: detectedCapability(provider, id, "vision")
+            ?: provider.recommendedInfo(id)?.vision
             ?: provider.visionByDefault
     fun setVisionSupported(provider: Provider, value: Boolean?) = p.putString("vision_${provider.name}", value?.toString())
     /** The user's explicit vision choice for this provider (null = automatic). */
@@ -253,12 +283,12 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
 
     /** Generous by default: local (Ollama) vision models can take minutes per step. */
     /** Context window of the selected model: user override, catalog value, or the provider default. */
-    fun contextWindow(provider: Provider = this.provider): Long =
+    fun contextWindow(provider: Provider = this.provider, id: String = model(provider)): Long =
         contextOverride(provider)
-            ?: detectedContext(provider, model(provider))
-            ?: (if (provider == Provider.FREE && model(provider) == FreeModels.AUTO)
+            ?: detectedContext(provider, id)
+            ?: (if (provider == Provider.FREE && id == FreeModels.AUTO)
                 FreeModels.autoContext(freeAutoRank(), provider.defaultContext) else null)
-            ?: provider.recommendedInfo(model(provider))?.context
+            ?: provider.recommendedInfo(id)?.context
             ?: provider.defaultContext
     fun setContextWindow(provider: Provider, tokens: Long?) = p.putString("ctx_${provider.name}", tokens?.takeIf { it > 0 }?.toString())
     /** The user's own value for this provider, or null. */

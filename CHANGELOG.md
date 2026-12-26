@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+
+- **Hidden screens (experimental):** a fourth place for the agent to work, next to DeX desktop, Phone and Auto: a phone-sized screen of its own that is not shown. Choose **Hidden screen** in the chat or say "on a hidden screen". The chat shows a live preview. Needs Android 14 and Stellar, Shizuku Plus or wireless debugging. If a hidden screen cannot open, the task stops with the reason and never moves to the phone.
+- Subagents can each work on a hidden screen of their own and act at the same time. An app that is open on the phone and allows one window only is taken over after you agree.
+- Subagents can use another model or another configured provider. Settings has a **Model for subagents**.
+- **Notification rules** (Automate tab): when an app posts a matching notification, run an instruction. A rule asks before it starts or starts after a countdown, and can answer through the notification's reply field after your approval. Needs notification access.
+- **Device events** (Automate tab): start a saved instruction when Wi-Fi or a Bluetooth device connects or disconnects, charging starts or stops, or the battery runs low.
+- **Routines** (Automate tab): save the steps of a finished task and replay them without the AI model, with blanks for values that change. Sensitive steps ask every time, and a replay stops when the screen differs. Routines can be pinned to the home screen.
+- Tasks started by a notification ask before shell commands, web requests, links, calendar and alarm changes and connected MCP tools, whatever the Auto and confirmation settings say, and cannot change the agent's memory.
+- New permissions: notification access and nearby devices (Bluetooth), both optional. GitHub build only: background location, for rules that name a Wi-Fi network.
+- Hidden screens and named Wi-Fi networks are not available in the Google Play build.
+
 ## 1.0.9
 
 - Open Backstage on the phone or the connected Samsung DeX monitor. Home offers a button to switch screens while the agent keeps working on the monitor.
