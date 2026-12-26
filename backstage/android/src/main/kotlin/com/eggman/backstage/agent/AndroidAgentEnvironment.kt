@@ -163,6 +163,8 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         return host.hiddenScreenProblem()
     }
 
+    override fun hiddenWatched(owner: String): Boolean = com.eggman.backstage.ui.hidden.HiddenScreenPopups.watched(owner)
+
     override suspend fun releaseHidden(owner: String) {
         val executor = hiddenExecutors.remove(owner)
         // The executor may still hold a screen that was closed and replaced: the live one of this owner goes too.
@@ -327,7 +329,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
         }
         // A desktop that keeps running while locked (or will be started/restarted that way) needs no phone screen:
         // leave the phone dark and locked.
-        if (target != TargetKind.HIDDEN && ReadinessCheck.needsPhoneScreen(readinessInputs(), target)) wakeIfNeeded()
+        if (target != TargetKind.HIDDEN && request.target != com.eggman.backstage.agent.api.Target.HIDDEN && ReadinessCheck.needsPhoneScreen(readinessInputs(), target)) wakeIfNeeded()
     }
 
     /** One frame of the running desktop is black throughout (same capture path as the desktop executor). */

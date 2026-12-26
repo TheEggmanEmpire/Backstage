@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+- **Hidden screens:** apps now open there directly. Backstage wakes the hidden screen and holds it awake, opens apps that also wait in the background on the phone, and switches to another kind of screen by itself when the first shows no picture. If an app still does not open, the message says why.
+- The chat shows hidden screens live. Touch the picture to use the app, open it full screen, or pop it out into a floating window that you can move and resize.
+- Open several hidden screens yourself: tap **+** in the chat and choose an app. Each screen runs one app and stays until you close it. The agent can open and close them too when you ask, whichever screen it works on. Up to 5 in total, including the agent's own.
+- On a hidden screen the agent opens and controls apps without shell commands, so it no longer asks for approval to do so.
+- An app that allows one window only moves from the phone's background to the hidden screen without asking, and goes back when that screen closes. If Backstage itself is stopped by Android meanwhile, that app is closed with the screen.
+
 ## 1.1.0
 
 - **Hidden screens (experimental):** a fourth place for the agent to work, next to DeX desktop, Phone and Auto: a phone-sized screen of its own that is not shown. Choose **Hidden screen** in the chat or say "on a hidden screen". The chat shows a live preview. Needs Android 14 and Stellar, Shizuku Plus or wireless debugging. If a hidden screen cannot open, the task stops with the reason and never moves to the phone.

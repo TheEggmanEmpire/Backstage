@@ -614,7 +614,7 @@ private fun AgentWorkflowSettings(store: BackstageSettingsStore) {
         when (target) {
             Target.DESKTOP -> "Gated to the DeX desktop: the agent only operates apps there (mini window or background) and never touches your phone screen. The chat's DeX desktop / Phone / Auto chips (in the app and in the popup chat) change this same choice; a message that says \"on my phone\" or \"on DeX\" goes there."
             Target.PHONE -> "The agent operates apps on your phone screen."
-            Target.HIDDEN -> "The agent opens apps on a phone-sized screen of its own that is not shown, so the phone and the desktop stay free. An app can only be open in one place."
+            Target.HIDDEN -> "The agent opens apps on a phone-sized screen of its own, so the phone and the desktop stay free. Watch and touch it in the chat, pop it out, or tap + there to open more."
             Target.AUTO -> "Advanced: desktop when available, the phone screen otherwise or when a request refers to it."
         },
         style = MaterialTheme.typography.bodySmall,

@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Where the agent acts. DESKTOP = the Dextop desktop display (background / mini window); PHONE = display 0 (grouped);
- * HIDDEN = a phone-sized display of the agent's own that is not shown ([com.eggman.backstage.host.HiddenScreenHost]).
+ * HIDDEN = a phone-sized display of the agent's own that does not cover the phone ([com.eggman.backstage.host.HiddenScreenHost]).
  */
 enum class Target { AUTO, DESKTOP, PHONE, HIDDEN }
 

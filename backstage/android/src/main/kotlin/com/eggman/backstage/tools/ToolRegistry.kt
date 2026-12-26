@@ -97,7 +97,8 @@ class ToolRegistry(val tools: List<Tool>) {
         if (t.name in SKILL_TOOLS && !a.skills) return false
         if (t.name in SubAgentTools.MAIN && !a.subAgents) return false
         if (t.name == SubAgentTools.CHILD && !a.subAgentChild) return false
-        if (t.name in ROUTINE_TOOLS && a.subAgentChild) return false
+        if ((t.name in ROUTINE_TOOLS || t.name == HiddenScreensTool.NAME) && a.subAgentChild) return false
+        if (t.name == HiddenScreensTool.NAME && PLAY_DISTRIBUTION) return false
         // Without any screen (a subagent that works without it) the window and hand-over tools have nothing to act on.
         if (!a.desktop && !a.phone && t.name in SCREEN_ADJACENT && !(a.hidden && t.name == "switch_screen")) return false
         return true
@@ -177,7 +178,7 @@ class ToolRegistry(val tools: List<Tool>) {
             ) + DeviceControlTools.all() + listOf(
                 DesktopStartTool(), DesktopStatusTool(), DesktopPresentationTool(), LaunchAppTool("desktop_launch_app", forceDesktop = true),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopRightClickTool(), DesktopScrollWheelTool())), DesktopWindowListTool(), DesktopCloseWindowsTool(),
-                *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), ShowOnPhoneTool(), WindowStateTool(), WindowControlTool(),
+                *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), ShowOnPhoneTool(), HiddenScreensTool(), WindowStateTool(), WindowControlTool(),
                 UpdatePlanTool(), ActSequenceTool(), *com.eggman.backstage.rules.RuleTools.all(), *SubAgentTools.all(), *com.eggman.backstage.routines.RoutineTools.all(), AskUserTool(), PendingUserActionTool(), ConfirmActionTool(), MoveFloatingWidgetTool(), FinishTool(),
             ),
         )

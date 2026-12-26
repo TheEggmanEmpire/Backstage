@@ -95,7 +95,8 @@ class HiddenScreenTaskTest {
     }
 
     @Test fun aChatKeepsItsHiddenScreenForAFollowUpAndThenClosesIt() = runTest {
-        val env = HiddenEnv(FakeEnv(this, ScriptedLlm(script(text("one"), text("two")))))
+        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        val env = HiddenEnv(FakeEnv(this, ScriptedLlm(script(call("tap", """{"x":5,"y":5}"""), text("one"), text("two")))))
         val c = controller(env)
         env.base.settings.defaultTarget = Target.AUTO
         c.submit(TaskRequest("Use a hidden screen", Source.CHAT)).await()
@@ -109,23 +110,33 @@ class HiddenScreenTaskTest {
     }
 
     @Test fun anAutomationOrAStoppedTaskClosesItsHiddenScreenAtOnce() = runTest {
-        val finished = HiddenEnv(FakeEnv(this, ScriptedLlm(script(text("done")))))
+        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        val finished = HiddenEnv(FakeEnv(this, ScriptedLlm(script(call("tap", """{"x":5,"y":5}"""), text("done")))))
         controller(finished).submit(TaskRequest("x", Source.TASKER, Target.HIDDEN, interactive = false)).await()
         assertEquals(listOf(MAIN_OWNER), finished.closed)
 
         val hanging = object : LlmClient {
             override val provider = ProviderId.ANTHROPIC
             override val model = "test-model"
-            override suspend fun complete(request: LlmRequest): LlmReply = awaitCancellation()
+            private var first = true
+            override suspend fun complete(request: LlmRequest): LlmReply =
+                if (first) { first = false; call("tap", """{"x":5,"y":5}""") } else awaitCancellation()
         }
         val stopped = HiddenEnv(FakeEnv(this, hanging))
         val c = controller(stopped)
         val task = c.submit(TaskRequest("x", Source.CHAT, Target.HIDDEN))
-        runCurrent()
+        advanceTimeBy(30_000)
         assertEquals(setOf(MAIN_OWNER), stopped.open.keys)
         c.cancelAll()
         assertEquals(TaskStatus.CANCELLED, task.await().status)
         assertEquals(listOf(MAIN_OWNER), stopped.closed)
+    }
+
+    @Test fun aTaskThatNeedsNoScreenOfItsOwnTakesNone() = runTest {
+        val env = HiddenEnv(FakeEnv(this, ScriptedLlm(script(text("closed them")))))
+        val result = controller(env).submit(TaskRequest("Close all hidden screens", Source.CHAT, Target.HIDDEN)).await()
+        assertEquals(TaskStatus.SUCCEEDED, result.status)
+        assertTrue(env.open.isEmpty() && env.closed.isEmpty())
     }
 
     @Test fun twoOwnScreenSubagentsAreInsideTheirActionsAtTheSameTime() = runTest {

@@ -3,9 +3,8 @@ package com.eggman.backstage.exec
 import android.content.Intent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.eggman.backstage.cursor.CursorEvent
+import com.eggman.backstage.host.HiddenLaunch
 import com.eggman.backstage.host.HiddenScreen
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Accessibility and input for one owner's display. */
 class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) : SecondaryDisplayExecutor(ownPackages) {
@@ -37,6 +36,8 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
 
     override suspend fun scrollElement(element: UiElement?, direction: String): ActionResult =
         elementProblem(element)?.let(ActionResult::fail) ?: super.scrollElement(element, direction)
+
+    override fun elementGone(element: UiElement): String? = elementProblem(element)
 
     /**
      * A node keeps working after its app moved to another display, where an action through it would touch the user's
@@ -82,19 +83,22 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     }
 
     override suspend fun launchApp(packageName: String, slot: String?, bounds: Box?, window: LaunchWindow, position: PopupPosition) =
-        withContext(Dispatchers.IO) {
+        opening {
             if (slot != null || bounds != null || window == LaunchWindow.POPUP) {
-                return@withContext ActionResult.fail("Apps on a hidden screen open fullscreen without slots or custom bounds.")
+                return@opening ActionResult.fail("Apps on a hidden screen open fullscreen without slots or custom bounds.")
             }
-            if (hiddenScreen.launchPackage(packageName)) ActionResult.ok("Opened $packageName on the hidden screen (display $displayId).")
+            if (hiddenScreen.launchPackage(packageName)) ActionResult.ok("Opened $packageName on the hidden screen (display $displayId)." + hiddenScreen.launchNote?.let { " $it" }.orEmpty())
             else ActionResult.fail(hiddenScreen.launchProblem ?: "Could not open $packageName on the hidden screen.")
         }
 
-    override fun launchWarning(packageName: String) = hiddenScreen.takeoverWarning(packageName)
-    override fun allowLaunch(packageName: String) = hiddenScreen.allowTakeover(packageName)
-
     override suspend fun openUri(uri: String) =
-        hiddenScreen.operationProblem()?.let(ActionResult::fail) ?: openDisplayUri(uri, "the hidden screen")
+        hiddenScreen.operationProblem()?.let(ActionResult::fail) ?: opening { openDisplayUri(uri, "the hidden screen") }
+
+    /** A launch can move the screen to another display with another size. */
+    private suspend fun opening(launch: suspend () -> ActionResult): ActionResult {
+        val display = displayId
+        return try { HiddenLaunch.run(launch) } finally { if (displayId != display) forgetScreenshot() }
+    }
 
     suspend fun showOnPhone(taskId: Int): ActionResult = perform("Opened the app on the phone for the user", null) { hiddenScreen.showOnPhone(taskId) }
 

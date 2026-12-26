@@ -4,8 +4,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 
 /**
- * Phone-sized displays the agent works on without showing them anywhere: no launcher, no taskbar, no window over the
- * phone. Each belongs to one agent ([HiddenScreen.owner]), so several agents can act at the same time. The Dextop glue
+ * Phone-sized displays apps run on without covering the phone: no launcher, no taskbar. Each belongs to one agent or
+ * was opened by the user ([HiddenScreen.owner]), so several can be used at the same time. The Dextop glue
  * implements it on the object registered as [DesktopHosts.current]; the library checks
  * `DesktopHosts.current as? HiddenScreenHost` and works without it.
  */
@@ -19,10 +19,13 @@ interface HiddenScreenHost {
      */
     suspend fun openHiddenScreen(owner: String): HiddenScreen
 
+    /** One more screen for the user, under a name no other screen has. */
+    suspend fun openUserScreen(): HiddenScreen = openHiddenScreen(nextUserOwner(hiddenScreens().map { it.owner }))
+
     /** Every open hidden screen, oldest first. */
     fun hiddenScreens(): List<HiddenScreen>
 
-    /** Closes every hidden screen (process start, Stop, privileged access lost). */
+    /** Closes the agents' hidden screens (Stop). Those the user opened stay. */
     suspend fun closeHiddenScreens()
 
     companion object {
@@ -30,6 +33,12 @@ interface HiddenScreenHost {
         const val MAX_SCREENS = 5
         /** [HiddenScreen.owner] of the main agent's screen. */
         const val MAIN_OWNER = "main"
+        private const val USER_PREFIX = "user-"
+        /** Whether the user opened this screen; only the user closes it. */
+        fun isUsers(owner: String): Boolean = owner.startsWith(USER_PREFIX)
+        /** An unused [HiddenScreen.owner] for one more screen of the user. */
+        fun nextUserOwner(taken: Collection<String>): String =
+            generateSequence(1) { it + 1 }.map { USER_PREFIX + it }.first { it !in taken }
     }
 }
 
@@ -48,11 +57,20 @@ interface HiddenScreen {
     val open: Boolean
     val runsWhileLocked: Boolean get() = false
     val launchProblem: String? get() = null
+    /** What to know about the last launch that worked, or null. */
+    val launchNote: String? get() = null
+    /** Whether the display is gone and its place is free; [open] is already false while it is closing. */
+    val removed: Boolean get() = !open
     fun operationProblem(): String? = if (open) null else "The hidden screen is closed."
 
     /** Latest frame, or null when the display has drawn none. The caller owns the bitmap. */
     suspend fun captureFrame(): Bitmap?
     suspend fun captureFrame(maxSide: Int): Bitmap? = captureFrame()
+    /** Grows with every frame the display draws: an unchanged value means an unchanged picture. */
+    val frameSerial: Long get() = 0
+
+    /** One step of the user's finger on the live picture of display [displayId] ([PlayerFit] actions), in its pixels. */
+    suspend fun userTouch(displayId: Int, action: Int, x: Float, y: Float): Boolean = false
 
     suspend fun tap(x: Float, y: Float): Boolean
     suspend fun longPress(x: Float, y: Float, durationMs: Long = 650): Boolean
@@ -67,13 +85,6 @@ interface HiddenScreen {
      * hidden screen, and opening it here would take it away from there.
      */
     fun launchRefusal(packageName: String): String?
-    /**
-     * What the user loses when [packageName] opens here, or null: the app waits in the background on the phone, allows
-     * one window only, and would close with this screen. Launching it is refused until [allowTakeover].
-     */
-    fun takeoverWarning(packageName: String): String? = null
-    /** The user agreed to [takeoverWarning] for the next launch of [packageName]. */
-    fun allowTakeover(packageName: String) = Unit
     fun launchPackage(packageName: String): Boolean
     fun launchIntent(intent: Intent): Boolean
 

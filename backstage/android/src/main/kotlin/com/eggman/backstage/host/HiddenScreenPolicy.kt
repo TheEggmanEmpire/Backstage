@@ -11,22 +11,47 @@ object HiddenScreenPolicy {
     /** With this flag, input here can never move the phone's focus. */
     fun quiet(flags: Int): Boolean = flags and QUIET != 0
     private const val PUBLIC = 1
+    private const val PRESENTATION = 1 shl 1
     private const val OWN_CONTENT_ONLY = 1 shl 3
     private const val SUPPORTS_TOUCH = 1 shl 6
+    private const val SYSTEM_DECORATIONS = 1 shl 9
     private const val TRUSTED = 1 shl 10
+    private const val TOUCH_FEEDBACK_DISABLED = 1 shl 13
+    private const val DEVICE_DISPLAY_GROUP = 1 shl 15
     private const val FOCUS = LockedModeStatus.OWN_FOCUS
     private const val QUIET = LockedModeStatus.STEAL_TOP_FOCUS_DISABLED
-    private const val UNLOCKED = LockedModeStatus.OWN_DISPLAY_GROUP or LockedModeStatus.ALWAYS_UNLOCKED
+    private const val OWN_GROUP = LockedModeStatus.OWN_DISPLAY_GROUP
+    private const val BASE = PUBLIC or OWN_CONTENT_ONLY or TRUSTED or DESTROY_CONTENT
 
-    fun flags(sdk: Int, allowLocked: Boolean): List<Int> = buildList {
-        val base = PUBLIC or OWN_CONTENT_ONLY or TRUSTED or DESTROY_CONTENT
+    /**
+     * Ways to build the display. Vendors differ in which one lets apps draw, so a launch that shows nothing moves on to
+     * the next kind, and the kind that worked is tried first from then on.
+     */
+    enum class Kind(internal val flags: Int) {
+        /** A power group of its own: independent of the phone's screen, but it must be woken and kept awake. */
+        OWN_POWER(OWN_GROUP or TOUCH_FEEDBACK_DISABLED),
+        /** Shares the phone's power state, like the desktop. */
+        SHARED_POWER(0),
+        /** [SHARED_POWER] with system decorations, for systems that only start apps on such a screen. */
+        DECORATED(SYSTEM_DECORATIONS),
+    }
+
+    data class Rung(val kind: Kind, val flags: Int)
+
+    fun ownPower(flags: Int): Boolean = flags and OWN_GROUP != 0
+
+    /** The displays to ask Android for, best first. [preferred] is the kind that is known to work on this phone. */
+    fun rungs(sdk: Int, allowLocked: Boolean, preferred: Kind? = null, except: Set<Kind> = emptySet()): List<Rung> = buildList {
         // Without a focus of its own the display would take the phone's focus and close the keyboard the user types on.
-        val focus = if (sdk >= MIN_SDK) listOf(FOCUS or QUIET, FOCUS) else emptyList()
-        for (extra in if (allowLocked && sdk >= 33) listOf(UNLOCKED, 0) else listOf(0)) {
-            for (bits in focus) {
-                add(base or extra or bits or SUPPORTS_TOUCH)
-                add(base or extra or bits)
-            }
+        if (sdk < MIN_SDK) return@buildList
+        for (kind in Kind.entries.sortedBy { it != preferred }) {
+            if (kind in except) continue
+            // Only the user's opt-in lets apps run on while the phone is locked.
+            val locks = if (allowLocked && kind == Kind.OWN_POWER) listOf(LockedModeStatus.ALWAYS_UNLOCKED, 0) else listOf(0)
+            val group = if (kind == Kind.OWN_POWER) DEVICE_DISPLAY_GROUP else 0
+            for (lock in locks) for (focus in listOf(FOCUS or QUIET, FOCUS))
+                for (extra in listOf(SUPPORTS_TOUCH or PRESENTATION or group, SUPPORTS_TOUCH, 0))
+                    add(Rung(kind, BASE or kind.flags or lock or focus or extra))
         }
     }
 
@@ -41,8 +66,12 @@ object HiddenScreenPolicy {
             (dpi * scale).roundToInt().coerceAtLeast(72))
     }
 
+    /**
+     * Why [packageName] cannot open on [destination], or null. An app in front on the phone opens in a second window,
+     * unless it allows a [singleTask] only.
+     */
     fun launchRefusal(
-        packageName: String, destination: Int, desktopId: Int?, screens: Map<Int, List<DesktopTask>?>,
+        packageName: String, destination: Int, desktopId: Int?, screens: Map<Int, List<DesktopTask>?>, singleTask: Boolean = true,
     ): String? {
         for ((id, tasks) in screens) {
             if (id == destination) continue
@@ -52,24 +81,41 @@ object HiddenScreenPolicy {
                 else -> "another hidden screen"
             }
             if (tasks == null) return "Cannot verify which apps are open on $where."
+            if (id == 0 && !singleTask) continue
             val task = tasks.firstOrNull { it.displayId == id && it.packageName == packageName && (id != 0 || it.visible || it.focused) }
             if (task != null) return "${task.name} is open on $where. Close it there before launching it on this hidden screen."
         }
         return null
     }
 
-    enum class Launch { PLAIN, OWN_TASK, TAKES_PHONE_TASK }
+    enum class Launch { PLAIN, OWN_TASK, BORROW }
 
     /**
      * How [packageName] can start [here]. An app that waits in the background on the phone gets a second task
-     * ([Launch.OWN_TASK]), so the phone's stays as it is. An app that allows a [singleTask] only would be moved off the
-     * phone and end with the hidden screen: [Launch.TAKES_PHONE_TASK] needs the user's yes.
+     * ([Launch.OWN_TASK]), so the phone's stays as it is. An app that allows a [singleTask] only is moved here and goes
+     * back to the phone when the hidden screen closes ([Launch.BORROW]).
      */
     fun launch(packageName: String, here: List<DesktopTask>, phone: List<DesktopTask>, singleTask: Boolean): Launch = when {
         here.any { it.packageName == packageName } || phone.none { it.packageName == packageName } -> Launch.PLAIN
-        singleTask -> Launch.TAKES_PHONE_TASK
+        singleTask -> Launch.BORROW
         else -> Launch.OWN_TASK
     }
+
+    /** `am start` for one display. [uri] carries data and extras; a plain app start needs none. */
+    fun startCommand(displayId: Int, component: String, flags: Int, action: String?, categories: Set<String>, uri: String?): Array<String> =
+        buildList {
+            addAll(listOf("am", "start", "--display", displayId.toString(), "--windowingMode", "1"))
+            if (uri == null) {
+                action?.let { addAll(listOf("-a", it)) }
+                categories.sorted().forEach { addAll(listOf("-c", it)) }
+                addAll(listOf("-f", "0x" + flags.toString(16)))
+            }
+            addAll(listOf("-n", component))
+            uri?.let(::add)
+        }.toTypedArray()
+
+    /** `am start` exits with 0 for some failures and only prints them. */
+    fun startFailed(ok: Boolean, output: String): Boolean = !ok || Regex("(?m)^(Error|Exception|Status: error)").containsMatchIn(output)
 
     /**
      * Whether a display may be removed although its tasks could not be ended one by one: nothing can list or end them

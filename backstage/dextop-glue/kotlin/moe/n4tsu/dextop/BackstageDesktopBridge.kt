@@ -133,6 +133,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
 
     override fun hiddenScreens(): List<HiddenScreen> = hidden?.hiddenScreens().orEmpty()
 
+    override suspend fun openUserScreen(): com.eggman.backstage.host.HiddenScreen =
+        checkNotNull(hidden) { "Hidden screens are unavailable." }.openUserScreen()
     override suspend fun closeHiddenScreens() { hidden?.closeHiddenScreens() }
 
     private val main by lazy { Handler(Looper.getMainLooper()) }

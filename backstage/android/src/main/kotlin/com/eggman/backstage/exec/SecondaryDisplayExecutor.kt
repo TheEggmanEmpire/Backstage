@@ -31,6 +31,7 @@ abstract class SecondaryDisplayExecutor(ownPackages: Set<String>) : A11yExecutor
     protected suspend fun enterText(element: UiElement?, text: String): ActionResult = TextInputSession.withSession { session ->
         withContext(Dispatchers.IO) {
             cursor(CursorEvent.Type(displayId, element?.centerX?.toFloat(), element?.centerY?.toFloat()))
+            element?.let(::elementGone)?.let { return@withContext ActionResult.fail(it) }
             val s = a11y()
             if (s != null && s.setText(element?.handle, displayId, text)) return@withContext ActionResult.ok("Entered text (verified)")
             session.failureHint?.let { return@withContext ActionResult.fail(it) }

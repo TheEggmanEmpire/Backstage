@@ -1,5 +1,6 @@
 package moe.n4tsu.dextop
 
+import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -32,7 +33,10 @@ import com.eggman.backstage.host.DesktopTyping
 import com.eggman.backstage.host.HiddenInputLane
 import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.HiddenScreenHost
+import com.eggman.backstage.host.HiddenLaunch
 import com.eggman.backstage.host.HiddenScreenPolicy
+import com.eggman.backstage.host.PlayerFit
+import com.eggman.backstage.host.PreviewHealth
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.util.UUID
@@ -77,7 +81,25 @@ internal class BackstageHiddenScreens(
     private val frameThread by lazy { HandlerThread("Backstage-hidden-frames").apply { start() } }
     private val frameHandler by lazy { Handler(frameThread.looper) }
     private val platform by lazy { HiddenDisplayPlatform() }
+    private val power = HiddenDisplayPower(host)
+    /** Replaced displays Android has not removed yet. */
+    private val retired = java.util.concurrent.CopyOnWriteArrayList<Backing>()
+    /** Every display this process created: none of them is a leftover of an earlier one. */
+    private val ownNames = ConcurrentHashMap.newKeySet<String>()
+    /** Names of user screens are never used twice, so nothing that still refers to a closed screen reaches a later one. */
+    private val usedOwners = mutableSetOf<String>()
+    private val memory by lazy { context.getSharedPreferences("hidden_screens", Context.MODE_PRIVATE) }
+
+    /** The kind of display that has shown an app on this system version, or null. */
+    private var provenKind: HiddenScreenPolicy.Kind?
+        get() = memory.getString(Build.FINGERPRINT, null)?.let { name -> HiddenScreenPolicy.Kind.entries.firstOrNull { it.name == name } }
+        set(value) = memory.edit().clear().apply { value?.let { putString(Build.FINGERPRINT, it.name) } }.apply()
     private val prefix = "${context.packageName}:Hidden:"
+    /**
+     * Windows seen on the phone while hidden screens are open. Android may move one to a hidden screen by itself, for
+     * example when an app there opens a link for another app: it is the user's and goes back.
+     */
+    private val phoneTasks = ConcurrentHashMap.newKeySet<Int>()
     private val ownPackages = setOf(context.packageName)
 
     /** Clears what an earlier process left, then watches the open screens; idle while there are none. */
@@ -91,15 +113,22 @@ internal class BackstageHiddenScreens(
                     recover = !lifecycle.withLock { clearOrphans() }
                 }
                 val lockedAllowed = runCatching(runWhileLocked).getOrDefault(false)
-                active.values.map { screen ->
-                    async {
+                if (hasAccess && active.isNotEmpty()) rawTasks(Display.DEFAULT_DISPLAY)?.forEach { phoneTasks += it.taskId }
+                for (screen in active.values) {
+                    // A screen that is busy closing or launching never holds up the others.
+                    if (screen.upkeep?.isActive == true) continue
+                    screen.upkeep = scope.launch {
                         if (!hasAccess || !screen.valid() || screen.closing || (screen.runsWhileLocked && !lockedAllowed))
                             screen.close()
-                        else if (screen.runsWhileLocked) screen.keepAwake()
+                        else {
+                            screen.findLoans()
+                            screen.keepAwake()
+                        }
                     }
-                }.awaitAll()
+                }
+                for (old in retired) if (release(old)) retired.remove(old)
                 when {
-                    active.isNotEmpty() -> delay(1_000)
+                    active.isNotEmpty() || retired.isNotEmpty() -> delay(1_000)
                     recover -> withTimeoutOrNull(if (hasAccess) 5_000L else 30_000L) { opened.receive() }
                     else -> opened.receive()
                 }
@@ -122,69 +151,102 @@ internal class BackstageHiddenScreens(
         // An open screen is handed out at once: work on it never waits for another display being created.
         active[owner]?.takeIf { it.operationProblem() == null } ?: createHiddenScreen(owner)
 
-    @Suppress("DEPRECATION")
-    private suspend fun createHiddenScreen(owner: String): HiddenScreen = withContext(Dispatchers.IO) {
+    override suspend fun openUserScreen(): HiddenScreen = createHiddenScreen(null)
+
+    /** [requested] names the owner; null creates one more screen of the user under a free name. */
+    private suspend fun createHiddenScreen(requested: String?): HiddenScreen = withContext(Dispatchers.IO) {
         lifecycle.withLock {
             hiddenScreenProblem()?.let(::error)
+            val owner = requested ?: HiddenScreenHost.nextUserOwner(usedOwners).also { usedOwners += it }
             active[owner]?.let {
                 it.operationProblem()?.let(::error)
                 return@withLock it
             }
-            check(active.size < HiddenScreenHost.MAX_SCREENS) { "All hidden screens are in use." }
-            val metrics = DisplayMetrics()
-            checkNotNull(displays.getDisplay(Display.DEFAULT_DISPLAY)) { "The phone display is unavailable." }.getRealMetrics(metrics)
-            val geometry = HiddenScreenPolicy.geometry(-1, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
-            val name = prefix + UUID.randomUUID()
-            val service = checkNotNull(host.systemService("display", HiddenDisplayPlatform.INTERFACE)) {
-                "The privileged display service is unavailable."
+            check(active.size < HiddenScreenHost.MAX_SCREENS) { "All ${HiddenScreenHost.MAX_SCREENS} hidden screens are in use. Close one first." }
+            Screen(owner, createDisplay(emptySet())).also { screen ->
+                active[owner] = screen
+                opened.trySend(Unit)
+                screen.keepAwake(force = true)
             }
-            val sink = HiddenFrameSink(geometry.width, geometry.height, frameHandler)
-            try {
-                for (flags in HiddenScreenPolicy.flags(Build.VERSION.SDK_INT, runWhileLocked())) {
-                    val handle = runCatching { platform.open(service, name, sink.surface, geometry, flags) }
-                        .onFailure { Log.w(TAG, "Hidden display flags 0x${flags.toString(16)} refused", it) }
-                        .getOrNull() ?: continue
-                    var display = displays.getDisplay(handle.id)
-                    repeat(25) {
-                        if (display == null) {
-                            SystemClock.sleep(20)
-                            display = displays.getDisplay(handle.id)
-                        }
+        }
+    }
+
+    /** One created display with the surface it draws on. */
+    private class Backing(
+        val name: String,
+        val geometry: DesktopHost.Geometry,
+        val kind: HiddenScreenPolicy.Kind,
+        val flags: Int,
+        val handle: HiddenDisplayPlatform.Handle,
+        val sink: HiddenFrameSink,
+    ) {
+        val runsWhileLocked = BackstageDisplayFlags.runsWhileLocked(flags)
+        val quiet = HiddenScreenPolicy.quiet(flags)
+        val ownPower = HiddenScreenPolicy.ownPower(flags)
+        /** Switched off while its apps must not run. */
+        @Volatile var off = false
+    }
+
+    /** Removes [backing]'s display with its apps; its surface goes only after the display. */
+    private fun release(backing: Backing): Boolean {
+        fun gone() = displays.getDisplay(backing.geometry.displayId)?.name != backing.name
+        if (!gone() && !(privileged() && backing.handle.release()) && !backing.handle.releaseDirectly()) return false
+        repeat(10) { if (!gone()) SystemClock.sleep(50) }
+        return gone().also { if (it) backing.sink.close() }
+    }
+
+    /** Creates the first display Android accepts, leaving out the kinds in [except]. */
+    @Suppress("DEPRECATION")
+    private fun createDisplay(except: Set<HiddenScreenPolicy.Kind>): Backing {
+        val metrics = DisplayMetrics()
+        checkNotNull(displays.getDisplay(Display.DEFAULT_DISPLAY)) { "The phone display is unavailable." }.getRealMetrics(metrics)
+        val geometry = HiddenScreenPolicy.geometry(-1, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        val name = prefix + UUID.randomUUID()
+        val service = checkNotNull(host.systemService("display", HiddenDisplayPlatform.INTERFACE)) {
+            "The privileged display service is unavailable."
+        }
+        val sink = HiddenFrameSink(geometry.width, geometry.height, frameHandler)
+        ownNames += name
+        try {
+            for ((kind, flags) in HiddenScreenPolicy.rungs(Build.VERSION.SDK_INT, runWhileLocked(), provenKind, except)) {
+                val handle = runCatching { platform.open(service, name, sink.surface, geometry, flags) }
+                    .onFailure { Log.w(TAG, "Hidden display flags 0x${flags.toString(16)} refused", it) }
+                    .getOrNull() ?: continue
+                var display = displays.getDisplay(handle.id)
+                repeat(25) {
+                    if (display == null) {
+                        SystemClock.sleep(20)
+                        display = displays.getDisplay(handle.id)
                     }
-                    val publishedDisplay = display
-                    val actualFlags = display?.flags ?: 0
-                    val effective = BackstageDisplayFlags.effective(flags, actualFlags)
-                    val unlocked = BackstageDisplayFlags.runsWhileLocked(effective)
-                    val supported = publishedDisplay != null && publishedDisplay.name == name &&
-                        actualFlags and (BackstageDisplayFlags.DISPLAY_TRUSTED or Display.FLAG_PRIVATE) ==
-                            BackstageDisplayFlags.DISPLAY_TRUSTED &&
-                        effective == flags && runCatching { platform.destroysContent(publishedDisplay) }.getOrDefault(false) &&
-                        (!phoneLocked() || unlocked)
-                    if (!supported) {
-                        check(handle.release()) { "The platform failed to release a refused hidden display." }
-                        continue
-                    }
-                    if (!platform.hideIme(host, handle.id)) Log.w(TAG, "Hidden display ${handle.id}: the platform kept its keyboard policy")
-                    return@withLock Screen(owner, name, geometry.copy(displayId = handle.id), unlocked, HiddenScreenPolicy.quiet(effective), handle, sink)
-                        .also { screen ->
-                            active[owner] = screen
-                            opened.trySend(Unit)
-                            if (unlocked) screen.keepAwake()
-                        }
                 }
-                error(if (phoneLocked()) "This device could not keep a hidden screen running while locked."
-                      else "The platform refused to create a trusted hidden screen that safely removes its apps.")
-            } catch (failure: Exception) {
-                sink.close()
-                throw failure
+                val published = display
+                val actualFlags = published?.flags ?: 0
+                val effective = BackstageDisplayFlags.effective(flags, actualFlags)
+                val supported = published != null && published.name == name &&
+                    actualFlags and (BackstageDisplayFlags.DISPLAY_TRUSTED or Display.FLAG_PRIVATE) ==
+                        BackstageDisplayFlags.DISPLAY_TRUSTED &&
+                    effective == flags && runCatching { platform.destroysContent(published) }.getOrDefault(false) &&
+                    (!phoneLocked() || BackstageDisplayFlags.runsWhileLocked(effective))
+                if (!supported) {
+                    check(handle.release()) { "The platform failed to release a refused hidden display." }
+                    continue
+                }
+                if (!platform.hideIme(host, handle.id)) Log.w(TAG, "Hidden display ${handle.id}: the platform kept its keyboard policy")
+                Log.i(TAG, "Hidden display ${handle.id} created: $kind 0x${flags.toString(16)}")
+                return Backing(name, geometry.copy(displayId = handle.id), kind, effective, handle, sink)
             }
+            error(if (phoneLocked()) "This device could not keep a hidden screen running while locked."
+                  else "The platform refused to create a trusted hidden screen that safely removes its apps.")
+        } catch (failure: Exception) {
+            sink.close()
+            throw failure
         }
     }
 
     override fun hiddenScreens(): List<HiddenScreen> = active.values.sortedBy { it.displayId }.filter { it.open }
 
     override suspend fun closeHiddenScreens() {
-        val screens = lifecycle.withLock { active.values.toList() }
+        val screens = lifecycle.withLock { active.values.filterNot { HiddenScreenHost.isUsers(it.owner) } }
         coroutineScope { screens.map { async { it.close() } }.awaitAll() }
     }
 
@@ -194,7 +256,7 @@ internal class BackstageHiddenScreens(
     private fun clearOrphans(): Boolean {
         var cleared = true
         for (display in displays.displays.filter { it.displayId > 0 && it.name.startsWith(prefix) }) {
-            if (active.values.any { it.displayId == display.displayId }) continue
+            if (display.name in ownNames) continue
             // The original owner callback is process-bound. Android releases its display on binder death.
             val tasks = rawTasks(display.displayId)
             if (tasks == null || tasks.isNotEmpty()) cleared = false
@@ -203,45 +265,110 @@ internal class BackstageHiddenScreens(
         return cleared
     }
 
-    private inner class Screen(
-        override val owner: String,
-        private val name: String,
-        geometry: DesktopHost.Geometry,
-        override val runsWhileLocked: Boolean,
-        private val quiet: Boolean,
-        private val handle: HiddenDisplayPlatform.Handle,
-        private val sink: HiddenFrameSink,
-    ) : HiddenScreen {
-        override val displayId = geometry.displayId
-        override val width = geometry.width
-        override val height = geometry.height
-        override val densityDpi = geometry.densityDpi
+    private inner class Screen(override val owner: String, first: Backing) : HiddenScreen {
+        /** Replaced when the first launch shows that this kind of display draws nothing here. */
+        @Volatile private var backing = first
+        override val displayId get() = backing.geometry.displayId
+        override val width get() = backing.geometry.width
+        override val height get() = backing.geometry.height
+        override val densityDpi get() = backing.geometry.densityDpi
+        override val runsWhileLocked get() = backing.runsWhileLocked
+        override val frameSerial get() = backing.sink.serial
+        private val quiet get() = backing.quiet
         private val lane = HiddenInputLane()
         private val taskLock = Any()
+        private val awakeLock = Any()
         private var awake: AutoCloseable? = null
-        private var nextWake = 0L
+        private var nextHold = 0L
+        private var nextPoke = 0L
+        /** Apps that came here from the phone; they go back when this screen closes. */
+        private val borrowed = ConcurrentHashMap.newKeySet<Int>()
+        /** An app that also has a window on the phone was started, and nobody has looked yet which of them is here. */
+        @Volatile private var unresolved = false
 
-        fun keepAwake() = synchronized(taskLock) {
-            if (!open || !runsWhileLocked || !runWhileLocked()) return@synchronized
+        /**
+         * A display with its own power group falls asleep by itself, and Android neither starts nor draws apps on a
+         * sleeping display. It is woken here and held awake while the phone is in use, or while the user lets it run on
+         * a locked phone. [force] wakes it although it reports to be on. False when apps cannot run here now.
+         */
+        fun keepAwake(force: Boolean = false): Boolean = synchronized(awakeLock) {
+            val target = backing
+            val id = target.geometry.displayId
+            if (!open) return false
+            if (phoneLocked() && !(target.runsWhileLocked && runWhileLocked())) {
+                suspendDisplay()
+                return false
+            }
+            if (target.off) target.off = !target.handle.show(true, target.sink.surface)
+            if (!target.ownPower) return !target.off
+            // A display can report to be on while Android still treats it as asleep.
+            fun asleep() = displays.getDisplay(id)?.state != Display.STATE_ON || power.interactive(id) == false
             val now = SystemClock.uptimeMillis()
-            if (now < nextWake) return@synchronized
-            val next = (host as? DesktopHostExtras)?.holdDesktopAwake(displayId, 90_000L)
+            val asleep = asleep()
+            if (force || asleep) power.wake(id)
+            if (force || asleep || now >= nextPoke) {
+                power.stayAwake(id)
+                nextPoke = now + 5_000
+            }
+            // Acquiring the lock wakes the display too, on versions without a wake call for one display.
+            if (asleep || now >= nextHold) holdAwake(id, now)
+            if (!asleep) return true
+            var waited = 0
+            while (waited < 20 && asleep()) { SystemClock.sleep(50); waited++ }
+            // Android still drops app starts right after the display has woken.
+            if (force) SystemClock.sleep(WAKE_SETTLE_MS)
+            !asleep()
+        }
+
+        private fun holdAwake(id: Int, now: Long) {
+            val extras = host as? DesktopHostExtras
+            runCatching { extras?.ensureDesktopWakePermission() }
+            val next = extras?.holdDesktopAwake(id, 90_000L)
             if (next != null) {
                 awake?.close()
                 awake = next
             }
-            nextWake = now + if (next != null) 60_000 else 10_000
+            nextHold = now + if (next != null) 60_000 else 10_000
         }
+
+        /** Call with [awakeLock] held. */
+        private fun letSleep() {
+            awake?.close()
+            awake = null
+            nextHold = 0L
+            nextPoke = 0L
+        }
+
+        /**
+         * Stops everything on this display while it must not run. Releasing the hold is not enough: an app can keep a
+         * display awake by itself. The display is switched off, which needs no privileged access; a power group that it
+         * shares with the phone is never put to sleep. Call with [awakeLock] held.
+         */
+        private fun suspendDisplay() {
+            letSleep()
+            val target = backing
+            val id = target.geometry.displayId
+            if (!valid()) return
+            if (!target.off) target.off = target.handle.show(false, target.sink.surface)
+            if (target.ownPower && displays.getDisplay(id)?.state == Display.STATE_ON) power.sleep(id)
+        }
+
+        /** The watchdog's current work on this screen. */
+        @Volatile var upkeep: kotlinx.coroutines.Job? = null
+        override val removed: Boolean get() = active[owner] !== this
         private var failedCloses = 0
         @Volatile var closing = false
             private set
         @Volatile override var launchProblem: String? = null
             private set
+        @Volatile override var launchNote: String? = null
+            private set
 
-        fun valid() = displayId > 0 && displays.getDisplay(displayId)?.name == name
+        fun valid() = backing.let { it.geometry.displayId > 0 && displays.getDisplay(it.geometry.displayId)?.name == it.name }
         override val open: Boolean get() = !closing && valid()
 
         override fun operationProblem(): String? = when {
+            HiddenLaunch.cancelled -> "The task was stopped."
             !open -> "The hidden screen is closed."
             !privileged() -> "Privileged access was lost."
             phoneLocked() && !(runsWhileLocked && runWhileLocked()) ->
@@ -255,7 +382,7 @@ internal class BackstageHiddenScreens(
             var frame: Bitmap? = null
             try {
                 withContext(Dispatchers.IO) {
-                    if (operationProblem() == null) frame = sink.frame(maxSide)
+                    if (operationProblem() == null) frame = backing.sink.frame(maxSide)
                 }
                 return frame
             } catch (e: CancellationException) {
@@ -265,11 +392,38 @@ internal class BackstageHiddenScreens(
         }
 
         private suspend fun input(block: suspend () -> Boolean): Boolean = withContext(Dispatchers.IO) {
-            lane.run { operationProblem() == null && block() }
+            lane.run {
+                operationProblem() == null && keepAwake() && block()
+            }
         }
 
-        private fun send(event: InputEvent): Boolean = inject(event, displayId) {
-            displayId > 0 && active[owner] === this && valid() && privileged() && host.geometry()?.displayId != displayId
+        @Volatile private var fingerDown = 0L
+
+        override suspend fun userTouch(displayId: Int, action: Int, x: Float, y: Float): Boolean = input {
+            // The picture that was touched may belong to a display that has been replaced meanwhile.
+            if (displayId != this.displayId) return@input false
+            val point = DesktopInputMath.clampPoint(x, y, width, height) ?: return@input false
+            val event = when (action) {
+                PlayerFit.DOWN -> MotionEvent.ACTION_DOWN.also { fingerDown = SystemClock.uptimeMillis() }
+                PlayerFit.MOVE -> MotionEvent.ACTION_MOVE
+                PlayerFit.UP -> MotionEvent.ACTION_UP
+                else -> MotionEvent.ACTION_CANCEL
+            }
+            if (fingerDown == 0L) return@input false
+            val sent = BackstageDesktopBridge.touchEvent(fingerDown, SystemClock.uptimeMillis(), event, point.first, point.second) {
+                send(it, displayId)
+            }
+            if (event == MotionEvent.ACTION_UP || event == MotionEvent.ACTION_CANCEL) {
+                fingerDown = 0L
+                if (!quiet) returnFocus()
+            }
+            sent
+        }
+
+        private fun send(event: InputEvent): Boolean = send(event, displayId)
+
+        private fun send(event: InputEvent, target: Int): Boolean = inject(event, target) {
+            target > 0 && target == displayId && active[owner] === this && valid() && privileged() && host.geometry()?.displayId != target
         }
 
         override suspend fun tap(x: Float, y: Float) = gesture(x, y, x, y, 40L, false)
@@ -342,14 +496,16 @@ internal class BackstageHiddenScreens(
             return ok
         }
 
-        override fun launchRefusal(packageName: String): String? {
+        override fun launchRefusal(packageName: String): String? = refusal(packageName,
+            context.packageManager.getLaunchIntentForPackage(packageName)?.component?.let(::singleTask) ?: false)
+
+        private fun refusal(packageName: String, singleTask: Boolean): String? {
             operationProblem()?.let { return it }
             val desktop = host.geometry()?.displayId
             val ids = (listOfNotNull(Display.DEFAULT_DISPLAY, desktop) +
                 active.values.filter { it.valid() }.map { it.displayId }).distinct().filter { it != displayId }
-            return HiddenScreenPolicy.launchRefusal(packageName, displayId, desktop, ids.associateWith { id ->
-                rawTasks(id)?.map(taskView)
-            })
+            return HiddenScreenPolicy.launchRefusal(packageName, displayId, desktop,
+                ids.associateWith { id -> rawTasks(id)?.map(taskView) }, singleTask)
         }
 
         override fun launchPackage(packageName: String): Boolean {
@@ -360,6 +516,7 @@ internal class BackstageHiddenScreens(
 
         override fun launchIntent(intent: Intent): Boolean = synchronized(taskLock) {
             launchProblem = null
+            launchNote = null
             operationProblem()?.let { return failLaunch(it) }
             val safe = BackstageDesktopBridge.sanitizeLaunchIntent(intent, context.packageName)
                 ?: return failLaunch("This app cannot be launched on a hidden screen.")
@@ -371,73 +528,253 @@ internal class BackstageHiddenScreens(
                 return failLaunch("The hidden screen has no launcher. Open the app directly.")
             if (!launches.add(component.packageName)) return failLaunch("This app is already being opened on another hidden screen.")
             try {
-                launchRefusal(component.packageName)?.let { return failLaunch(it) }
-                val phoneBefore = rawTasks(Display.DEFAULT_DISPLAY) ?: return failLaunch(UNKNOWN_TASKS)
-                val here = rawTasks(displayId) ?: return failLaunch(UNKNOWN_TASKS)
-                val agreed = takeovers.remove(component.packageName)
-                val launch = HiddenScreenPolicy.launch(component.packageName, here.map(taskView), phoneBefore.map(taskView), singleTask(component))
-                if (launch == HiddenScreenPolicy.Launch.TAKES_PHONE_TASK && !agreed)
-                    return failLaunch(takeoverText(component.packageName) + " Ask with launch_app first.")
-                val phoneIds = if (agreed) emptySet() else phoneBefore.mapTo(mutableSetOf()) { it.taskId }
+                refusal(component.packageName, singleTask(component))?.let { return failLaunch(it) }
                 safe.component = component
                 safe.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (launch == HiddenScreenPolicy.Launch.OWN_TASK) safe.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-                val command = arrayOf("am", "start", "--display", displayId.toString(), "--windowingMode", "1",
-                    "-n", component.flattenToShortString(), safe.toUri(Intent.URI_INTENT_SCHEME))
-                val result = runCatching {
-                    kotlinx.coroutines.runBlocking { host.shell(*command, timeoutMs = 4_000) }
-                }.getOrNull()
-                var movedBack = false
-                for (attempt in 0 until LAUNCH_CHECKS) {
-                    if (rawTasks(displayId)?.any { it.packageName == component.packageName && (it.visible || it.focused) } == true) {
-                        if (!quiet) returnFocus()
-                        return true
-                    }
-                    // Only a task this launch created may be moved or closed: the user can open the same app meanwhile.
-                    val phone = rawTasks(Display.DEFAULT_DISPLAY)?.firstOrNull {
-                        it.packageName == component.packageName && it.taskId !in phoneIds && (it.visible || it.focused)
-                    }
-                    if (phone != null && !movedBack) {
-                        movedBack = true
-                        if (!taskBridge.moveTaskToDisplay(phone, displayId)) return failOnPhone(phone, agreed)
-                    } else if (phone != null && attempt == LAUNCH_CHECKS - 1) return failOnPhone(phone, agreed)
-                    if ((phone == null && result?.ok != true) || operationProblem() != null) break
-                    SystemClock.sleep(100)
-                }
-                failLaunch("Android did not confirm the app opened on the hidden screen.")
+                return openHere(safe, component)
             } finally {
                 launches.remove(component.packageName)
             }
         }
 
-        /** Clears a stray window this launch left on the phone; a task the user already had is never closed. */
-        private fun failOnPhone(task: moe.n4tsu.dextop.plasma.TaskSnapshot, usersTask: Boolean): Boolean {
-            if (!usersTask) runCatching { taskBridge.close(task) }
-            returnFocus()
-            return failLaunch(LANDED_ON_PHONE)
+        /** Starts the app, moving on to other kinds of display while none has shown a picture yet. */
+        private fun openHere(safe: Intent, component: android.content.ComponentName): Boolean {
+            val tried = mutableSetOf<HiddenScreenPolicy.Kind>()
+            val details = mutableListOf<String>()
+            // Only a screen that held nothing before this launch is ever rebuilt.
+            val empty = rawTasks(displayId)?.none { it.activityType != ACTIVITY_TYPE_HOME } == true
+            while (true) {
+                val result = start(safe, component)
+                tried += backing.kind
+                val picture = if (result.opened) picture(result) else Picture.NONE
+                details += result.detail + if (result.opened) ", picture $picture" else ""
+                val stopped = operationProblem()
+                when {
+                    picture == Picture.SHOWN -> provenKind = backing.kind
+                    result.problem != null -> return failLaunch(result.problem)
+                    stopped != null -> return failLaunch(stopped)
+                    // Protected apps stay black on every display: on a kind that is known to work that is no fault.
+                    // A link that arrived is not sent again.
+                    picture == Picture.BLACK && (provenKind == backing.kind || !plain(safe)) -> Unit
+                    empty && tried.size < HiddenScreenPolicy.Kind.entries.size -> {
+                        val lent = noteLoans()
+                        if (returnBorrowed()) {
+                            if (replaceDisplay(tried)) continue
+                            if (lent) return failLaunch("$NOT_OPENED Details: ${details.joinToString(" | ")}")
+                        }
+                        if (picture == Picture.NONE) return failLaunch("$NOT_OPENED Details: ${details.joinToString(" | ")}")
+                    }
+                    picture == Picture.NONE -> return failLaunch("$NOT_OPENED Details: ${details.joinToString(" | ")}")
+                }
+                noteLoans()
+                launchNote = BLACK_NOTE.takeIf { picture == Picture.BLACK }
+                if (!quiet) returnFocus()
+                return true
+            }
         }
 
-        private val takeovers = ConcurrentHashMap.newKeySet<String>()
+        private fun plain(intent: Intent) = intent.data == null && intent.type == null && intent.extras?.isEmpty != false
+
+        /** False when the windows here cannot be listed. */
+        fun findLoans(): Boolean {
+            val tasks = rawTasks(displayId) ?: return false
+            tasks.forEach { if (it.taskId in phoneTasks) borrowed += it.taskId }
+            return true
+        }
+
+        /** Registers windows of the phone that are on this display as loans; true when there are, or could be, any. */
+        private fun noteLoans(): Boolean {
+            if (findLoans()) unresolved = false
+            return borrowed.isNotEmpty() || unresolved
+        }
+
+        private inner class Started(val opened: Boolean, val problem: String? = null, val detail: String = "",
+            /** Frames drawn before the launch, and whether the app was already in front here. */
+            val framesBefore: Long = 0, val wasHere: Boolean = false)
+
+        /** Starts [component] on this display and waits until its task is here. */
+        private fun start(intent: Intent, component: android.content.ComponentName): Started {
+            fun stopped() = operationProblem()?.let { Started(false, it) }
+            val awakeNow = keepAwake(force = true)
+            stopped()?.let { return it }
+            if (!awakeNow) return Started(false, detail = "${backing.kind} display $displayId stays asleep")
+            val name = component.packageName
+            val framesBefore = frameSerial
+            val phoneBefore = rawTasks(Display.DEFAULT_DISPLAY) ?: return Started(false, UNKNOWN_TASKS)
+            val hereBefore = rawTasks(displayId) ?: return Started(false, UNKNOWN_TASKS)
+            val inFront = hereBefore.any { it.packageName == name && (it.visible || it.focused) }
+            val hereIds = hereBefore.mapTo(mutableSetOf()) { it.taskId }
+            val phoneIds = phoneBefore.mapTo(mutableSetOf()) { it.taskId }
+            phoneTasks += phoneIds
+            val background = phoneBefore.filter { it.packageName == name && !it.visible && !it.focused }
+            val waiting = background.firstOrNull { it.component == component } ?: background.firstOrNull()
+            if (phoneBefore.any { it.packageName == name }) unresolved = true
+            val mode = HiddenScreenPolicy.launch(name, hereBefore.map(taskView), phoneBefore.map(taskView), singleTask(component))
+            val plain = plain(intent)
+            var output = ""
+            var confirmed = false
+            // A picture from before the launch proves nothing about a link unless Android confirmed the start.
+            fun opened(how: String) = Started(true, detail = how, framesBefore = framesBefore, wasHere = inFront && (plain || confirmed))
+            fun failed(what: String) = Started(false, detail = "${backing.kind} display $displayId state " +
+                "${displays.getDisplay(displayId)?.state} flags 0x${backing.flags.toString(16)} frames $frameSerial, $what, " +
+                "interactive ${power.interactive(displayId)}, start: " + output.replace('\n', ' ').take(240).ifBlank { "no output" })
+            fun added() = rawTasks(displayId).orEmpty().filter { it.taskId !in hereIds && it.activityType != ACTIVITY_TYPE_HOME }
+            fun command(ownTask: Boolean): Boolean {
+                if (operationProblem() != null) return false
+                val request = Intent(intent)
+                if (ownTask) request.addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+                val argv = HiddenScreenPolicy.startCommand(displayId, component.flattenToShortString(), request.flags,
+                    request.action, request.categories.orEmpty(), if (plain) null else request.toUri(Intent.URI_INTENT_SCHEME))
+                val shell = runCatching { kotlinx.coroutines.runBlocking { host.shell(*argv, timeoutMs = 6_000) } }
+                output = shell.fold({ (it.output + "\n" + it.error).trim() }, { it.message.orEmpty() })
+                return (!HiddenScreenPolicy.startFailed(shell.getOrNull()?.ok == true, output)).also { if (it) confirmed = true }
+            }
+            var direct = false
+            fun startDirectly(): Boolean {
+                if (direct || operationProblem() != null) return false
+                direct = true
+                val request = Intent(intent).apply { if (mode == HiddenScreenPolicy.Launch.OWN_TASK) addFlags(Intent.FLAG_ACTIVITY_MULTIPLE_TASK) }
+                return runCatching {
+                    context.startActivity(request, ActivityOptions.makeBasic().setLaunchDisplayId(displayId).toBundle())
+                }.onFailure { Log.w(TAG, "Direct start on display $displayId failed", it) }.isSuccess
+            }
+            fun stillWaiting() = waiting != null && rawTasks(Display.DEFAULT_DISPLAY).orEmpty()
+                .any { it.taskId == waiting.taskId && !it.visible && !it.focused }
+            /** Moves the app that waits on the phone here. */
+            fun borrow() = waiting != null && operationProblem() == null && bring(waiting)
+
+            if (mode == HiddenScreenPolicy.Launch.BORROW && stillWaiting()) {
+                if (borrow()) {
+                    if (plain || command(ownTask = false) || startDirectly()) return opened("moved from the phone")
+                    stopped()?.let { return it }
+                    return failed("the app was moved here but refused the link")
+                }
+                stopped()?.let { return it }
+                // A second start could make Android move the phone's window itself.
+                return Started(false, NOT_MOVED)
+            }
+            if (!command(ownTask = mode == HiddenScreenPolicy.Launch.OWN_TASK) && !startDirectly()) {
+                stopped()?.let { return it }
+                return failed("both ways to start it were refused")
+            }
+            // Some apps open a start page that hands over to the window waiting on the phone and closes itself.
+            val mayHandOver = waiting != null && !inFront
+            var shownSince = 0L
+            var movedStray = false
+            for (attempt in 0 until LAUNCH_CHECKS) {
+                stopped()?.let { return it }
+                val tasks = rawTasks(displayId).orEmpty().filter { it.packageName == name }
+                val now = SystemClock.uptimeMillis()
+                if (tasks.any { it.visible || it.focused }) {
+                    if (shownSince == 0L) shownSince = now
+                    if (!mayHandOver || now - shownSince >= HAND_OVER_MS) return opened("started")
+                    SystemClock.sleep(100)
+                    continue
+                }
+                shownSince = 0L
+                val phone = rawTasks(Display.DEFAULT_DISPLAY).orEmpty()
+                val stray = phone.firstOrNull { it.packageName == name && it.taskId !in phoneIds }
+                val pulled = waiting != null && phone.any { it.taskId == waiting.taskId && (it.visible || it.focused) }
+                when {
+                    // It may be the user's own: it is moved as a loan and goes back, and is never closed.
+                    stray != null && !movedStray -> { movedStray = true; bring(stray) }
+                    stray != null && attempt == LAUNCH_CHECKS - 1 -> return Started(false, LANDED_ON_PHONE)
+                    // The start page has already passed a link on to that window.
+                    pulled -> return if (borrow()) opened("moved from the phone")
+                        else Started(false, stopped()?.problem ?: LANDED_ON_PHONE).also { returnFocus() }
+                }
+                if (attempt == LAUNCH_CHECKS / 3) {
+                    if (tasks.isEmpty() && stray == null && added().isEmpty()) startDirectly()
+                    else tasks.firstOrNull()?.let { keepAwake(force = true); taskBridge.focus(it) }
+                }
+                SystemClock.sleep(100)
+            }
+            stopped()?.let { return it }
+            val present = rawTasks(displayId).orEmpty().any { it.packageName == name }
+            // Some systems never report tasks on such a display as visible: the picture decides.
+            if (present && frameSerial > framesBefore) return opened("started")
+            // An app may open through another package. On an occupied screen such a window can be somebody else's.
+            if (!present && hereBefore.none { it.visible || it.focused } && added().any { it.visible || it.focused }) return opened("started")
+            return failed("app window ${if (present) "present but not shown" else "missing"}")
+        }
+
+        /** Moves [task] from the phone to this display on loan ([borrowed]). */
+        private fun bring(task: moe.n4tsu.dextop.plasma.TaskSnapshot): Boolean {
+            borrowed += task.taskId
+            if (!taskBridge.moveTaskToDisplay(task, displayId)) {
+                borrowed -= task.taskId
+                return false
+            }
+            repeat(20) {
+                rawTasks(displayId)?.firstOrNull { it.taskId == task.taskId }?.let { moved ->
+                    if (moved.windowingMode != TaskBridge.WINDOWING_MODE_FULLSCREEN)
+                        taskBridge.setWindowingMode(moved, TaskBridge.WINDOWING_MODE_FULLSCREEN)
+                    if (!moved.focused) taskBridge.focus(moved)
+                    return true
+                }
+                SystemClock.sleep(100)
+            }
+            return false
+        }
+
+        /** What the display shows a few seconds after a launch. Only a frame drawn since the launch counts. */
+        private fun picture(started: Started): Picture {
+            var fresh = false
+            repeat(DRAW_CHECKS) {
+                val frame = backing.sink.frame(320)
+                fresh = fresh || frame != null && (started.wasHere || backing.sink.readable > started.framesBefore)
+                val shown = try { fresh && frame != null && !PreviewHealth.blank(frame) } finally { frame?.recycle() }
+                // The picture counts only while an app is still here to draw it.
+                if (shown && occupied()) return Picture.SHOWN
+                if (operationProblem() != null) return Picture.NONE
+                SystemClock.sleep(100)
+            }
+            return if (fresh && occupied()) Picture.BLACK else Picture.NONE
+        }
+
+        private fun occupied() = rawTasks(displayId)?.any { it.activityType != ACTIVITY_TYPE_HOME } != false
+
+        /** Puts another kind of display in place of one that shows nothing; false when there is no other kind. */
+        private fun replaceDisplay(tried: Set<HiddenScreenPolicy.Kind>): Boolean {
+            if (operationProblem() != null) return false
+            val next = runCatching { createDisplay(tried) }
+                .onFailure { Log.w(TAG, "No other kind of hidden display", it) }.getOrNull() ?: return false
+            val old = synchronized(awakeLock) {
+                letSleep()
+                fingerDown = 0L
+                backing.also { backing = next }
+            }
+            Log.w(TAG, "Hidden display ${old.geometry.displayId} (${old.kind}) shows nothing; using ${next.kind}")
+            if (!release(old)) {
+                retired += old
+                opened.trySend(Unit)
+            }
+            return true
+        }
+
+        /** Moves borrowed apps back to the phone, behind what the user has in front. False while one is still here. */
+        private fun returnBorrowed(): Boolean {
+            if (!privileged()) return borrowed.isEmpty() && !unresolved || !valid()
+            if (!noteLoans()) return true
+            if (unresolved) return false
+            val phone = rawTasks(Display.DEFAULT_DISPLAY) ?: return false
+            val front = phone.firstOrNull { it.focused } ?: phone.firstOrNull { it.visible }
+            val here = rawTasks(displayId) ?: return false
+            for (task in here.filter { it.taskId in borrowed }) taskBridge.moveTaskToDisplay(task, Display.DEFAULT_DISPLAY)
+            for (attempt in 0 until 10) {
+                front?.let(taskBridge::focus)
+                val left = rawTasks(displayId)?.mapTo(mutableSetOf()) { it.taskId } ?: return false
+                borrowed.retainAll(left)
+                if (borrowed.isEmpty()) return true
+                SystemClock.sleep(100)
+            }
+            return false
+        }
 
         private fun singleTask(component: android.content.ComponentName): Boolean = runCatching {
             context.packageManager.getActivityInfo(component, 0).launchMode in
                 setOf(android.content.pm.ActivityInfo.LAUNCH_SINGLE_TASK, android.content.pm.ActivityInfo.LAUNCH_SINGLE_INSTANCE)
         }.getOrDefault(true)
-
-        private fun takeoverText(packageName: String): String {
-            val name = runCatching { context.packageManager.run { getApplicationLabel(getApplicationInfo(packageName, 0)) } }.getOrDefault(packageName)
-            return "$name is open in the background on your phone and allows one window only. Opening it on the hidden screen " +
-                "takes it off the phone, and it closes with that screen: unsaved work in it would be lost."
-        }
-
-        override fun takeoverWarning(packageName: String): String? {
-            val component = context.packageManager.getLaunchIntentForPackage(packageName)?.component ?: return null
-            val launch = HiddenScreenPolicy.launch(packageName, rawTasks(displayId)?.map(taskView) ?: return null,
-                rawTasks(Display.DEFAULT_DISPLAY)?.map(taskView) ?: return null, singleTask(component))
-            return (takeoverText(packageName) + " Continue?").takeIf { launch == HiddenScreenPolicy.Launch.TAKES_PHONE_TASK }
-        }
-
-        override fun allowTakeover(packageName: String) { takeovers += packageName }
 
         private fun failLaunch(message: String): Boolean { launchProblem = message; return false }
 
@@ -453,6 +790,7 @@ internal class BackstageHiddenScreens(
                 repeat(12) {
                     val moved = rawTasks(Display.DEFAULT_DISPLAY)?.firstOrNull { it.taskId == task.taskId }
                     if (moved != null) {
+                        borrowed -= task.taskId
                         if (moved.windowingMode != TaskBridge.WINDOWING_MODE_FULLSCREEN)
                             taskBridge.setWindowingMode(moved, TaskBridge.WINDOWING_MODE_FULLSCREEN)
                         return@synchronized moved.focused || taskBridge.focus(moved)
@@ -466,7 +804,7 @@ internal class BackstageHiddenScreens(
         private suspend fun removeWithTasks(): Boolean {
             if (!HiddenScreenPolicy.removeWithTasks(privileged(), ++failedCloses)) return false
             Log.w(TAG, "Removing hidden display $displayId together with its apps")
-            if (!handle.releaseDirectly()) return false
+            if (!backing.handle.releaseDirectly()) return false
             repeat(10) { if (valid()) delay(100) }
             return !valid()
         }
@@ -476,19 +814,23 @@ internal class BackstageHiddenScreens(
             closing = true
             withContext(NonCancellable + Dispatchers.IO) {
                 lane.run {
-                    synchronized(taskLock) {
-                        awake?.close()
-                        awake = null
+                    // The user's apps leave first; until then the display stays, and the watchdog tries again.
+                    val returned = synchronized(taskLock) { runCatching { returnBorrowed() }.getOrDefault(false) }
+                    if (!returned) {
+                        Log.w(TAG, "Borrowed apps are still on display $displayId")
+                        synchronized(awakeLock) { suspendDisplay() }
+                        return@run
                     }
+                    synchronized(awakeLock) { letSleep() }
                     val closed = !valid() || (privileged() && HiddenScreenPolicy.close(
                         tasks = { if (valid()) rawTasks(displayId)?.map { it.taskId } else emptyList() },
                         remove = { id -> if (valid()) rawTasks(displayId)?.firstOrNull { it.taskId == id }?.let(taskBridge::close) },
                         wait = { delay(100) },
-                        release = { !valid() || handle.release() },
-                        closeSink = sink::close,
+                        release = { !valid() || backing.handle.release() },
+                        closeSink = backing.sink::close,
                     )) || removeWithTasks()
                     if (closed) {
-                        sink.close()
+                        backing.sink.close()
                         active.remove(owner, this@Screen)
                     }
                 }
@@ -496,10 +838,19 @@ internal class BackstageHiddenScreens(
         }
     }
 
+    private enum class Picture { SHOWN, BLACK, NONE }
+
     private companion object {
         const val TAG = "BackstageHiddenScreen"
+        const val BLACK_NOTE = "Its picture is black: the app may be protected against screenshots. Read the screen listing."
         const val LAUNCH_CHECKS = 40
+        const val HAND_OVER_MS = 1_500L
+        const val DRAW_CHECKS = 30
+        const val WAKE_SETTLE_MS = 600L
+        const val ACTIVITY_TYPE_HOME = 2
+        const val NOT_OPENED = "The app did not open on the hidden screen."
         const val UNKNOWN_TASKS = "Cannot verify which apps are open, so nothing was opened."
+        const val NOT_MOVED = "This app allows one window only, and the one on the phone could not be moved here. Close it on the phone, then open it again."
         const val LANDED_ON_PHONE = "The app opened on the phone instead of the hidden screen."
         val forbiddenKeys = setOf(KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_MUTE, KeyEvent.KEYCODE_NOTIFICATION, KeyEvent.KEYCODE_SEARCH)
@@ -523,6 +874,11 @@ private class HiddenFrameSink(private val width: Int, private val height: Int, h
     private var latest: Bitmap? = null
     private var closed = false
     private var packed: ByteBuffer? = null
+    @Volatile var serial = 0L
+        private set
+    /** The [serial] of the newest frame that could be read. */
+    @Volatile var readable = 0L
+        private set
 
     init {
         reader.setOnImageAvailableListener({ drain() }, handler)
@@ -533,6 +889,7 @@ private class HiddenFrameSink(private val width: Int, private val height: Int, h
         val image = runCatching { reader.acquireLatestImage() }.getOrNull() ?: return
         pending?.close()
         pending = image
+        serial++
     }
 
     private fun copyPending() {
@@ -556,6 +913,7 @@ private class HiddenFrameSink(private val width: Int, private val height: Int, h
             target.flip()
             val frame = latest ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bitmap -> latest = bitmap }
             frame.copyPixelsFromBuffer(target)
+            readable = serial
         }
     }
 
@@ -584,6 +942,42 @@ private class HiddenFrameSink(private val width: Int, private val height: Int, h
     }
 }
 
+/** Wakes one display's power group through the privileged power service. Never touches the phone's own screen. */
+private class HiddenDisplayPower(private val host: DesktopHost) {
+    private val int = Int::class.javaPrimitiveType!!
+    private val long = Long::class.javaPrimitiveType!!
+    private val type by lazy { Class.forName(INTERFACE) }
+
+    /** Whether Android treats the display as in use, or null when this version cannot tell. */
+    fun interactive(displayId: Int): Boolean? = runCatching {
+        type.getMethod("isDisplayInteractive", int).invoke(host.systemService("power", INTERFACE), displayId) as? Boolean
+    }.getOrNull()
+
+    fun wake(displayId: Int): Boolean = call(displayId, "wake") { service ->
+        type.getMethod("wakeUpWithDisplayId", long, int, String::class.java, String::class.java, int)
+            .invoke(service, SystemClock.uptimeMillis(), WAKE_REASON_APPLICATION, "backstage:hidden", "com.android.shell", displayId)
+    }
+
+    /** Only for a display with a power group of its own. */
+    fun sleep(displayId: Int): Boolean = call(displayId, "sleep") { service ->
+        type.getMethod("goToSleepWithDisplayId", int, long, int, int).invoke(service, displayId, SystemClock.uptimeMillis(), 0, 0)
+    }
+
+    /** Restarts the display's own screen timeout. */
+    fun stayAwake(displayId: Int): Boolean = call(displayId, "stay awake") { service ->
+        type.getMethod("userActivity", int, long, int, int).invoke(service, displayId, SystemClock.uptimeMillis(), 0, 0)
+    }
+
+    private fun call(displayId: Int, what: String, block: (Any) -> Unit): Boolean = displayId > 0 && runCatching {
+        block(checkNotNull(host.systemService("power", INTERFACE)) { "The power service is unavailable." })
+    }.onFailure { Log.w("BackstageHiddenScreen", "Display $displayId: $what failed", it) }.isSuccess
+
+    private companion object {
+        const val INTERFACE = "android.os.IPowerManager"
+        const val WAKE_REASON_APPLICATION = 2
+    }
+}
+
 private class HiddenDisplayPlatform {
     private val manager = Class.forName(INTERFACE)
     private val callbackType = Class.forName("android.hardware.display.IVirtualDisplayCallback")
@@ -595,7 +989,9 @@ private class HiddenDisplayPlatform {
     private val release = manager.getMethod("releaseVirtualDisplay", callbackType)
 
     /** [release] uses the privileged service, [releaseDirectly] this app's own connection: the callback's owner may end its display. */
-    class Handle(val id: Int, val release: () -> Boolean, val releaseDirectly: () -> Boolean)
+    class Handle(val id: Int, val release: () -> Boolean, val releaseDirectly: () -> Boolean,
+        /** Switches the display on or off; also through this app's own connection. */
+        val show: (Boolean, Surface) -> Boolean)
 
     fun open(service: Any, name: String, surface: Surface, geometry: DesktopHost.Geometry, flags: Int): Handle {
         val int = Int::class.javaPrimitiveType!!
@@ -627,7 +1023,16 @@ private class HiddenDisplayPlatform {
         }.toTypedArray()
         val id = (create.invoke(service, *arguments) as Number).toInt()
         check(id > 0) { "Android refused the hidden display." }
-        return Handle(id, { released(service, callback) }, { runCatching { ownService() }.getOrNull()?.let { released(it, callback) } == true })
+        return Handle(id, { released(service, callback) }, { runCatching { ownService() }.getOrNull()?.let { released(it, callback) } == true },
+            { on, surface -> runCatching { show(ownService(), callback, on, surface) }
+                .onFailure { Log.w("BackstageHiddenScreen", "Hidden display ${if (on) "on" else "off"} failed", it) }.isSuccess })
+    }
+
+    /** Newer versions have no switch: there a display without a surface is off. */
+    private fun show(service: Any, callback: Any, on: Boolean, surface: Surface) {
+        val switch = runCatching { manager.getMethod("setVirtualDisplayState", callbackType, Boolean::class.javaPrimitiveType) }.getOrNull()
+        if (switch != null) switch.invoke(service, callback, on)
+        else manager.getMethod("setVirtualDisplaySurface", callbackType, Surface::class.java).invoke(service, callback, if (on) surface else null)
     }
 
     private fun released(service: Any, callback: Any): Boolean = runCatching { release.invoke(service, callback) }

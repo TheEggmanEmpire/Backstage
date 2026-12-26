@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -112,10 +114,13 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
         }
         // the live desktop at the top (DeX desktop / Auto chip only); the popup chat does not get it.
         val selected by vm.target.collectAsState()
-        if ((current?.resolvedTarget.takeIf { active } ?: selected) == Target.HIDDEN) {
-            HiddenScreenPreview(com.eggman.backstage.host.HiddenScreenHost.MAIN_OWNER, "Hidden screen",
-                Modifier.padding(horizontal = 12.dp, vertical = 4.dp), height = 128.dp)
-        } else DesktopPane(vm)
+        val hiddenChosen = (current?.resolvedTarget.takeIf { active } ?: selected) == Target.HIDDEN
+        // Questions, Stop and the input row must stay reachable: what is above them scrolls once it needs too much room.
+        val room = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp -
+            with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp().value.toInt() }
+        com.eggman.backstage.ui.hidden.HiddenScreensPane(hiddenChosen, active && current?.resolvedTarget == Target.HIDDEN, vm::stopAgent,
+            Modifier.heightIn(max = (room * if (question != null) 0.25f else 0.55f).dp).verticalScroll(rememberScrollState()))
+        if (!hiddenChosen) DesktopPane(vm)
         if (!coreInstalled) Banner("The agent core is not available in this build.", null, null)
         else if (!active) com.eggman.backstage.agent.ReadinessCheck.setupProblems(state.ready).firstOrNull()?.let { Banner(it, "Fix", onOpenSetup) }
 
@@ -125,7 +130,8 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
             ) else LinearProgressIndicator(Modifier.fillMaxWidth())
         }
         if (current != null && current.plan.isNotEmpty() && (active || current.status == TaskStatus.SUCCEEDED)) PlanCard(current.plan)
-        if (current != null && current.subAgents.isNotEmpty() && (active || current.finishedAtMs != null)) SubAgentsCard(current.subAgents)
+        if (current != null && current.subAgents.isNotEmpty() && (active || current.finishedAtMs != null)) SubAgentsCard(current.subAgents,
+            if (hiddenChosen) Modifier.heightIn(max = (room * 0.22f).dp).verticalScroll(rememberScrollState()) else Modifier)
 
         val showThreads by vm.showThreads.collectAsState()
         if (showThreads) ThreadList(vm, Modifier.weight(1f)) else LazyColumn(
@@ -160,7 +166,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
 internal fun targetDescription(t: com.eggman.backstage.agent.api.Target): String = when (t) {
     com.eggman.backstage.agent.api.Target.DESKTOP -> "DeX desktop: the agent works on the DeX desktop, never on your phone screen"
     com.eggman.backstage.agent.api.Target.PHONE -> "Phone: the agent works on your phone's own screen"
-    com.eggman.backstage.agent.api.Target.HIDDEN -> "Hidden screen: the agent works on a screen of its own that is not shown"
+    com.eggman.backstage.agent.api.Target.HIDDEN -> "Hidden screen: the agent works on a screen of its own, which you can watch in the chat or pop out"
     com.eggman.backstage.agent.api.Target.AUTO -> "Auto: the desktop when it runs, otherwise the phone"
 }
 

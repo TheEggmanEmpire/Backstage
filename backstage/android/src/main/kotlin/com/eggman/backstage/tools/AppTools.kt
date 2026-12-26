@@ -41,12 +41,12 @@ class LaunchAppTool(
             "apps: use it instead of looking for the app in the app drawer. $CATEGORY_HINT"
     } else {
         "Open an installed app by name or package on a screen (faster than finding it in the app drawer). screen: desktop (the " +
-            "DeX desktop, the default when it runs) or phone (the phone's own screen; only when the user asked for the phone). " +
+            "DeX desktop, the default when it runs), phone (the phone's own screen; only when the user asked for the phone) or hidden. " +
             "window: on the phone fullscreen (default, a normal app) or popup (a small floating window, ONLY on the user's request " +
             "for a pop-up/floating window; it stays inside the status and navigation bars, position picks a corner); on the " +
             "desktop maximized fills the desktop with the app's window. Example: {\"app\":\"YouTube\",\"window\":\"maximized\"}. " +
-            "On the desktop you may also pass a window slot or bounds. The result says on which screen the app was verified. " +
-            CATEGORY_HINT
+            "On the desktop you may also pass a window slot or bounds. The result says on which screen the app was verified: " +
+            "it is open then, so do not check or start it again by other means. " + CATEGORY_HINT
     }
     override val schema = Schema.obj(
         "app" to Schema.str("App name or package as the user named it, or a category for the user's default app: " +
@@ -73,7 +73,7 @@ class LaunchAppTool(
         val apps = ctx.services.installedApps()
         // A generic word ("browser", "camera", "maps") means the user's default app for it, never a guessed package.
         val role = com.eggman.backstage.exec.AppRole.forQuery(query)
-        val default = role?.let { r -> ctx.services.defaultApps().firstOrNull { it.role == r } }
+        val default = ctx.services.defaultFor(query)
         val matches = if (default != null) listOf(AppEntry(default.label, default.packageName)) else AppCatalog.match(apps, query)
         val app = matches.firstOrNull()
             ?: return ToolResult.error(
@@ -87,10 +87,10 @@ class LaunchAppTool(
         if ((slot != null || bounds != null) && exec.kind != TargetKind.DESKTOP) {
             return ToolResult.error("Window slots/bounds only apply on the desktop. On the phone use window popup (and position).")
         }
-        exec.launchWarning(app.packageName)?.let { warning ->
-            if (ctx.hooks?.confirmAlways(warning) != true) return ToolResult.error("Not opened: the user did not agree. Use another app or screen.")
-            exec.allowLaunch(app.packageName)
-        }
+        // On a hidden screen an app may be moved there from the phone: a stranger's message must not cause that by itself.
+        if (exec.kind == TargetKind.HIDDEN && UntrustedTasks.untrusted(ctx.taskRequest) &&
+            ctx.hooks?.confirmAlways("Someone else's message started this task. Open ${app.label} on the hidden screen?") != true
+        ) return ToolResult.error("Not opened: the user did not agree.")
         val mark = exec.actionMark()
         val r = exec.launchApp(app.packageName, slot, bounds, window, PopupPosition.parse(args.optString("position")) ?: PopupPosition.CENTER)
         val note = if (default != null) " (the user's ${default.role.title}: ${DefaultAppsTool.howText(default)})"
@@ -98,6 +98,10 @@ class LaunchAppTool(
         return Observe.after(ctx, exec, r.copy(message = r.message.replace(app.packageName, "${app.label} (${app.packageName})") + note), settleMs = 4_000, mark = mark)
     }
 }
+
+/** The user's default app when [query] is a generic word ("browser", "camera"), else null. */
+internal fun DeviceServices.defaultFor(query: String) =
+    com.eggman.backstage.exec.AppRole.forQuery(query)?.let { role -> defaultApps().firstOrNull { it.role == role } }
 
 /** The screen a tool call names: `screen` (desktop|phone), or the older `target`; null = the task's current screen. */
 internal fun screenArg(args: Args): TargetKind? = screenTarget(args.optString("screen") ?: args.optString("target"))

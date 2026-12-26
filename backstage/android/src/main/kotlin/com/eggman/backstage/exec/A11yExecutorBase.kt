@@ -106,6 +106,7 @@ abstract class A11yExecutorBase(ownPackages: Set<String>) : Executor {
         val cx = element.centerX.toFloat()
         val cy = element.centerY.toFloat()
         cursor(if (long) com.eggman.backstage.cursor.CursorEvent.LongPress(displayId, cx, cy, 650) else com.eggman.backstage.cursor.CursorEvent.Tap(displayId, cx, cy))
+        elementGone(element)?.let { return ActionResult.fail(it) }
         val s = a11y()
         if (preferNodeClick() && s != null && s.click(element.handle, long)) return ActionResult.ok(clickMsg(element, long, "accessibility"))
         val r = if (long) longPress(element.centerX.toFloat(), element.centerY.toFloat()) else tap(element.centerX.toFloat(), element.centerY.toFloat())
@@ -113,6 +114,12 @@ abstract class A11yExecutorBase(ownPackages: Set<String>) : Executor {
         if (!preferNodeClick() && s != null && s.click(element.handle, long)) return ActionResult.ok(clickMsg(element, long, "accessibility"))
         return r
     }
+
+    /** Why [element] can no longer be used, checked right before each action on it; the cursor's animation takes a while. */
+    protected open fun elementGone(element: UiElement): String? = null
+
+    /** The picture no longer matches the display: coordinates read from it would hit the wrong place. */
+    protected fun forgetScreenshot() { lastScreenshot = null }
 
     /** Phone: node actions first (immune to our own overlay); desktop: real input first. */
     protected abstract fun preferNodeClick(): Boolean
@@ -123,6 +130,7 @@ abstract class A11yExecutorBase(ownPackages: Set<String>) : Executor {
     override suspend fun scrollElement(element: UiElement?, direction: String): ActionResult {
         val at = element?.bounds ?: Box(0, 0, width, height)
         cursor(com.eggman.backstage.cursor.CursorEvent.Scroll(displayId, at.centerX.toFloat(), at.centerY.toFloat(), direction))
+        element?.let(::elementGone)?.let { return ActionResult.fail(it) }
         val d = direction.lowercase()
         val forward = d == "down" || d == "right"
         val s = a11y()

@@ -58,6 +58,24 @@ internal object AdbCommand {
 
 }
 
+/**
+ * Shell commands of a task on a hidden screen. Its apps are opened and controlled by the screen tools, which need no
+ * approval; a raw command would act on the wrong screen or ask the user for something Backstage does by itself.
+ */
+internal object HiddenScreenCommands {
+    private val controls = Regex("(?:^|[;&|(`\\n])\\s*(?:\\S*/)?(?:cmd\\s+)?(?:am\\s+(?:start|start-activity|display|task|stack)|activity\\s+(?:start|start-activity|display|task|stack)|monkey|input)(?:\\s|$)")
+    private val reads = Regex("dumpsys (?:activity activities|window displays|window windows|display|power|input)")
+
+    /** What to do instead of [command], wherever in it an app or a screen is controlled, or null when it does not control apps or screens. */
+    fun redirect(command: String): String? = REDIRECT.takeIf { controls.containsMatchIn(command) }
+
+    /** Exactly one look at window, display or power state: no options, filters or further commands. */
+    fun readsOnly(command: String): Boolean = reads.matches(command)
+
+    const val REDIRECT = "Not run: apps on the hidden screen are not opened or controlled with shell commands. Use launch_app or " +
+        "open_url to open an app, the screen tools to work in it and get_screen to look. If launch_app failed twice, tell the user its reason."
+}
+
 /** Raw shell is exposed only here, behind the user's per-command approval or explicit Auto setting. */
 class AdbCommandTool(
     private val exec: suspend (String, Long) -> ShellResult = { command, timeout ->
@@ -84,13 +102,17 @@ class AdbCommandTool(
         if (command.length > 1_000) throw ToolArgumentException("Normalized ADB command must be at most 1000 characters")
         val timeoutMs = (args.optInt("timeout_seconds") ?: 60).coerceIn(5, 300) * 1_000L
         if (!available()) return ToolResult.error("ADB commands need privileged access: start Shizuku/Stellar or Dextop wireless debugging.")
-        if (!ctx.autoApproves(autoApprove)) {
+        val onHidden = ctx.currentTarget == com.eggman.backstage.exec.TargetKind.HIDDEN
+        if (onHidden) HiddenScreenCommands.redirect(command)?.let { return ToolResult.error(it) }
+        val look = onHidden && HiddenScreenCommands.readsOnly(command)
+        if (!ctx.autoApproves { autoApprove() || look }) {
             val question = "Run ADB command as shell: `${command}`?"
             val hooks = ctx.hooks ?: return ToolResult.error("Refused: ADB commands need per-command approval. Enable ADB Auto in Backstage settings or use execute_task so the phone can ask you.")
             if (!hooks.confirmAlways(question)) return ToolResult.error("Not done: the user did not approve $question Do not retry it unless the user asks again.")
         }
         // A shell expansion can hide protected key names from the literal check above. Observe the actual state.
-        val before = accessibilitySettings() ?: return ToolResult.error("Refused: could not read accessibility settings before the command.")
+        // A plain look cannot change them: what changes meanwhile is the user's doing and stays.
+        val before = (if (look) emptyMap() else accessibilitySettings()) ?: return ToolResult.error("Refused: could not read accessibility settings before the command.")
         var changed = false
         var verified = true
         val restoreFailures = mutableListOf<String>()
@@ -98,7 +120,7 @@ class AdbCommandTool(
             exec(command, timeoutMs)
         } finally {
             withContext(NonCancellable) {
-                val after = accessibilitySettings()
+                val after = if (look) before else accessibilitySettings()
                 verified = after != null
                 for ((key, value) in before) {
                     if (after == null || after[key] != value) {

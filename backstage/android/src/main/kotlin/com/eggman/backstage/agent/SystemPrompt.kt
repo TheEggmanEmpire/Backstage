@@ -82,9 +82,12 @@ object SystemPrompt {
 
     fun hiddenScreenRules(phoneAllowed: Boolean): String = """
         ## Hidden screen
-        Work on the hidden screen in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. Use launch_app to change apps.
-        An app can be open in one working place only. If it is in use on the phone, desktop or another hidden screen, ask the user to free it or pick another app.
-        For a sign-in, CAPTCHA or similar step the user must perform, use show_on_phone and wait for the user's approval and completion. ${if (!phoneAllowed) "Phone actions remain off-limits after the handoff." else ""}
+        Work on the hidden screen in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. The user can watch and touch it.
+        - Open and change apps with launch_app, web pages and links with open_url. Each call wakes the screen, starts the app, waits for it and repairs the screen itself if needed. When it says the app opened, start working with the screen it returned.
+        - If launch_app fails, try it once more at most. Then stop and tell the user the reason it gave. Never start, wake or inspect apps on the hidden screen with adb_command (am, monkey, input, dumpsys, wm), and never move to the desktop or the phone on your own.
+        - A dark picture alone is no failure: protected apps show black in screenshots. If the screen listing has elements, work with them.
+        - An app open on the desktop or on another hidden screen must be closed there first. Some apps allow one window only: if such an app is in front on the phone, ask the user to leave it.
+        - For a sign-in, CAPTCHA or similar step the user must perform, use show_on_phone and wait for the user's approval and completion. ${if (!phoneAllowed) "Phone actions remain off-limits after the handoff." else ""}
     """.trimIndent()
 
     fun build(c: PromptContext): String = buildString {
@@ -121,7 +124,8 @@ object SystemPrompt {
             null -> appendLine("No screen is attached to this conversation yet; screen tools will pick the right one when needed.")
         }
         if (c.desktopAvailable && c.target != TargetKind.DESKTOP) appendLine("A Dextop desktop is available: desktop_start moves your work there so the phone stays free.")
-        if (c.hiddenAvailable && c.target == TargetKind.DESKTOP) appendLine("Hidden screens are available for independent screen subagents.")
+        if (c.hiddenAvailable) appendLine("Hidden screens: hidden_screens opens apps on extra screens for the user and closes them again when asked." +
+            (if (c.target == TargetKind.DESKTOP) " Screen subagents can each work on one of their own." else ""))
         if (c.desktopAvailable && c.target != TargetKind.HIDDEN) {
             appendLine()
             appendLine(SCREENS_AND_WINDOWS.trimIndent())

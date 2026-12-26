@@ -50,13 +50,16 @@ object Schedules {
             ?: return "This task is already running (started less than a minute ago)."
         val state = AgentAccess.state().value
         val busyNow = StatusText.isActive(state.current) || state.queueSize > 0
+        // Words in the instruction choose the hidden screen here as they do when the task starts.
+        val target = if (task.target == Target.AUTO && com.eggman.backstage.exec.TargetResolver.mentionsHidden(task.prompt.lowercase())) Target.HIDDEN
+            else task.target
         val decision = ScheduleRunPolicy.decide(
             ScheduleRunPolicy.Inputs(
                 agentAvailable = AgentAccess.controller() != null,
                 locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == true,
                 busy = StatusText.isActive(state.current) || state.queueSize > 0,
                 desktopRunsWhileLocked = ScheduleRunPolicy.desktopAvailableWhileLocked(app),
-                target = task.target,
+                target = target,
                 manual = manual,
                 hiddenRunsWhileLocked = ScheduleRunPolicy.hiddenAvailableWhileLocked(),
                 default = com.eggman.backstage.data.Settings(app).defaultTarget,
@@ -70,7 +73,9 @@ object Schedules {
             }
             ScheduleRunPolicy.Decision.WAIT_FOR_UNLOCK -> {
                 engine(app).recordDeferred(id, "The phone was locked when this was due")
-                wakeScreenBriefly(app)
+                val hidden = target == Target.HIDDEN ||
+                    target == Target.AUTO && com.eggman.backstage.data.Settings(app).defaultTarget == Target.HIDDEN
+                if (!hidden) wakeScreenBriefly(app)
                 Notifications.scheduleWaiting(app, task, "Waiting for you: the phone was locked when this was due. Unlock, then press Start.")
                 return "Waiting: the phone is locked."
             }
@@ -80,8 +85,8 @@ object Schedules {
                 return "Waiting: the agent is on another task."
             }
             ScheduleRunPolicy.Decision.RUN, ScheduleRunPolicy.Decision.RUN_ON_DESKTOP -> {
-                if (!submit(app, task, if (decision != ScheduleRunPolicy.Decision.RUN_ON_DESKTOP) task.target
-                    else if (task.target == Target.HIDDEN || task.target == Target.AUTO && com.eggman.backstage.data.Settings(app).defaultTarget == Target.HIDDEN) Target.HIDDEN
+                if (!submit(app, task, if (decision != ScheduleRunPolicy.Decision.RUN_ON_DESKTOP) target
+                    else if (target == Target.HIDDEN || target == Target.AUTO && com.eggman.backstage.data.Settings(app).defaultTarget == Target.HIDDEN) Target.HIDDEN
                     else Target.DESKTOP))
                     return "Not started: the agent is not ready (finish setup in Backstage)."
                 if (busyNow) {

@@ -98,7 +98,16 @@ private fun SubAgentRow(view: SubAgentView, expanded: Boolean, onToggle: () -> U
         }
         view.model?.let { Text(it, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.labelSmall) }
         view.screenOwner?.takeUnless { view.status.finished }?.let { owner ->
-            HiddenScreenPreview(owner, "${view.name}'s hidden screen", Modifier.padding(start = 16.dp), height = 72.dp)
+            val context = androidx.compose.ui.platform.LocalContext.current
+            Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { com.eggman.backstage.ui.hidden.HiddenScreenView(it, owner) },
+                    modifier = Modifier.width(72.dp).height(144.dp),
+                )
+                androidx.compose.material3.TextButton(onClick = {
+                    com.eggman.backstage.ui.hidden.HiddenScreenPopups.show(context, owner, view.name)
+                }) { Text("Pop out") }
+            }
         }
         if (expanded) {
             Column(Modifier.padding(start = 16.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

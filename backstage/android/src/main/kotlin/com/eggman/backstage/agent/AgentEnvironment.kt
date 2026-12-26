@@ -39,6 +39,8 @@ interface AgentEnvironment {
     fun peekExecutor(kind: TargetKind, owner: String): Executor? = peekExecutor(kind)
 
     suspend fun releaseHidden(owner: String) {}
+    /** Whether the user keeps [owner]'s hidden screen popped out or in full screen: it stays open after the task. */
+    fun hiddenWatched(owner: String): Boolean = false
 
     fun readinessInputs(): ReadinessInputs
 

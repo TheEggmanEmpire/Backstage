@@ -505,6 +505,7 @@ class AgentControllerImpl(
         try {
             hiddenIdle?.cancelAndJoin()
             env.releaseHidden(MAIN_OWNER)
+            env.releaseHidden(com.eggman.backstage.mcp.MCP_SCREEN_OWNER)
             hiddenConversation = null
             val decision = TargetResolver.resolve(env.targetContext(q.request, null))
             if (decision.kind != routine.target) throw TaskNotReady(decision.reason)
@@ -633,7 +634,7 @@ class AgentControllerImpl(
             if (wantsHidden && decision.kind == null) throw TaskNotReady(decision.reason)
             if (hiddenConversation !== conv || decision.kind != TargetKind.HIDDEN) env.releaseHidden(MAIN_OWNER)
             if (decision.kind == TargetKind.HIDDEN) {
-                env.executor(TargetKind.HIDDEN, MAIN_OWNER)
+                // Its screen opens with the first tool that needs one: opening or closing the user's screens needs none.
                 hiddenConversation = conv
                 conv.target = TargetKind.HIDDEN
                 targetUsed = TargetKind.HIDDEN
@@ -874,6 +875,7 @@ class AgentControllerImpl(
                     targetDescription = screenTarget?.let { env.peekExecutor(it, r.screenOwner ?: MAIN_OWNER)?.description },
                     desktopAvailable = sharedScreen && hostPresent && screenTarget != TargetKind.HIDDEN,
                     phoneAllowed = sharedScreen && phoneAllowed,
+                    hiddenAvailable = false,
                     vision = childProvider.vision,
                     desktopBlock = if (sharedScreen && screenTarget != TargetKind.HIDDEN) promptContext.desktopBlock else "",
                 ))
@@ -1016,7 +1018,10 @@ class AgentControllerImpl(
                 val keepHidden = hiddenConversation === conv && isChatSource(request.source) &&
                     snap.status == TaskStatus.SUCCEEDED && conv.target == TargetKind.HIDDEN
                 if (keepHidden) {
-                    hiddenIdle = scope.launch { delay(HIDDEN_KEEP_MS); env.releaseHidden(MAIN_OWNER) }
+                    hiddenIdle = scope.launch {
+                        do delay(HIDDEN_KEEP_MS) while (env.hiddenWatched(MAIN_OWNER))
+                        env.releaseHidden(MAIN_OWNER)
+                    }
                 } else {
                     runCatching { env.releaseHidden(MAIN_OWNER) }
                     hiddenConversation = null
@@ -1076,6 +1081,7 @@ class AgentControllerImpl(
         val kind = decision.kind ?: return null
         if (decision.needsDesktopStart) return null
         if (kind == TargetKind.DESKTOP && env.peekExecutor(TargetKind.DESKTOP) == null && !env.targetContext(TaskRequest("", Source.CHAT), null).desktopActive) return null
+        if (kind == TargetKind.HIDDEN && env.peekExecutor(kind, MAIN_OWNER) == null) return null
         return runCatching {
             val exec = env.executor(kind, MAIN_OWNER)
             var screen = exec.screen()
