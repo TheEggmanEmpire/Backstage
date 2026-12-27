@@ -267,14 +267,20 @@ class BrowserSearchTool : Tool {
         val q = args.string("query").trim()
         if (q.isEmpty()) throw ToolArgumentException("query must not be empty")
         val template = ctx.services.modules().browserSearchUrl
-        val exec = ctx.exec(args)
-        BrowserSearch.problem(template)?.let { return ToolResult.error("The browser search URL in Settings is not usable ($it). Open the browser with launch_app {\"app\":\"browser\"} and type the query into its address bar.") }
-        BrowserSearch.url(template, q)?.let { return Observe.perform(ctx, exec, settleMs = 4_000) { exec.openUri(it) } }
         val browser = ctx.services.defaultApps().firstOrNull { it.role == com.eggman.backstage.exec.AppRole.BROWSER }?.packageName
+        BrowserSearch.problem(template)?.let { return ToolResult.error("The browser search URL in Settings is not usable ($it). Open the browser with launch_app {\"app\":\"browser\"} and type the query into its address bar.") }
+        val url = BrowserSearch.url(template, q)
         val fallback = "Open the browser with launch_app {\"app\":\"browser\"} and type the query into its address bar (its own search engine)."
-        if (browser == null) return ToolResult.error("The default browser is not known. $fallback")
+        if (url == null && browser == null) return ToolResult.error("The default browser is not known. $fallback")
+        // A search address of the user's own can belong to another app than the browser.
+        val exec = ctx.launchExecutor(screenArg(args), url?.let(ctx.services::linkApp) ?: browser)
+        if (url != null) {
+            val mark = exec.actionMark()
+            return Observe.afterLaunch(ctx, exec, exec.openUri(url), mark)
+        }
         val mark = exec.actionMark()
-        val action = exec.openUri(BrowserSearch.webSearchIntent(q, browser))
+        val action = exec.openUri(BrowserSearch.webSearchIntent(q, checkNotNull(browser)))
+        if (!action.ok) ctx.undoLaunch()
         if (!action.ok) return ToolResult.error("The default browser did not accept a search request (${action.message}). $fallback")
         return Observe.after(ctx, exec, action, settleMs = 4_000, mark = mark)
     }

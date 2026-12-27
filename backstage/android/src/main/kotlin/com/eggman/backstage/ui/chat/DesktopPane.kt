@@ -4,10 +4,12 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -95,6 +98,16 @@ object DesktopPaneRules {
     fun autoShow(presentation: Presentation, onScreen: Boolean, userMovedIt: Boolean): Presentation? =
         if (onScreen && !userMovedIt && (presentation == Presentation.MINI || presentation == Presentation.HIDDEN)) Presentation.IN_APP
         else null
+
+    /**
+     * A third of the screen; with the keyboard up less, so the conversation stays readable while typing, and no picture
+     * at all (0) where the input row would not fit under it.
+     */
+    fun maxHeightDp(screenDp: Int, keyboardDp: Int): Int = when {
+        keyboardDp <= 0 -> screenDp / 3
+        screenDp - keyboardDp < 400 -> 0
+        else -> (screenDp - keyboardDp) / 5
+    }
 
     fun status(presentation: Presentation): String = when (presentation) {
         Presentation.IN_APP -> "live"
@@ -184,7 +197,8 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier) {
     LaunchedEffect(presentation, onScreen, userMovedIt) {
         DesktopPaneRules.autoShow(presentation, onScreen, userMovedIt)?.let(::present)
     }
-    val maxHeight = (LocalConfiguration.current.screenHeightDp / 3).dp
+    val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp().value.toInt() }
+    val maxHeight = DesktopPaneRules.maxHeightDp(LocalConfiguration.current.screenHeightDp, keyboard).dp
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${DesktopPaneRules.TITLE} · ${DesktopPaneRules.status(presentation)}", Modifier.weight(1f),
@@ -206,6 +220,27 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier) {
             }
         }
         if (collapsed) return@Column
+        // Without a picture there is only the button: the space belongs to the conversation.
+        if (DesktopPaneRules.content(presentation) == DesktopPaneRules.Content.START) {
+            TextButton(enabled = !starting, onClick = {
+                val blocked = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) DesktopStartGuard.blocker(context) else null
+                if (blocked != null) startProblem = blocked
+                else {
+                    userMovedIt = false
+                    starting = true
+                    SurfaceScope.launch {
+                        val result = runCatching { host.startDesktop(Presentation.HIDDEN, timeoutMs = 10_000) }
+                        starting = false
+                        if (result.getOrNull() == null) startProblem = DesktopStartGuard.Blocker("The desktop did not start",
+                            result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                                ?: "The desktop did not finish starting within 10 seconds. Check Stellar or Shizuku Plus and try again.",
+                            emptyList())
+                    }
+                }
+            }) { Text(if (starting) "Starting…" else DesktopPaneRules.START) }
+            return@Column
+        }
+        if (maxHeight <= 0.dp) return@Column
         val g = geometry
         val aspect = if (g != null && g.width > 0 && g.height > 0) g.width.toFloat() / g.height else 16f / 9f
         Box(
@@ -217,22 +252,7 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier) {
                 DesktopPaneRules.Content.PLAYER -> ChatPlayer(host as? DesktopHostExtras, g?.width ?: 0, g?.height ?: 0)
                 DesktopPaneRules.Content.STATUS -> Text(DesktopPaneRules.status(presentation).replaceFirstChar { it.uppercase() },
                     color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodySmall)
-                DesktopPaneRules.Content.START -> TextButton(enabled = !starting, onClick = {
-                    val blocked = if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) DesktopStartGuard.blocker(context) else null
-                    if (blocked != null) startProblem = blocked
-                    else {
-                        userMovedIt = false
-                        starting = true
-                        SurfaceScope.launch {
-                            val result = runCatching { host.startDesktop(Presentation.HIDDEN, timeoutMs = 10_000) }
-                            starting = false
-                            if (result.getOrNull() == null) startProblem = DesktopStartGuard.Blocker("The desktop did not start",
-                                result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                                    ?: "The desktop did not finish starting within 10 seconds. Check Stellar or Shizuku Plus and try again.",
-                                emptyList())
-                        }
-                    }
-                }) { Text(if (starting) "Starting…" else DesktopPaneRules.START) }
+                DesktopPaneRules.Content.START -> Unit
             }
         }
     }

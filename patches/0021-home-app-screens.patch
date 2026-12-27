@@ -1,0 +1,708 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 09:15:29 +0900
+Subject: [PATCH] home-app-screens
+
+---
+ lib/backstage_app_screens.dart | 382 +++++++++++++++++++++++++++++++++
+ lib/backstage_shell.dart       |  33 ++-
+ lib/main.dart                  |   4 +
+ test/backstage_shell_test.dart | 163 ++++++++++++++
+ 4 files changed, 575 insertions(+), 7 deletions(-)
+ create mode 100644 lib/backstage_app_screens.dart
+
+diff --git a/lib/backstage_app_screens.dart b/lib/backstage_app_screens.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..8edb97465ca33282363fc3e25a682851689feb6e
+--- /dev/null
++++ b/lib/backstage_app_screens.dart
+@@ -0,0 +1,382 @@
++part of 'main.dart';
++
++// Backstage: Home's two places apps can run in besides the phone's own screen. "DeX" is the live desktop player,
++// "Per-app screens" shows every app that runs on a screen of its own: live and touchable, with pop-out, full screen and
++// close, and a button that opens one more. Native side: BackstageShell.kt (appScreen* methods and the picture view).
++
++class BackstageAppScreen {
++  const BackstageAppScreen({
++    required this.owner,
++    required this.title,
++    required this.width,
++    required this.height,
++    required this.poppedOut,
++    required this.agentWorking,
++  });
++
++  factory BackstageAppScreen.parse(Map<Object?, Object?> map) =>
++      BackstageAppScreen(
++        owner: map['owner'] as String? ?? '',
++        title: map['title'] as String? ?? '',
++        width: (map['width'] as num?)?.toInt() ?? 0,
++        height: (map['height'] as num?)?.toInt() ?? 0,
++        poppedOut: map['poppedOut'] == true,
++        agentWorking: map['agentWorking'] == true,
++      );
++
++  final String owner;
++  final String title;
++  final int width;
++  final int height;
++  final bool poppedOut;
++  final bool agentWorking;
++
++  double get aspect => width > 0 && height > 0 ? width / height : 9 / 20;
++}
++
++enum BackstageHomeTab { desktop, appScreens }
++
++/// The tab Home shows: the user's choice, otherwise the desktop unless only per-app screens are in use.
++BackstageHomeTab backstageHomeTab(
++  BackstageHomeTab? chosen, {
++  required bool desktopRunning,
++  required int appScreens,
++}) =>
++    chosen ??
++    (!desktopRunning && appScreens > 0
++        ? BackstageHomeTab.appScreens
++        : BackstageHomeTab.desktop);
++
++class BackstageHomeScreens extends StatefulWidget {
++  const BackstageHomeScreens({super.key});
++
++  @override
++  State<BackstageHomeScreens> createState() => _BackstageHomeScreensState();
++}
++
++class _BackstageHomeScreensState extends State<BackstageHomeScreens>
++    with WidgetsBindingObserver {
++  static const pictureView = 'com.eggman.backstage/app_screen';
++
++  bool foreground = true;
++  bool refreshing = false;
++  bool reportedShown = false;
++  bool desktopAvailable = false;
++  bool desktopRunning = false;
++  BackstageHomeTab? chosen;
++
++  /// Null where Home offers no per-app screens: then only the desktop player shows.
++  List<BackstageAppScreen>? screens;
++  bool canAdd = false;
++  String? problem;
++  String? opening;
++  String? failure;
++  Timer? poll;
++
++  bool get visible => foreground && BackstageShellBridge.homeVisible.value;
++
++  @override
++  void initState() {
++    super.initState();
++    final state = WidgetsBinding.instance.lifecycleState;
++    foreground = state == null || state == AppLifecycleState.resumed;
++    WidgetsBinding.instance.addObserver(this);
++    BackstageShellBridge.homeVisible.addListener(visibilityChanged);
++    poll = Timer.periodic(const Duration(seconds: 1), (_) => refresh());
++    refresh();
++  }
++
++  @override
++  void dispose() {
++    WidgetsBinding.instance.removeObserver(this);
++    BackstageShellBridge.homeVisible.removeListener(visibilityChanged);
++    poll?.cancel();
++    super.dispose();
++  }
++
++  @override
++  void didChangeAppLifecycleState(AppLifecycleState state) {
++    foreground = state == AppLifecycleState.resumed;
++    visibilityChanged();
++  }
++
++  /// Tells the app whether the user works with the per-app screens here. Leaving the app changes nothing: what was
++  /// shown then decides whether the only screen pops out.
++  void reportShown() {
++    if (!foreground) return;
++    final shown =
++        BackstageShellBridge.homeVisible.value &&
++        (screens?.isNotEmpty ?? false) &&
++        currentTab == BackstageHomeTab.appScreens;
++    if (shown == reportedShown) return;
++    reportedShown = shown;
++    BackstageShellBridge.invoke<bool>('appScreensShown', shown);
++  }
++
++  BackstageHomeTab get currentTab {
++    final count = screens?.length ?? 0;
++    if (screens == null) return BackstageHomeTab.desktop;
++    // Without a desktop to play here (it runs on a monitor) there are no tabs to choose from.
++    if (!desktopAvailable) {
++      return count > 0 ? BackstageHomeTab.appScreens : BackstageHomeTab.desktop;
++    }
++    return backstageHomeTab(
++      chosen,
++      desktopRunning: desktopRunning,
++      appScreens: count,
++    );
++  }
++
++  void visibilityChanged() {
++    if (mounted) setState(() {});
++    reportShown();
++    refresh();
++  }
++
++  Future<void> refresh() async {
++    if (refreshing || !visible) return;
++    refreshing = true;
++    final state = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
++      'appScreens',
++    );
++    refreshing = false;
++    if (!mounted) return;
++    setState(() {
++      screens = (state?['screens'] as List<Object?>?)
++          ?.whereType<Map<Object?, Object?>>()
++          .map(BackstageAppScreen.parse)
++          .toList();
++      canAdd = state?['canAdd'] == true;
++      problem = state?['problem'] as String?;
++      opening = state?['opening'] as String?;
++      failure = state?['failure'] as String?;
++    });
++    reportShown();
++  }
++
++  Future<void> act(String method, [String? owner]) async {
++    await BackstageShellBridge.invoke<bool>(
++      method,
++      owner == null ? null : {'owner': owner},
++    );
++    await refresh();
++  }
++
++  void desktopChanged(bool available, bool running) {
++    if (!mounted ||
++        (available == desktopAvailable && running == desktopRunning)) {
++      return;
++    }
++    setState(() {
++      desktopAvailable = available;
++      desktopRunning = running;
++    });
++    reportShown();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final open = screens;
++    final count = open?.length ?? 0;
++    final tabs =
++        open != null &&
++        desktopAvailable &&
++        (desktopRunning || count > 0 || opening != null);
++    final tab = currentTab;
++    final showScreens = open != null && tab == BackstageHomeTab.appScreens;
++    return Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        if (tabs) ...[
++          SegmentedButton<BackstageHomeTab>(
++            key: const ValueKey('backstage-home-tabs'),
++            showSelectedIcon: false,
++            segments: [
++              const ButtonSegment(
++                value: BackstageHomeTab.desktop,
++                icon: Icon(Icons.desktop_windows_outlined),
++                label: Text('DeX'),
++              ),
++              ButtonSegment(
++                value: BackstageHomeTab.appScreens,
++                icon: const Icon(Icons.smartphone),
++                label: Text(
++                  count > 0 ? 'Per-app screens · $count' : 'Per-app screens',
++                ),
++              ),
++            ],
++            selected: {tab},
++            onSelectionChanged: (choice) {
++              setState(() => chosen = choice.first);
++              reportShown();
++            },
++          ),
++          const SizedBox(height: 12),
++        ],
++        BackstageLivePlayer(
++          // Stays the same player when the tabs above it come and go.
++          key: const ValueKey('backstage-desktop-player'),
++          active: !showScreens,
++          onDesktopChanged: desktopChanged,
++        ),
++        if (tabs && !showScreens && !desktopRunning)
++          const Padding(
++            padding: EdgeInsets.only(bottom: 16),
++            child: Text('DeX is not running. Start it below.'),
++          ),
++        if (showScreens) appScreensCard(open),
++        if (open != null && !tabs && !showScreens)
++          Padding(
++            padding: const EdgeInsets.only(bottom: 16),
++            child: OutlinedButton.icon(
++              key: const ValueKey('backstage-first-app-screen'),
++              onPressed: canAdd ? () => act('appScreenPick') : null,
++              icon: const Icon(Icons.add_to_home_screen),
++              label: const Text('Open an app on its own screen'),
++            ),
++          ),
++        if (!showScreens && (opening != null || failure != null)) statusLine(),
++      ],
++    );
++  }
++
++  Widget statusLine() {
++    final colors = Theme.of(context).colorScheme;
++    final failed = opening == null && failure != null;
++    final text = opening != null ? 'Opening $opening…' : failure ?? problem;
++    if (text == null) return const SizedBox.shrink();
++    return Padding(
++      padding: const EdgeInsets.only(bottom: 8),
++      child: Text(
++        text,
++        style: Theme.of(context).textTheme.bodySmall
++            ?.copyWith(color: failed ? colors.error : colors.onSurfaceVariant),
++      ),
++    );
++  }
++
++  Widget appScreensCard(List<BackstageAppScreen> open) {
++    final height = (MediaQuery.sizeOf(context).height * 0.5).clamp(
++      240.0,
++      560.0,
++    );
++    return Padding(
++      padding: const EdgeInsets.only(bottom: 16),
++      child: Card(
++        key: const ValueKey('backstage-app-screens'),
++        elevation: 0,
++        color: Theme.of(context).colorScheme.surfaceContainerHigh,
++        child: Padding(
++          padding: const EdgeInsets.all(12),
++          child: Column(
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Row(
++                children: [
++                  Expanded(
++                    child: Text(
++                      open.isEmpty ? 'No app is open' : 'Apps on their own',
++                      style: Theme.of(context).textTheme.titleSmall,
++                    ),
++                  ),
++                  FilledButton.tonalIcon(
++                    key: const ValueKey('backstage-add-app-screen'),
++                    onPressed: canAdd ? () => act('appScreenPick') : null,
++                    icon: const Icon(Icons.add),
++                    label: const Text('Open app'),
++                  ),
++                ],
++              ),
++              const SizedBox(height: 8),
++              statusLine(),
++              if (open.isNotEmpty)
++                Center(
++                  child: SingleChildScrollView(
++                    scrollDirection: Axis.horizontal,
++                    child: Row(
++                      children: [
++                        for (final screen in open)
++                          Padding(
++                            key: ValueKey('app-screen-${screen.owner}'),
++                            padding: const EdgeInsets.symmetric(horizontal: 6),
++                            child: appScreen(screen, height),
++                          ),
++                      ],
++                    ),
++                  ),
++                ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++
++  Widget appScreen(BackstageAppScreen screen, double height) {
++    final width = max(height * screen.aspect, 152.0);
++    return SizedBox(
++      width: width,
++      child: Column(
++        children: [
++          ClipRRect(
++            borderRadius: BorderRadius.circular(12),
++            child: SizedBox(
++              width: width,
++              height: height,
++              child: ColoredBox(
++                color: Colors.black,
++                child: screen.poppedOut
++                    ? Center(
++                        child: TextButton(
++                          onPressed: () => act('appScreenPopIn', screen.owner),
++                          child: const Text(
++                            'Popped out. Show here',
++                            textAlign: TextAlign.center,
++                          ),
++                        ),
++                      )
++                    : visible
++                    ? AndroidView(
++                        viewType: pictureView,
++                        creationParams: screen.owner,
++                        creationParamsCodec: const StandardMessageCodec(),
++                        // The app gets the finger at once; Home scrolls beside the picture.
++                        gestureRecognizers: {
++                          Factory<OneSequenceGestureRecognizer>(
++                            EagerGestureRecognizer.new,
++                          ),
++                        },
++                      )
++                    : null,
++              ),
++            ),
++          ),
++          const SizedBox(height: 6),
++          Text(screen.title, maxLines: 1, overflow: TextOverflow.ellipsis),
++          Row(
++            mainAxisAlignment: MainAxisAlignment.center,
++            children: [
++              IconButton(
++                tooltip: 'Pop out',
++                onPressed: () => act('appScreenPopOut', screen.owner),
++                icon: const Icon(Icons.picture_in_picture_alt_outlined),
++              ),
++              IconButton(
++                tooltip: 'Full screen',
++                onPressed: () => act('appScreenFull', screen.owner),
++                icon: const Icon(Icons.fullscreen),
++              ),
++              IconButton(
++                tooltip: screen.agentWorking
++                    ? 'Stop the agent and close its screen'
++                    : 'Close the app and its screen',
++                onPressed: () => act('appScreenClose', screen.owner),
++                icon: const Icon(Icons.close),
++              ),
++            ],
++          ),
++        ],
++      ),
++    );
++  }
++}
+diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index ada027882ee4ac27891d670f7038cde3508bab4e..741cd6d04aa0328f8a281f6ddb20bd835e846f4a 100644
+--- a/lib/backstage_shell.dart
++++ b/lib/backstage_shell.dart
+@@ -139,9 +139,9 @@ extension _BackstageShell on _HomeScreenState {
+       ),
+   ];
+ 
+-  /// The live desktop card at the top of Home (phone UI only).
++  /// The live desktop and the per-app screens at the top of Home (phone UI only).
+   List<Widget> backstageHomePlayer() => [
+-    if (!widget.desktopWindow) const BackstageLivePlayer(),
++    if (!widget.desktopWindow) const BackstageHomeScreens(),
+   ];
+ }
+ 
+@@ -180,7 +180,17 @@ BackstagePreviewAction backstagePreviewAction(
+ }
+ 
+ class BackstageLivePlayer extends StatefulWidget {
+-  const BackstageLivePlayer({super.key});
++  const BackstageLivePlayer({
++    super.key,
++    this.active = true,
++    this.onDesktopChanged,
++  });
++
++  /// False while Home shows the per-app screens instead: the desktop then stays in the background.
++  final bool active;
++
++  /// Told whether Home can play the desktop, and whether one runs.
++  final void Function(bool available, bool running)? onDesktopChanged;
+ 
+   @override
+   State<BackstageLivePlayer> createState() => _BackstageLivePlayerState();
+@@ -199,7 +209,8 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+   bool refreshing = false;
+   bool refreshAgain = false;
+   bool previewBusy = false;
+-  bool get visible => foreground && BackstageShellBridge.homeVisible.value;
++  bool get homeShown => foreground && BackstageShellBridge.homeVisible.value;
++  bool get visible => homeShown && widget.active;
+ 
+   bool available = false;
+   bool onboardingDone = false;
+@@ -228,6 +239,12 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+     refresh();
+   }
+ 
++  @override
++  void didUpdateWidget(BackstageLivePlayer old) {
++    super.didUpdateWidget(old);
++    if (old.active != widget.active) visibilityChanged();
++  }
++
+   @override
+   void dispose() {
+     WidgetsBinding.instance.removeObserver(this);
+@@ -311,6 +328,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+     if (!mounted) return;
+     if (state == null) {
+       if (available) setState(() => available = false);
++      widget.onDesktopChanged?.call(false, false);
+       return;
+     }
+     final nowRunning = state['running'] == true;
+@@ -326,12 +344,13 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+       height = nowHeight;
+       if (running) starting = false;
+     });
++    widget.onDesktopChanged?.call(available, running);
+     BackstageShellBridge.startBackground.value =
+         available && onboardingDone && privileged && !running ? start : null;
+     if (!available) return;
+-    if (onboardingDone && visible) {
++    if (onboardingDone && homeShown) {
+       WidgetsBinding.instance.addPostFrameCallback((_) {
+-        if (mounted && visible) {
++        if (mounted && homeShown) {
+           unawaited(BackstageShellBridge.invoke<void>('homeShown'));
+         }
+       });
+@@ -447,7 +466,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+ 
+   @override
+   Widget build(BuildContext context) {
+-    if (!available) return const SizedBox.shrink();
++    if (!available || !widget.active) return const SizedBox.shrink();
+     if (!onboardingDone) {
+       return Padding(
+         padding: const EdgeInsets.only(bottom: 16),
+diff --git a/lib/main.dart b/lib/main.dart
+index 5754a7656e13c51415257c7aed472fbb965a827b..00e9e8aa97a71eaae9aff455dd7e7d98a1f88195 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -3,6 +3,9 @@ import 'dart:convert';
+ import 'dart:io';
+ import 'dart:math';
+ 
++import 'package:flutter/foundation.dart' show Factory;
++import 'package:flutter/gestures.dart'
++    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
+ import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_localizations/flutter_localizations.dart';
+@@ -28,6 +31,7 @@ part 'overlay_entry.dart';
+ part 'app_shell.dart';
+ part 'home_screen.dart';
+ part 'home_content.dart';
++part 'backstage_app_screens.dart';
+ part 'backstage_shell.dart';
+ part 'play_desktop_start.dart';
+ part 'resolution_ui.dart';
+diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index 717f65c031bf377a5e4e4720e027183f63627335..c1cee4a3f761a31c5cec66b12cc7cb2e191b7e37 100644
+--- a/test/backstage_shell_test.dart
++++ b/test/backstage_shell_test.dart
+@@ -18,12 +18,14 @@ void main() {
+   String? coldPage;
+   var automaticSucceeds = true;
+   var previewOwned = false;
++  Map<String, Object?>? appScreens;
+ 
+   setUp(() {
+     shellCalls = [];
+     coldPage = null;
+     automaticSucceeds = true;
+     previewOwned = false;
++    appScreens = null;
+     shellState = {
+       'playerAllowed': true,
+       'onboardingDone': true,
+@@ -88,6 +90,8 @@ void main() {
+           return true;
+         case 'onboardingDone':
+           return shellState['onboardingDone'];
++        case 'appScreens':
++          return appScreens;
+         case 'homeShown':
+           return null;
+         case 'playerAttach':
+@@ -281,6 +285,165 @@ void main() {
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
++  Map<String, Object?> openScreens(List<Map<String, Object?>> screens) => {
++    'problem': null,
++    'canAdd': true,
++    'opening': null,
++    'failure': null,
++    'screens': screens,
++  };
++  Map<String, Object?> screen(String owner, String title) => {
++    'owner': owner,
++    'title': title,
++    'width': 1080,
++    'height': 2400,
++    // The picture itself is a native view.
++    'poppedOut': true,
++    'agentWorking': false,
++  };
++  final tabs = find.byKey(const ValueKey('backstage-home-tabs'));
++  final screensCard = find.byKey(const ValueKey('backstage-app-screens'));
++
++  testWidgets('Home switches between the desktop and the per-app screens', (
++    tester,
++  ) async {
++    shellState = {
++      ...shellState,
++      'running': true,
++      'presentation': 'hidden',
++      'width': 1920,
++      'height': 1080,
++    };
++    appScreens = openScreens([
++      screen('user-1', 'Airbnb'),
++      screen('user-2', 'Maps'),
++    ]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(tabs, findsOneWidget);
++    expect(find.byType(Texture), findsOneWidget);
++    expect(screensCard, findsNothing);
++
++    await tester.tap(find.text('Per-app screens · 2'));
++    await settle(tester);
++    expect(screensCard, findsOneWidget);
++    expect(find.text('Airbnb'), findsOneWidget);
++    expect(find.text('Maps'), findsOneWidget);
++    // The desktop leaves Home and goes on in the background.
++    expect(find.byType(Texture), findsNothing);
++    expect(shellState['presentation'], 'hidden');
++    expect(
++      shellCalls.lastWhere((c) => c.method == 'appScreensShown').arguments,
++      true,
++    );
++
++    await tester.tap(find.text('DeX'));
++    await settle(tester);
++    expect(
++      shellCalls.lastWhere((c) => c.method == 'appScreensShown').arguments,
++      false,
++    );
++    expect(find.byType(Texture), findsOneWidget);
++    expect(shellState['presentation'], 'in_app');
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('per-app screens open, pop out and close from Home', (
++    tester,
++  ) async {
++    appScreens = openScreens([screen('user-1', 'Airbnb')]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    // Without a running desktop they are what Home shows.
++    expect(screensCard, findsOneWidget);
++    for (final entry in {
++      'Pop out': 'appScreenPopOut',
++      'Full screen': 'appScreenFull',
++      'Close the app and its screen': 'appScreenClose',
++    }.entries) {
++      final button = find.byTooltip(entry.key);
++      await tester.ensureVisible(button);
++      await tester.pump();
++      await tester.tap(button);
++      await settle(tester);
++      expect(
++        shellCalls.singleWhere((c) => c.method == entry.value).arguments,
++        {'owner': 'user-1'},
++      );
++    }
++    final add = find.byKey(const ValueKey('backstage-add-app-screen'));
++    await tester.ensureVisible(add);
++    await tester.pump();
++    await tester.tap(add);
++    await settle(tester);
++    expect(shellCalls.where((c) => c.method == 'appScreenPick'), hasLength(1));
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('a per-app screen shows its live native picture in Home', (
++    tester,
++  ) async {
++    final views = <MethodCall>[];
++    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
++      call,
++    ) async {
++      views.add(call);
++      return call.method == 'create' ? 3 : null;
++    });
++    addTearDown(
++      () => messenger.setMockMethodCallHandler(
++        SystemChannels.platform_views,
++        null,
++      ),
++    );
++    appScreens = openScreens([
++      {...screen('user-1', 'Airbnb'), 'poppedOut': false},
++    ]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(find.byType(AndroidView), findsOneWidget);
++    expect(
++      (views.firstWhere((c) => c.method == 'create').arguments
++          as Map)['viewType'],
++      'com.eggman.backstage/app_screen',
++    );
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('with the desktop on a monitor Home shows the per-app screens', (
++    tester,
++  ) async {
++    shellState = {...shellState, 'playerAllowed': false, 'running': true};
++    appScreens = openScreens([screen('user-1', 'Airbnb')]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(tabs, findsNothing);
++    expect(screensCard, findsOneWidget);
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('with nothing open Home offers the first per-app screen', (
++    tester,
++  ) async {
++    appScreens = openScreens([]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(tabs, findsNothing);
++    await tester.tap(find.byKey(const ValueKey('backstage-first-app-screen')));
++    await settle(tester);
++    expect(shellCalls.where((c) => c.method == 'appScreenPick'), hasLength(1));
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  test('the desktop comes first unless only per-app screens are in use', () {
++    BackstageHomeTab tab(BackstageHomeTab? chosen, bool running, int open) =>
++        backstageHomeTab(chosen, desktopRunning: running, appScreens: open);
++    expect(tab(null, true, 2), BackstageHomeTab.desktop);
++    expect(tab(null, false, 2), BackstageHomeTab.appScreens);
++    expect(tab(null, false, 0), BackstageHomeTab.desktop);
++    expect(tab(BackstageHomeTab.appScreens, true, 0), BackstageHomeTab.appScreens);
++  });
++
+   test('automatic preview only borrows hidden while visible', () {
+     expect(
+       backstagePreviewAction('hidden', true, false),

@@ -17,7 +17,7 @@ object TokenCheck {
 
 fun parseTarget(value: String?): Target = when (value?.trim()?.lowercase()) {
     "desktop", "dex", "background" -> Target.DESKTOP
-    "hidden", "hidden_screen", "hidden screen" -> Target.HIDDEN
+    "hidden", "hidden_screen", "hidden screen", "per_app_screen", "per-app screen", "per app screen" -> Target.HIDDEN
     "phone", "screen", "foreground" -> Target.PHONE
     else -> Target.AUTO
 }

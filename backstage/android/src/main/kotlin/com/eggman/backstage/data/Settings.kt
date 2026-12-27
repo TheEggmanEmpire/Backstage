@@ -453,6 +453,7 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
     var conversationIdleMin: Int get() = p.getInt("conv_idle_min", 30); set(v) = p.putInt("conv_idle_min", v.coerceIn(1, 1440))
     /** The agent chat's desktop view is collapsed. */
     var agentDesktopCollapsed: Boolean get() = p.getBoolean("agent_desktop_collapsed", false); set(v) = p.putBoolean("agent_desktop_collapsed", v)
+    var appScreensCollapsed: Boolean get() = p.getBoolean("app_screens_collapsed", false); set(v) = p.putBoolean("app_screens_collapsed", v)
     /** How many chat threads are kept (the least recently used go first). */
     var chatThreadsMax: Int
         get() = p.getInt("chat_threads_max", 100).coerceIn(5, 500)

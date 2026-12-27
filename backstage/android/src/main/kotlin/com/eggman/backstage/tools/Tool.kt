@@ -216,6 +216,8 @@ interface DeviceServices {
     val alarms: AlarmService? get() = null
     val memory: MemoryService? get() = null
     val scheduler: ScheduledTaskApi? get() = AgentExtensions.scheduler
+    /** The app that opens [uri], or null when none is known or the user would have to choose. */
+    fun linkApp(uri: String): String? = null
     /** Installed skills (SKILL.md folders, ); null where skills are not available. */
     val skills: com.eggman.backstage.skills.SkillStore? get() = null
     fun modules(): ModuleConfig = ModuleConfig(searchProvider = searchEngine().let { if (it.startsWith("http")) "searxng" else it },
@@ -228,6 +230,12 @@ interface ToolContext {
     val currentTarget: TargetKind?
     /** Executor for [kind] (null = current/default), starting the desktop if needed. Throws with a readable message when unavailable. */
     suspend fun executor(kind: TargetKind? = null): Executor
+    /** Like [executor], for opening [packageName] (null: a link): an app that is open on a per-app screen is used there. */
+    suspend fun launchExecutor(kind: TargetKind?, packageName: String?): Executor = executor(kind)
+    /** The app did not open: the task stays on the screen it had before [launchExecutor]. True when that is another one. */
+    fun undoLaunch(): Boolean = false
+    /** The executor of the user's per-app screen [name] from now on, or null when there is no such screen. */
+    suspend fun useAppScreen(name: String): Executor? = null
     /** Switch the task's working target (desktop_start, explicit target arguments). */
     fun switchTarget(kind: TargetKind)
     val services: DeviceServices
@@ -320,7 +328,7 @@ object Schema {
 
 fun parseTarget(value: String?): TargetKind? = when (value?.trim()?.lowercase()) {
     "desktop", "dex", "dextop" -> TargetKind.DESKTOP
-    "hidden", "hidden_screen" -> TargetKind.HIDDEN
+    "hidden", "hidden_screen", "per_app_screen" -> TargetKind.HIDDEN
     "phone", "screen", "main" -> TargetKind.PHONE
     else -> null
 }

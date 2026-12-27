@@ -331,7 +331,7 @@ class WindowController(
     }
 
     private fun notFound(app: String?, screen: TargetKind?): String {
-        val where = when (screen) { TargetKind.PHONE -> "on the phone"; TargetKind.DESKTOP -> "on the desktop"; TargetKind.HIDDEN -> "on the hidden screen"; null -> "on either screen" }
+        val where = when (screen) { TargetKind.PHONE -> "on the phone"; TargetKind.DESKTOP -> "on the desktop"; TargetKind.HIDDEN -> "on the per-app screen"; null -> "on either screen" }
         val open = desktopTasks().orEmpty().map { "${it.name} (desktop)" } + phoneTasks().orEmpty().take(3).map { "${it.name} (phone)" }
         return (if (app.isNullOrBlank()) "No focused app window $where." else "No window of \"$app\" $where.") +
             (if (open.isEmpty()) "" else " Open: ${open.joinToString()}.") + " window_state lists every window."

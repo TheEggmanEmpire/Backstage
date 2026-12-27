@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.2
+
+- **Hidden screens are now called per-app screens.** Saying "hidden screen" to the agent still works.
+- **Home has tabs:** DeX first, per-app screens second. The second tab shows the open apps live; use them there, open more, pop them out, show them full screen or close them.
+- **Popped-out per-app screens work like the DeX popup:** the same buttons in the same place (background, chat, Backstage, full screen, close), drag at the top, resize at the corner or with two fingers. They snap to the edges, remember their place and size, follow the popup shape setting and move out of the way of the keyboard.
+- When you work with per-app screens and exactly one is open, it pops out by itself as you leave Backstage and returns when you come back. The setting **Pop out when leaving the app** covers both popups.
+- The agent knows your open per-app screens and works in them. An app that is already open is used where it is instead of on a new screen.
+- A blue frame marks the per-app screen an agent works in.
+- The app list shows app icons, and per-app screens show the app's name instead of its package name.
+- The per-app screens in the chat can be collapsed, like the DeX preview.
+- Fixed: with the keyboard open, the chat left an empty strip above it and squeezed the input field. The previews make room while you type.
+
 ## 1.1.1
 
 - **Hidden screens:** apps now open there directly. Backstage wakes the hidden screen and holds it awake, opens apps that also wait in the background on the phone, and switches to another kind of screen by itself when the first shows no picture. If an app still does not open, the message says why.

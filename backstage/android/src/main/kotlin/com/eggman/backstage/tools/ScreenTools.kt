@@ -124,6 +124,13 @@ internal object Observe {
         return after(ctx, exec, act(), settleMs, mark = mark)
     }
 
+    /** [after] for something that opens an app: when it fails, the task goes on where it was. */
+    suspend fun afterLaunch(ctx: ToolContext, exec: Executor, action: ActionResult, mark: com.eggman.backstage.a11y.UiSettleDetector.Mark?): ToolResult {
+        val back = !action.ok && ctx.undoLaunch()
+        return after(ctx, exec, if (back) action.copy(message = action.message + " You are still on the per-app screen you worked on before.") else action,
+            settleMs = 4_000, showScreen = !back, mark = mark)
+    }
+
     suspend fun after(ctx: ToolContext, exec: Executor, action: ActionResult, settleMs: Long = 3_000, showScreen: Boolean = true, mark: com.eggman.backstage.a11y.UiSettleDetector.Mark? = null): ToolResult {
         val before = shown(ctx, exec)
         val visible = showScreen && synchronized(hidden) { (hidden[exec] ?: 0) == 0 }

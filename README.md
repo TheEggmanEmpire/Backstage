@@ -56,9 +56,9 @@ operates its apps for you, in the background, with your own model and keys.
   under the hood to drive it on Android more effectively.
 - **Desktop and phone**: the agent works on the virtual desktop in the background or on the phone screen; commands
   such as "open Maps on the desktop" or "launch WhatsApp on the phone" pick the right screen.
-- **Hidden screens** (experimental, Android 14+): phone-sized virtual screens that each run one app without covering the
-  phone. The agent and its subagents work on their own; open more yourself, watch and touch them in the chat or pop
-  them out.
+- **Per-app screens** (experimental, Android 14+): phone-sized virtual screens that each run one app without covering the
+  phone. The agent works in the ones you have open, and its subagents can use their own. Watch and touch them on Home or
+  in the chat, or pop them out.
 - **Fast native control**: precise taps, long presses, swipes, scrolling and right-clicks, and app launching.
 - **ADB shell**: the agent runs shell commands with ADB rights, so it can also install and remove apps.
 - **Built-in tools**: web search and page reading, calendar, alarms and timers, weather, clipboard and notifications.

@@ -59,7 +59,7 @@ internal object AdbCommand {
 }
 
 /**
- * Shell commands of a task on a hidden screen. Its apps are opened and controlled by the screen tools, which need no
+ * Shell commands of a task on a per-app screen. Its apps are opened and controlled by the screen tools, which need no
  * approval; a raw command would act on the wrong screen or ask the user for something Backstage does by itself.
  */
 internal object HiddenScreenCommands {
@@ -72,7 +72,7 @@ internal object HiddenScreenCommands {
     /** Exactly one look at window, display or power state: no options, filters or further commands. */
     fun readsOnly(command: String): Boolean = reads.matches(command)
 
-    const val REDIRECT = "Not run: apps on the hidden screen are not opened or controlled with shell commands. Use launch_app or " +
+    const val REDIRECT = "Not run: apps on the per-app screen are not opened or controlled with shell commands. Use launch_app or " +
         "open_url to open an app, the screen tools to work in it and get_screen to look. If launch_app failed twice, tell the user its reason."
 }
 

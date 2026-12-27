@@ -33,13 +33,31 @@ interface AgentEnvironment {
 
     suspend fun executor(kind: TargetKind, owner: String): Executor = executor(kind)
 
+    /**
+     * The executor that opens [packageName] (null: a link): on a per-app screen the one where that app is open already,
+     * otherwise [owner]'s own.
+     */
+    suspend fun launchExecutor(kind: TargetKind, owner: String, packageName: String?): Executor = executor(kind, owner)
+
+    /** The app did not open: [owner] stays on the screen it had before [launchExecutor]. True when that is another one. */
+    fun undoLaunch(owner: String): Boolean = false
+
+    /** Puts [owner] on the user's per-app screen [name]; false when there is no such screen. */
+    fun useAppScreen(owner: String, name: String): Boolean = false
+
+    /** The user's open per-app screens for the agent, one "name: app" each. */
+    fun appScreens(): List<String> = emptyList()
+
+    /** Whether [owner] has a per-app screen to look at without opening one. */
+    fun hasAppScreen(owner: String): Boolean = peekExecutor(TargetKind.HIDDEN, owner) != null
+
     /** Existing executor without starting anything (null when none yet). */
     fun peekExecutor(kind: TargetKind): Executor?
 
     fun peekExecutor(kind: TargetKind, owner: String): Executor? = peekExecutor(kind)
 
     suspend fun releaseHidden(owner: String) {}
-    /** Whether the user keeps [owner]'s hidden screen popped out or in full screen: it stays open after the task. */
+    /** Whether the user keeps [owner]'s per-app screen popped out or in full screen: it stays open after the task. */
     fun hiddenWatched(owner: String): Boolean = false
 
     fun readinessInputs(): ReadinessInputs

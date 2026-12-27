@@ -50,13 +50,13 @@ object TargetResolver {
     )
 
     private val hiddenHints = Regex(
-        "\\b((?:hidden|invisible) screens?|(?:versteckt|unsichtbar)(?:er|en|em|e)? bildschirm(?:e|en)?)\\b",
+        "\\b((?:hidden|invisible|per[- ]app) screens?|(?:versteckt|unsichtbar)(?:er|en|em|e)? bildschirm(?:e|en)?|per[- ]app[- ]bildschirm(?:e|en)?)\\b",
         RegexOption.IGNORE_CASE,
     )
 
     fun mentionsHidden(prompt: String): Boolean = hiddenHints.containsMatchIn(prompt)
 
-    /** Whether [c] belongs on a hidden screen, open or not: such a task fails without one instead of moving elsewhere. */
+    /** Whether [c] belongs on a per-app screen, open or not: such a task fails without one instead of moving elsewhere. */
     fun wantsHidden(c: TargetContext): Boolean = when (c.requested) {
         Target.HIDDEN -> true
         Target.DESKTOP, Target.PHONE -> false
@@ -104,17 +104,17 @@ object TargetResolver {
 
         fun hidden(reason: String): TargetDecision =
             if (c.hiddenAvailable) TargetDecision(TargetKind.HIDDEN, false, reason)
-            else TargetDecision(null, false, c.hiddenProblem ?: "The hidden screen is unavailable.")
+            else TargetDecision(null, false, c.hiddenProblem ?: "The per-app screen is unavailable.")
 
         when (c.requested) {
-            Target.HIDDEN -> return hidden("requested hidden screen")
+            Target.HIDDEN -> return hidden("requested per-app screen")
             Target.DESKTOP -> return desktop("requested desktop")
             Target.PHONE -> return phone("requested phone")
             Target.AUTO -> Unit
         }
-        if (mentionsHidden(p)) return hidden("request mentions a hidden screen")
+        if (mentionsHidden(p)) return hidden("request mentions a per-app screen")
         when (c.defaultTarget) {
-            Target.HIDDEN -> return hidden("default target is a hidden screen")
+            Target.HIDDEN -> return hidden("default target is a per-app screen")
             Target.DESKTOP -> return desktop("the agent works on the DeX desktop (switch the target to Phone to use the phone screen)")
                 .let { if (it.kind != null) it else it.copy(reason = it.reason + " " + SWITCH_HINT) }
             Target.PHONE -> {
@@ -133,7 +133,7 @@ object TargetResolver {
             if (d.kind != null) return d
         }
         c.conversationTarget?.let { prev ->
-            if (prev == TargetKind.HIDDEN) return hidden("continuing on a hidden screen")
+            if (prev == TargetKind.HIDDEN) return hidden("continuing on a per-app screen")
             if (prev == TargetKind.PHONE || canUseDesktop(c)) {
                 return if (prev == TargetKind.DESKTOP) desktop("continuing on the desktop") else phone("continuing on the phone")
             }

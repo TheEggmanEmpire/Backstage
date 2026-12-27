@@ -490,7 +490,7 @@ class SwitchScreenTool : Tool {
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
         val kind = parseTarget(args.string("screen")) ?: throw ToolArgumentException("screen must be desktop, phone or hidden")
         val home = args.optBool("home") == true
-        if (home && kind == TargetKind.HIDDEN) return ToolResult.error("The hidden screen has no Home. Use launch_app.")
+        if (home && kind == TargetKind.HIDDEN) return ToolResult.error("The per-app screen has no Home. Use launch_app.")
         val exec = ctx.executor(kind)
         ctx.switchTarget(kind)
         if (home) exec.key("home")
@@ -500,19 +500,19 @@ class SwitchScreenTool : Tool {
 
 class ShowOnPhoneTool : Tool {
     override val name = "show_on_phone"
-    override val description = "Ask the user to move the active app from the hidden screen to the phone for a step only they can do."
+    override val description = "Ask the user to move the active app from the per-app screen to the phone for a step only they can do."
     override val schema = Schema.obj()
     override val agentOnly = true
     override val mutating = true
     override val targets = setOf(TargetKind.HIDDEN)
 
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
-        if (ctx.currentTarget != TargetKind.HIDDEN) return ToolResult.error("Work on a hidden screen before handing over an app.")
+        if (ctx.currentTarget != TargetKind.HIDDEN) return ToolResult.error("Work on a per-app screen before handing over an app.")
         val exec = ctx.executor(TargetKind.HIDDEN) as? com.eggman.backstage.exec.HiddenExecutor
-            ?: return ToolResult.error("The hidden screen is unavailable.")
-        val tasks = exec.hiddenScreen.tasks() ?: return ToolResult.error("The hidden screen's app could not be verified.")
+            ?: return ToolResult.error("The per-app screen is unavailable.")
+        val tasks = exec.hiddenScreen.tasks() ?: return ToolResult.error("The per-app screen's app could not be verified.")
         val app = tasks.firstOrNull { it.focused || it.visible }
-            ?: return ToolResult.error("There is no app on the hidden screen to show.")
+            ?: return ToolResult.error("There is no app on the per-app screen to show.")
         if (ctx.hooks?.confirmAlways("Move ${app.name} to the phone so you can continue in the app?") != true)
             return ToolResult.error("The user did not approve moving the app to the phone.")
         val current = exec.hiddenScreen.tasks()?.firstOrNull { it.focused || it.visible }

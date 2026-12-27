@@ -14,6 +14,7 @@ import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.SurfaceScope
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.host.DesktopHost.Presentation
+import com.eggman.backstage.ui.hidden.AppScreens
 import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -173,6 +174,11 @@ object ShellLifecycle {
         AgentAccess.host()?.let { host ->
             SurfaceScope.launch { runCatching { if (host.sessionActive()) host.setPresentation(Presentation.HIDDEN) } }
         }
+        return openApp(context)
+    }
+
+    /** Opens Backstage on the phone from one of its floating windows. */
+    fun openApp(context: Context): Boolean {
         val starter: Context = runCatching { com.eggman.backstage.a11y.AgentAccessibility.instance?.service }.getOrNull() ?: context
         val launch = starter.packageManager.getLaunchIntentForPackage(starter.packageName)
             ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
@@ -238,6 +244,7 @@ object ShellLifecycle {
         keepArmedUntil = 0L
         _keepBackground.value = false
         chip = Target.DESKTOP
+        appScreenPopup = null
         runningTarget = null
         chipKnown = false
         _phoneMode.value = false
@@ -283,6 +290,9 @@ object ShellLifecycle {
         runCatching { activity.display?.displayId ?: Display.DEFAULT_DISPLAY }.getOrDefault(Display.DEFAULT_DISPLAY) ==
             Display.DEFAULT_DISPLAY
 
+    /** The per-app screen that popped out by itself: it goes back into the app when the user returns. */
+    private var appScreenPopup: String? = null
+
     private fun setVisible(value: Boolean) {
         if (_visible.value == value) return
         _visible.value = value
@@ -290,6 +300,9 @@ object ShellLifecycle {
         val context = app ?: return
         val host = AgentAccess.host() ?: return
         val settings = runCatching { SettingsStores.get(context) }.getOrNull() ?: return
+        if (value) appScreenPopup?.let(AppScreens::popInByItself).also { appScreenPopup = null }
+        else appScreenPopup = ShellPresence.appScreenToPopOut(if (AppScreens.onHome) Target.HIDDEN else runningTarget ?: chip, settings.popOutOnLeave, AppScreens.owners(), AppScreens.shown())
+            ?.also { AppScreens.popOutByItself(context, it) }
         val presentation = runCatching { if (host.sessionActive()) host.presentation() else Presentation.NONE }
             .getOrDefault(Presentation.NONE)
         val decision = if (value) {

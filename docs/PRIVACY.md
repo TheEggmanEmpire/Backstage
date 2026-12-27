@@ -25,7 +25,7 @@ When you enable agent control and start a task, the agent can receive visible te
 and, when vision is enabled, screenshots of the selected display. Screen content may contain messages, contact
 details, documents, location, financial or health information, and other sensitive information from other apps.
 The agent sends relevant context to your selected AI endpoint to produce responses and determine actions. You
-choose the desktop, phone or hidden screen target. Turning off the relevant accessibility service stops its screen access.
+choose the desktop, phone or per-app screen target. Turning off the relevant accessibility service stops its screen access.
 Stellar and Shizuku Plus provide local desktop privileges. The GitHub build also supports Dextop's embedded
 wireless debugging.
 

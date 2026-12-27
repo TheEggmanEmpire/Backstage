@@ -31,6 +31,7 @@ import com.eggman.backstage.tools.AndroidDeviceServices
 import com.eggman.backstage.tools.DeviceServices
 import com.eggman.backstage.tools.ToolRegistry
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
@@ -89,6 +90,8 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
     @Volatile private var desktop: DesktopExecutor? = null
 
     private val hiddenExecutors = java.util.concurrent.ConcurrentHashMap<String, HiddenExecutor>()
+    /** What each owner worked with before its last launch, for a launch that fails. */
+    private val beforeLaunch = java.util.concurrent.ConcurrentHashMap<String, HiddenExecutor>()
 
     override fun llm(config: ProviderConfig): LlmClient = LlmFactory.create(config)
 
@@ -115,29 +118,45 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
 
     override suspend fun executor(kind: TargetKind): Executor = executor(kind, HiddenScreenHost.MAIN_OWNER)
 
-    override suspend fun executor(kind: TargetKind, owner: String): Executor {
-        return if (kind == TargetKind.HIDDEN) {
-            hiddenProblem()?.let(::error)
-            if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
-                execLock.withLock { AccessibilityAutoEnable.ensureConnected(context) }
-            }
-            val known = hiddenExecutors[owner]
-            val screen = try {
-                checkNotNull(DesktopHosts.hidden()).openHiddenScreen(owner)
-            } catch (e: CancellationException) {
-                // The display may exist although nobody received it.
-                if (known?.hiddenScreen?.open != true) withContext(NonCancellable) { releaseHidden(owner) }
+    private fun openScreens() = DesktopHosts.hidden()?.hiddenScreens().orEmpty()
+    private fun userScreens() = openScreens().filter { HiddenScreenHost.isUsers(it.owner) && it.open }
+
+    override suspend fun launchExecutor(kind: TargetKind, owner: String, packageName: String?): Executor =
+        if (kind == TargetKind.HIDDEN) {
+            AgentScreens.shared.settleLaunch(owner)
+            val previous = hiddenExecutors[owner]
+            if (previous == null) beforeLaunch.remove(owner) else beforeLaunch[owner] = previous
+            try {
+                hiddenExecutor(owner) { AgentScreens.shared.forLaunch(owner, packageName, openScreens()) }
+            } catch (e: Throwable) {
+                undoLaunch(owner)
                 throw e
             }
-            screen.operationProblem()?.let { reason -> screen.close(); error(reason) }
-            if (phoneLocked() && !screen.runsWhileLocked) {
-                screen.close()
-                error("Unlock the phone to work on this hidden screen.")
-            }
-            hiddenExecutors.compute(owner) { _, previous ->
-                previous?.takeIf { it.hiddenScreen === screen } ?: HiddenExecutor(screen, ownPackages)
-            }!!.withScreenshotSettings()
-        } else execLock.withLock {
+        } else executor(kind, owner)
+
+    override fun undoLaunch(owner: String): Boolean {
+        if (!AgentScreens.shared.undoLaunch(owner)) return false
+        // Approvals and element checks read the known executor: it has to be the one of the screen worked on.
+        val previous = beforeLaunch.remove(owner)?.takeIf { it.hiddenScreen.open }
+        if (previous == null) hiddenExecutors.remove(owner)
+        else {
+            hiddenExecutors[owner] = previous
+            AgentScreens.shared.worksOn(owner, previous.hiddenScreen.owner)
+        }
+        return true
+    }
+
+    override fun useAppScreen(owner: String, name: String): Boolean = AgentScreens.shared.use(owner, name, openScreens())
+
+    override fun appScreens(): List<String> =
+        userScreens().map { "${it.owner}: ${com.eggman.backstage.tools.HiddenScreensTool.appOn(it) ?: "no app"}" }
+
+    override fun hasAppScreen(owner: String): Boolean = peekExecutor(TargetKind.HIDDEN, owner) != null ||
+        openScreens().any { it.owner == owner && it.open } || userScreens().size == 1
+
+    override suspend fun executor(kind: TargetKind, owner: String): Executor =
+        if (kind == TargetKind.HIDDEN) hiddenExecutor(owner) { AgentScreens.shared.forWork(owner, openScreens()) }
+        else execLock.withLock {
             if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
                 AccessibilityAutoEnable.ensureConnected(context)
             }
@@ -145,6 +164,32 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
                            else desktopExecutor()
             executor.withScreenshotSettings()
         }
+
+    /** [usersScreen] picks a screen of the user to work on; null opens [owner]'s own. */
+    private suspend fun hiddenExecutor(owner: String, usersScreen: () -> com.eggman.backstage.host.HiddenScreen?): Executor {
+        hiddenProblem()?.let(::error)
+        if (AgentAccessibility.instance == null && settings.mayAutoEnableAccessibility) {
+            execLock.withLock { AccessibilityAutoEnable.ensureConnected(context) }
+        }
+        val known = hiddenExecutors[owner]
+        val borrowed = withContext(Dispatchers.IO) { usersScreen() }
+        val screen = borrowed ?: try {
+            checkNotNull(DesktopHosts.hidden()).openHiddenScreen(owner)
+        } catch (e: CancellationException) {
+            // The display may exist although nobody received it.
+            if (known?.hiddenScreen?.open != true) withContext(NonCancellable) { releaseHidden(owner) }
+            throw e
+        }
+        // A screen of the user stays, whatever keeps the agent from using it.
+        screen.operationProblem()?.let { reason -> if (borrowed == null) screen.close(); error(reason) }
+        if (phoneLocked() && !screen.runsWhileLocked) {
+            if (borrowed == null) screen.close()
+            error("Unlock the phone to work on this per-app screen.")
+        }
+        AgentScreens.shared.worksOn(owner, screen.owner)
+        return hiddenExecutors.compute(owner) { _, previous ->
+            previous?.takeIf { it.hiddenScreen === screen } ?: HiddenExecutor(screen, ownPackages)
+        }!!.withScreenshotSettings()
     }
 
     private fun Executor.withScreenshotSettings(): Executor = apply {
@@ -155,11 +200,11 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
     }
 
     private fun hiddenProblem(): String? {
-        if (PLAY_DISTRIBUTION) return "Hidden screens are unavailable in this build."
-        val host = DesktopHosts.hidden() ?: return "This build has no hidden screen host."
-        if (!settings.onboardingDone) return "Finish Backstage setup before opening a hidden screen."
+        if (PLAY_DISTRIBUTION) return "Per-app screens are unavailable in this build."
+        val host = DesktopHosts.hidden() ?: return "This build has no per-app screen host."
+        if (!settings.onboardingDone) return "Finish Backstage setup before opening a per-app screen."
         if (phoneLocked() && DesktopHosts.extras()?.runWhileLocked() != true)
-            return "Unlock the phone to use a hidden screen."
+            return "Unlock the phone to use a per-app screen."
         return host.hiddenScreenProblem()
     }
 
@@ -167,9 +212,11 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
 
     override suspend fun releaseHidden(owner: String) {
         val executor = hiddenExecutors.remove(owner)
+        beforeLaunch.remove(owner)
+        AgentScreens.shared.forget(owner)
         // The executor may still hold a screen that was closed and replaced: the live one of this owner goes too.
         val live = DesktopHosts.hidden()?.hiddenScreens()?.firstOrNull { it.owner == owner }
-        listOfNotNull(executor?.hiddenScreen, live).distinct().forEach { it.close() }
+        listOfNotNull(executor?.hiddenScreen, live).distinct().filterNot { HiddenScreenHost.isUsers(it.owner) }.forEach { it.close() }
     }
 
     /** Keyguard up, or the phone's own screen off (then a desktop in the phone's display group sleeps too). */

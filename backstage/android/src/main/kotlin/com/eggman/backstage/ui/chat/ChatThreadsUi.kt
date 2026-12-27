@@ -59,7 +59,7 @@ object ChatThreadTexts {
         when (t.target?.lowercase()) {
             "desktop" -> add("DeX desktop")
             "phone" -> add("Phone")
-            "hidden" -> add("Hidden screen")
+            "hidden" -> add("Per-app screen")
         }
         add(if (t.messageCount == 1) "1 message" else "${t.messageCount} messages")
         if (t.steps > 0) add(if (t.steps == 1) "1 step" else "${t.steps} steps")

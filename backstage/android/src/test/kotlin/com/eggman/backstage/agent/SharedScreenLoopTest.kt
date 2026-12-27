@@ -88,6 +88,26 @@ class SharedScreenLoopTest {
         assertTrue(results.errors.single(), results.errors.single().contains("another agent used the screen"))
     }
 
+    @Test fun listingPerAppScreensIsNoLookAtTheScreen() = runBlocking {
+        val results = Results()
+        val scripted = ScriptedLlm(script(
+            call("get_screen"),
+            call("app_screens", """{"action":"list"}"""),
+            call("tap", """{"index":0}"""),
+            call("finish", """{"summary":"done","success":true}"""),
+        ))
+        var request = 0
+        // Another agent reads the screen before this one lists the per-app screens.
+        val llm = object : LlmClient by scripted {
+            override suspend fun complete(request0: LlmRequest) =
+                scripted.complete(request0).also { if (++request == 2) exec.screen() }
+        }
+        loop(llm, ToolRegistry.Availability(desktop = false), turns = ScreenTurns(), listener = results)
+            .run(mutableListOf(Message.user("open the composer")))
+        assertTrue(exec.actions.isEmpty())
+        assertTrue(results.errors.toString(), results.errors.any { it.startsWith("tap") && it.contains("another agent used the screen") })
+    }
+
     @Test fun theTaskBudgetLimitsEveryAgentOfTheTask() = runBlocking {
         val budget = TaskBudget(1)
         assertTrue(budget.tryTake())

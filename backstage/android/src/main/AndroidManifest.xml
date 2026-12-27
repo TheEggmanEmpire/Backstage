@@ -440,6 +440,17 @@
             android:windowSoftInputMode="adjustResize|stateAlwaysVisible"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode" />
 
+        <!-- A per-app screen in full screen, or the list of apps to open on one. Translucent: the app behind it is not left. -->
+        <activity
+            android:name="com.eggman.backstage.ui.hidden.AppScreenActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Backstage.MiniChat"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode" />
+
         <!-- Home-screen widgets (RemoteViews) + their helper activities -->
         <receiver
             android:name="com.eggman.backstage.entry.ListenWidget"

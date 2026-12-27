@@ -42,6 +42,8 @@ data class PromptContext(
     /** Shared user-editable guidance, independent of skill installation. */
     val globalInstructions: String = com.eggman.backstage.data.Settings.DEFAULT_GLOBAL_INSTRUCTIONS,
     val hiddenAvailable: Boolean = false,
+    /** The user's open per-app screens ([AgentEnvironment.appScreens]). */
+    val appScreens: List<String> = emptyList(),
 )
 
 /**
@@ -81,12 +83,12 @@ object SystemPrompt {
     """.trimIndent()
 
     fun hiddenScreenRules(phoneAllowed: Boolean): String = """
-        ## Hidden screen
-        Work on the hidden screen in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. The user can watch and touch it.
+        ## Per-app screen
+        The per-app screen (users may also say hidden screen) is a phone-sized screen of its own. Work on it in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. The user can watch and touch it.
         - Open and change apps with launch_app, web pages and links with open_url. Each call wakes the screen, starts the app, waits for it and repairs the screen itself if needed. When it says the app opened, start working with the screen it returned.
-        - If launch_app fails, try it once more at most. Then stop and tell the user the reason it gave. Never start, wake or inspect apps on the hidden screen with adb_command (am, monkey, input, dumpsys, wm), and never move to the desktop or the phone on your own.
+        - If launch_app fails, try it once more at most. Then stop and tell the user the reason it gave. Never start, wake or inspect apps on the per-app screen with adb_command (am, monkey, input, dumpsys, wm), and never move to the desktop or the phone on your own.
         - A dark picture alone is no failure: protected apps show black in screenshots. If the screen listing has elements, work with them.
-        - An app open on the desktop or on another hidden screen must be closed there first. Some apps allow one window only: if such an app is in front on the phone, ask the user to leave it.
+        - An app open on the desktop or on another per-app screen must be closed there first. Some apps allow one window only: if such an app is in front on the phone, ask the user to leave it.
         - For a sign-in, CAPTCHA or similar step the user must perform, use show_on_phone and wait for the user's approval and completion. ${if (!phoneAllowed) "Phone actions remain off-limits after the handoff." else ""}
     """.trimIndent()
 
@@ -124,8 +126,16 @@ object SystemPrompt {
             null -> appendLine("No screen is attached to this conversation yet; screen tools will pick the right one when needed.")
         }
         if (c.desktopAvailable && c.target != TargetKind.DESKTOP) appendLine("A Dextop desktop is available: desktop_start moves your work there so the phone stays free.")
-        if (c.hiddenAvailable) appendLine("Hidden screens: hidden_screens opens apps on extra screens for the user and closes them again when asked." +
+        if (c.hiddenAvailable) appendLine("Per-app screens: app_screens opens apps on extra screens for the user and closes them again when asked." +
             (if (c.target == TargetKind.DESKTOP) " Screen subagents can each work on one of their own." else ""))
+        if (c.appScreens.isNotEmpty()) {
+            appendLine("Per-app screens the user has open right now:")
+            c.appScreens.forEach { appendLine("- $it") }
+            appendLine("These are yours to work in: a request about one of these apps means the open one, with everything the user already did there. " +
+                "launch_app with that app" + (if (c.target == TargetKind.HIDDEN) "" else " and screen hidden") + " takes you to its screen; app_screens action use does the same by name. " +
+                "Never open a second copy or close one of these to start over." +
+                (if (c.appScreens.size == 1) " When the user names no app, they mean this one." else ""))
+        }
         if (c.desktopAvailable && c.target != TargetKind.HIDDEN) {
             appendLine()
             appendLine(SCREENS_AND_WINDOWS.trimIndent())

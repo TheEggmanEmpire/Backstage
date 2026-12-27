@@ -124,17 +124,17 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
     @Volatile private var hidden: BackstageHiddenScreens? = null
 
     override fun hiddenScreenProblem(): String? {
-        val screens = hidden ?: return "The hidden screen host is unavailable."
+        val screens = hidden ?: return "The per-app screen host is unavailable."
         return screens.hiddenScreenProblem()
     }
 
     override suspend fun openHiddenScreen(owner: String): HiddenScreen =
-        checkNotNull(hidden) { "The hidden screen host is unavailable." }.openHiddenScreen(owner)
+        checkNotNull(hidden) { "The per-app screen host is unavailable." }.openHiddenScreen(owner)
 
     override fun hiddenScreens(): List<HiddenScreen> = hidden?.hiddenScreens().orEmpty()
 
     override suspend fun openUserScreen(): com.eggman.backstage.host.HiddenScreen =
-        checkNotNull(hidden) { "Hidden screens are unavailable." }.openUserScreen()
+        checkNotNull(hidden) { "Per-app screens are unavailable." }.openUserScreen()
     override suspend fun closeHiddenScreens() { hidden?.closeHiddenScreens() }
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -233,7 +233,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         })
         dex?.install()
         hidden = BackstageHiddenScreens(context.applicationContext, this, { privileged() }, ::runWhileLocked,
-            taskBridge, ::desktopTask, ::injectOnDisplay, ::givePhoneFocus).also { it.start() }
+            taskBridge, ::appScreenTask, ::injectOnDisplay, ::givePhoneFocus).also { it.start() }
+        com.eggman.backstage.host.AppPopupFactory.current = com.eggman.backstage.host.AppPopupFactory(::BackstageAppPopup)
         DesktopHosts.current = this
     }
 
@@ -673,12 +674,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         val tasks = runCatching { taskBridge.tasks(Display.DEFAULT_DISPLAY) }
             .onFailure { Log.w(TAG, "phone tasks unavailable", it) }.getOrNull() ?: return null
         val phone = tasks.map { DesktopLaunchPolicy.PhoneTask(it.packageName, it.visible) }
-        val label = appContext?.let { context ->
-            runCatching {
-                val pm = context.packageManager
-                pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
-            }.getOrNull()
-        }
+        val label = appLabel(packageName)
         return DesktopLaunchPolicy.phoneConflict(packageName, phone, presentation, label)
     }
 
@@ -1098,7 +1094,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
             .onFailure { Log.w(TAG, "returning the focus to the phone failed", it) }
     }
 
-    /** Focus for the phone's front app after input on a hidden screen, once the platform has settled. */
+    /** Focus for the phone's front app after input on a per-app screen, once the platform has settled. */
     private fun givePhoneFocus() = POINTER_FOCUS_RETURN_MS.forEach { delay ->
         runCatching { focusExecutor.schedule({ if (privileged()) runCatching { phoneFrontTask()?.let(taskBridge::focus) } }, delay, TimeUnit.MILLISECONDS) }
     }
@@ -1383,10 +1379,25 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         }
     }
 
+    private val appLabels = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** The name the launcher shows for [packageName], or null when it is not installed. */
+    private fun appLabel(packageName: String): String? = appLabels[packageName] ?: appContext?.let { context ->
+        runCatching {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        }.getOrNull()?.takeIf { it.isNotBlank() }?.also { appLabels[packageName] = it }
+    }
+
+    /** A per-app screen is named after its app, whatever title the app gives its task. */
+    private fun appScreenTask(task: TaskSnapshot) =
+        desktopTask(task).let { it.copy(label = appLabel(it.packageName) ?: it.label) }
+
     private fun desktopTask(task: TaskSnapshot) = com.eggman.backstage.host.DesktopTask(
         taskId = task.taskId,
         packageName = task.packageName,
-        label = task.label,
+        // Few apps name their tasks.
+        label = task.label?.takeIf { it.isNotBlank() } ?: appLabel(task.packageName),
         displayId = task.displayId,
         activityType = task.activityType,
         visible = task.visible,

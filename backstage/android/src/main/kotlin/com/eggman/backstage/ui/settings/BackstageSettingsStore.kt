@@ -71,6 +71,7 @@ interface BackstageSettingsStore {
     var maxSteps: Int
     /** The agent chat's live desktop view is collapsed. */
     var agentDesktopCollapsed: Boolean
+    var appScreensCollapsed: Boolean
         get() = false
         set(@Suppress("UNUSED_PARAMETER") v) = Unit
     /** Chat threads kept in the chat history. */
@@ -271,6 +272,7 @@ class CoreSettingsStore(private val s: Settings) : BackstageSettingsStore {
     override var maxSteps: Int get() = s.maxSteps; set(v) { s.maxSteps = v }
     override var chatThreadsMax: Int get() = s.chatThreadsMax; set(v) { s.chatThreadsMax = v }
     override var agentDesktopCollapsed: Boolean get() = s.agentDesktopCollapsed; set(v) { s.agentDesktopCollapsed = v }
+    override var appScreensCollapsed: Boolean get() = s.appScreensCollapsed; set(v) { s.appScreensCollapsed = v }
     override var defaultTarget: Target get() = s.defaultTarget; set(v) { s.defaultTarget = v }
     override var externalPhoneControl: Boolean get() = s.externalPhoneControl; set(v) { s.externalPhoneControl = v }
     override var showAgentCursor: Boolean get() = s.showAgentCursor; set(v) { s.showAgentCursor = v }

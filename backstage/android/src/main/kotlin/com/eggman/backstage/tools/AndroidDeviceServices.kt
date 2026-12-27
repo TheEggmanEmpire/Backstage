@@ -40,6 +40,16 @@ class AndroidDeviceServices(private val context: Context, private val settings: 
     override fun defaultApps(): List<com.eggman.backstage.exec.DefaultApp> =
         runCatching { com.eggman.backstage.exec.DefaultAppsCache.current(context) }.getOrDefault(emptyList())
 
+    override fun linkApp(uri: String): String? = runCatching {
+        val pm = context.packageManager
+        val intent = com.eggman.backstage.exec.SafeIntents.forUri(uri, setOf(context.packageName),
+            { pm.resolveActivity(it, 0)?.activityInfo?.packageName }) {
+            com.eggman.backstage.exec.DefaultAppsCache.pinForLink(context, it, setOf(context.packageName))
+        }
+        // "android" is the system's own list of apps to choose from.
+        (intent.`package` ?: pm.resolveActivity(intent, 0)?.activityInfo?.packageName)?.takeIf { it != "android" }
+    }.getOrNull()
+
     override suspend fun httpGet(url: String, headers: Map<String, String>): HttpResult {
         val b = Request.Builder().url(url).get()
         headers.forEach { (k, v) -> b.header(k, v) }

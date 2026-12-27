@@ -414,7 +414,8 @@ class AgentLoop(
         // A background tool must never adopt a listing another agent captured in the meantime.
         if (tool?.targets?.isNotEmpty() == true || call.name in TURN_ALWAYS) executorPeek(call)?.let { e ->
             if (call.name !in TURN_FREE && e === exec && e.lastScreen === beforeCall) return@let
-            val listing = if (call.name in TURN_FREE) com.eggman.backstage.tools.Observe.shownTo(ctx, e) else e.lastScreen
+            // Managing per-app screens shows a listing only when it moves the agent to one.
+            val listing = if (call.name in TURN_FREE || call.name == com.eggman.backstage.tools.HiddenScreensTool.NAME) com.eggman.backstage.tools.Observe.shownTo(ctx, e) else e.lastScreen
             synchronized(seenByMe) { seenByMe[e] = listing }
         }
         return result
@@ -620,7 +621,9 @@ class AgentLoop(
         /** Screen waits: they only read, and holding the turn would starve the agents they wait for. */
         val TURN_FREE = setOf("wait", "await_screen_change")
         /** No screen target, but the screen must stay still meanwhile (the user acts on it). */
-        val TURN_ALWAYS = setOf("pending_user_action", "window_control", "window_state")
+        val TURN_ALWAYS = setOf("pending_user_action", "window_control", "window_state",
+            // Changes which per-app screen the agents that share one work on.
+            com.eggman.backstage.tools.HiddenScreensTool.NAME)
     }
 }
 

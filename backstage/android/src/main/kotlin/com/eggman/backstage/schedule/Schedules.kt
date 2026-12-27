@@ -50,7 +50,7 @@ object Schedules {
             ?: return "This task is already running (started less than a minute ago)."
         val state = AgentAccess.state().value
         val busyNow = StatusText.isActive(state.current) || state.queueSize > 0
-        // Words in the instruction choose the hidden screen here as they do when the task starts.
+        // Words in the instruction choose the per-app screen here as they do when the task starts.
         val target = if (task.target == Target.AUTO && com.eggman.backstage.exec.TargetResolver.mentionsHidden(task.prompt.lowercase())) Target.HIDDEN
             else task.target
         val decision = ScheduleRunPolicy.decide(
@@ -252,7 +252,7 @@ object ScheduleRunPolicy {
         else -> Decision.RUN
     }
 
-    /** [default]: where the user lets the agent work; an AUTO run follows it to the hidden screen. */
+    /** [default]: where the user lets the agent work; an AUTO run follows it to the per-app screen. */
     fun targetWhileLocked(target: Target, locked: Boolean, desktop: Boolean, hidden: Boolean = false, default: Target = Target.DESKTOP): Target? =
         if (!locked) target else when (if (target == Target.AUTO && default == Target.HIDDEN) Target.HIDDEN else target) {
             Target.AUTO, Target.DESKTOP -> Target.DESKTOP.takeIf { desktop }
@@ -266,7 +266,7 @@ object ScheduleRunPolicy {
         )
     }.getOrDefault(false)
 
-    /** A hidden screen is created for the run, so it only needs the user's "run while locked" choice and shell access. */
+    /** A per-app screen is created for the run, so it only needs the user's "run while locked" choice and shell access. */
     fun hiddenAvailableWhileLocked(): Boolean = runCatching {
         val host = AgentAccess.host()
         !com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION && host is com.eggman.backstage.host.HiddenScreenHost &&

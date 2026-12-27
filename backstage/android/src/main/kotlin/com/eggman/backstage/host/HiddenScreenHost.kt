@@ -10,11 +10,11 @@ import android.graphics.Bitmap
  * `DesktopHosts.current as? HiddenScreenHost` and works without it.
  */
 interface HiddenScreenHost {
-    /** Why no hidden screen can be opened right now (no privileged access, unsupported Android), or null when one can. */
+    /** Why no per-app screen can be opened right now (no privileged access, unsupported Android), or null when one can. */
     fun hiddenScreenProblem(): String?
 
     /**
-     * The hidden screen of [owner], created when it has none. Throws [IllegalStateException] with a readable reason
+     * The per-app screen of [owner], created when it has none. Throws [IllegalStateException] with a readable reason
      * when the platform refuses the display or [MAX_SCREENS] are open.
      */
     suspend fun openHiddenScreen(owner: String): HiddenScreen
@@ -22,10 +22,10 @@ interface HiddenScreenHost {
     /** One more screen for the user, under a name no other screen has. */
     suspend fun openUserScreen(): HiddenScreen = openHiddenScreen(nextUserOwner(hiddenScreens().map { it.owner }))
 
-    /** Every open hidden screen, oldest first. */
+    /** Every open per-app screen, oldest first. */
     fun hiddenScreens(): List<HiddenScreen>
 
-    /** Closes the agents' hidden screens (Stop). Those the user opened stay. */
+    /** Closes the agents' per-app screens (Stop). Those the user opened stay. */
     suspend fun closeHiddenScreens()
 
     companion object {
@@ -42,7 +42,7 @@ interface HiddenScreenHost {
     }
 }
 
-/** The hidden screen where [packageName] is open; launching it elsewhere would pull it away from the agent working there. */
+/** The per-app screen where [packageName] is open; launching it elsewhere would pull it away from the agent working there. */
 fun DesktopHosts.hiddenScreenWith(packageName: String): HiddenScreen? =
     hidden()?.hiddenScreens()?.firstOrNull { screen -> screen.tasks()?.any { it.packageName == packageName } == true }
 
@@ -61,7 +61,7 @@ interface HiddenScreen {
     val launchNote: String? get() = null
     /** Whether the display is gone and its place is free; [open] is already false while it is closing. */
     val removed: Boolean get() = !open
-    fun operationProblem(): String? = if (open) null else "The hidden screen is closed."
+    fun operationProblem(): String? = if (open) null else "The per-app screen is closed."
 
     /** Latest frame, or null when the display has drawn none. The caller owns the bitmap. */
     suspend fun captureFrame(): Bitmap?
@@ -82,7 +82,7 @@ interface HiddenScreen {
 
     /**
      * Why [packageName] may not be opened here, or null: it is in use on the phone, on the desktop or on another
-     * hidden screen, and opening it here would take it away from there.
+     * per-app screen, and opening it here would take it away from there.
      */
     fun launchRefusal(packageName: String): String?
     fun launchPackage(packageName: String): Boolean

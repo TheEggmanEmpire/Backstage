@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import com.eggman.backstage.agent.AgentScreens
 import com.eggman.backstage.host.DesktopHosts
 import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.PlayerFit
@@ -25,11 +26,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The live picture of [owner]'s hidden screen ([bound], or the first one seen), fitted into the view on black. Touches on the picture go to the app on
+ * The live picture of [owner]'s per-app screen ([bound], or the first one seen), fitted into the view on black. Touches on the picture go to the app on
  * that screen. Frames are read only while the view is on screen and only when the display drew something new.
  */
 @SuppressLint("ViewConstructor")
-internal class HiddenScreenView(
+class HiddenScreenView(
     context: Context,
     private val owner: String,
     /** Stays with this screen: a later one under the same name never appears under this view's title. */
@@ -56,7 +57,15 @@ internal class HiddenScreenView(
         textSize = 13 * resources.displayMetrics.scaledDensity
     }
 
-    init { contentDescription = "Live hidden screen" }
+    /** Marks the screen an agent works on. */
+    private val agentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AGENT_BLUE
+        style = Paint.Style.STROKE
+        strokeWidth = 3 * resources.displayMetrics.density
+    }
+    private var agentWorking = false
+
+    init { contentDescription = "Live per-app screen" }
 
     private fun screen(): HiddenScreen? = (bound
         ?: DesktopHosts.hidden()?.hiddenScreens()?.firstOrNull { it.owner == owner }?.also { bound = it })?.takeIf { it.open }
@@ -107,6 +116,8 @@ internal class HiddenScreenView(
                 continue
             }
             missing = 0
+            val working = AgentScreens.working(screen.owner)
+            if (working != agentWorking) { agentWorking = working; invalidate() }
             val display = screen.displayId
             if (display != frameDisplay) {
                 frameDisplay = display
@@ -139,6 +150,10 @@ internal class HiddenScreenView(
         picture = PlayerFit.fit(width, height, displayWidth, displayHeight)
         target.set(picture.left, picture.top, picture.right, picture.bottom)
         canvas.drawBitmap(bitmap, null, target, paint)
+        if (agentWorking) {
+            val half = agentPaint.strokeWidth / 2
+            canvas.drawRect(target.left + half, target.top + half, target.right - half, target.bottom - half, agentPaint)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -162,9 +177,11 @@ internal class HiddenScreenView(
         return true
     }
 
-    private companion object {
-        const val ACTIVE_MS = 50L
-        const val IDLE_MS = 120L
-        const val EMPTY = "Waiting for a picture"
+    companion object {
+        /** Frame around a screen an agent works on. */
+        val AGENT_BLUE = Color.rgb(47, 128, 255)
+        private const val ACTIVE_MS = 50L
+        private const val IDLE_MS = 120L
+        private const val EMPTY = "Waiting for a picture"
     }
 }

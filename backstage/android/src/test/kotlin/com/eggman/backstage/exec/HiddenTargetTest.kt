@@ -15,7 +15,7 @@ class HiddenTargetTest {
 
     @Test fun routesHiddenWordingAndDefaultsWhileKeepingBackgroundOnDesktop() {
         for (default in listOf(Target.DESKTOP, Target.AUTO, Target.HIDDEN)) {
-            for (text in listOf("on a hidden screen", "on an invisible screen", "auf einem versteckten Bildschirm", "use hidden screens")) {
+            for (text in listOf("on a per-app screen", "in per app screens", "on a hidden screen", "on an invisible screen", "auf einem versteckten Bildschirm", "use hidden screens")) {
                 val context = available.copy(defaultTarget = default, prompt = text)
                 assertEquals(TargetKind.HIDDEN, TargetResolver.resolve(context).kind)
                 assertFalse(TargetResolver.phoneAllowed(context))

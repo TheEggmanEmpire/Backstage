@@ -40,9 +40,14 @@ class OpenFromPopupAndChatPlayerTest {
 
     @Test fun theCollapsedStateIsRemembered() {
         val settings = memorySettings()
+        assertEquals(0, DesktopPaneRules.maxHeightDp(640, keyboardDp = 300))
+        assertTrue(DesktopPaneRules.maxHeightDp(900, keyboardDp = 340) < DesktopPaneRules.maxHeightDp(900, keyboardDp = 0))
         assertFalse(settings.agentDesktopCollapsed)
         settings.agentDesktopCollapsed = true
         assertTrue(settings.agentDesktopCollapsed)
+        assertFalse(settings.appScreensCollapsed)
+        settings.appScreensCollapsed = true
+        assertTrue(settings.appScreensCollapsed)
     }
 
     @Test fun onePlayerSurfaceOwnerAtATime() {

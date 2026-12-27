@@ -102,7 +102,11 @@ object RoutineTools {
         val context = object : ToolContext by ctx, PeekableContext {
             override fun peek(kind: TargetKind): Executor? = (ctx as? PeekableContext)?.peek(kind)
 
-            override suspend fun executor(kind: TargetKind?): Executor = ctx.executor(kind).also { exec ->
+            override suspend fun executor(kind: TargetKind?): Executor = watched(ctx.executor(kind))
+            override suspend fun launchExecutor(kind: TargetKind?, packageName: String?): Executor =
+                watched(ctx.launchExecutor(kind, packageName))
+
+            private suspend fun watched(exec: Executor): Executor = exec.also {
                 if (actual == null) {
                     actual = exec
                     before = exec.lastScreen ?: readScreen(exec)
@@ -283,8 +287,9 @@ object RoutineTools {
             if (!checkNotNull(task).claimReplay(routine.id)) {
                 return ToolResult.error("That routine already ran or stopped in this task. Check what happened before continuing.")
             }
-            val player = RoutinePlayer(ctx::executor, hooks::confirmAlways,
-                beforeStep = { _, _ -> checkNotNull(task).beforeStep() }, playDistribution = PLAY_DISTRIBUTION)
+            val player = RoutinePlayer({ ctx.launchExecutor(it, routine.startApp(ctx.services::linkApp)) }, hooks::confirmAlways,
+                beforeStep = { _, _ -> checkNotNull(task).beforeStep() }, playDistribution = PLAY_DISTRIBUTION,
+                launchScreen = { ctx.launchExecutor(routine.target, it.opens(ctx.services::linkApp)) }, undoLaunch = { ctx.undoLaunch() })
             val execute: suspend () -> RoutineResult = { player.playInTask(routine, input) }
             val result = ctx.screenTurns?.turn(block = execute) ?: execute()
             if (result is RoutineResult.Stopped) {

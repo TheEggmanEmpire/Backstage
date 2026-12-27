@@ -13,6 +13,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -182,7 +183,8 @@ private fun AppRoot(vm: AgentViewModel, updateRequests: kotlinx.coroutines.flow.
             if (!sub && !wide) ShellNavigation(wide = false) { page -> activity?.let { openHome(it, page) } }
         },
     ) { padding ->
-        Row(Modifier.padding(padding).fillMaxSize()) {
+        // The space of the bottom bar counts towards the keyboard, which covers it: no empty strip above the keyboard.
+        Row(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
             if (!sub && wide) ShellNavigation(wide = true) { page -> activity?.let { openHome(it, page) } }
             Column(Modifier.weight(1f)) {
                 if (!sub) AiTabs(screen) { vm.screen.value = it }

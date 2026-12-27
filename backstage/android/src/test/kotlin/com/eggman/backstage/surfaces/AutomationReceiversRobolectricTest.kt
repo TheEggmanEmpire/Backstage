@@ -42,6 +42,17 @@ class Boom : java.io.Serializable {
     }
 }
 
+/** The broadcasts sent so far. Background work may add one while the list is copied: then it is copied again. */
+private fun org.robolectric.shadows.ShadowApplication.sentBroadcasts(): List<Intent> {
+    while (true) {
+        try {
+            return ArrayList(broadcastIntents).filterNotNull()
+        } catch (_: ConcurrentModificationException) {
+            Thread.yield()
+        }
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
 class AutomationReceiversRobolectricTest {
     private val ctx: Context get() = RuntimeEnvironment.getApplication()
@@ -166,7 +177,7 @@ class AutomationReceiversRobolectricTest {
         val deadline = System.currentTimeMillis() + 5_000
         while (done == null && System.currentTimeMillis() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
-            done = app.broadcastIntents.firstOrNull { it.action == "net.dinglisch.android.tasker.COMPLETED" }
+            done = app.sentBroadcasts().firstOrNull { it.action == "net.dinglisch.android.tasker.COMPLETED" }
             if (done == null) Thread.sleep(20)
         }
         assertNotNull("completion intent sent", done)
@@ -195,7 +206,7 @@ class AutomationReceiversRobolectricTest {
         }
         Thread.sleep(200)
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(app.broadcastIntents.none { it.action?.startsWith("com.eggman.backstage") == true })
+        assertTrue(app.sentBroadcasts().none { it.action?.startsWith("com.eggman.backstage") == true })
     }
 
     /** a start while a task runs is refused at once (never queued behind it). */
@@ -214,7 +225,7 @@ class AutomationReceiversRobolectricTest {
             putString(BroadcastApi.EXTRA_REQUEST_ID, "r9")
         }))
         assertTrue(agent.submitted.isEmpty())
-        val result = shadowOf(RuntimeEnvironment.getApplication()).broadcastIntents.last { it.action == BroadcastApi.ACTION_RESULT }
+        val result = shadowOf(RuntimeEnvironment.getApplication()).sentBroadcasts().last { it.action == BroadcastApi.ACTION_RESULT }
         assertEquals(BroadcastApi.STATUS_BUSY, result.getStringExtra(BroadcastApi.EXTRA_STATUS))
         assertEquals("busy", result.getStringExtra(BroadcastApi.EXTRA_ERROR))
         assertEquals("r9", result.getStringExtra(BroadcastApi.EXTRA_REQUEST_ID))

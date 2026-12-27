@@ -105,7 +105,7 @@ private fun SubAgentRow(view: SubAgentView, expanded: Boolean, onToggle: () -> U
                     modifier = Modifier.width(72.dp).height(144.dp),
                 )
                 androidx.compose.material3.TextButton(onClick = {
-                    com.eggman.backstage.ui.hidden.HiddenScreenPopups.show(context, owner, view.name)
+                    com.eggman.backstage.ui.hidden.HiddenScreenPopups.show(context, owner)
                 }) { Text("Pop out") }
             }
         }

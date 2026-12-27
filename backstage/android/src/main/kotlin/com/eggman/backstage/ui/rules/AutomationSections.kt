@@ -345,7 +345,7 @@ private fun targetLabel(target: Target): String = when (target) {
     Target.AUTO -> "Auto"
     Target.DESKTOP -> "Desktop"
     Target.PHONE -> "Phone"
-    Target.HIDDEN -> "Hidden screen"
+    Target.HIDDEN -> "Per-app screen"
 }
 
 private fun entries(text: String) = text.split(',').map(String::trim).filter(String::isNotEmpty).distinct()

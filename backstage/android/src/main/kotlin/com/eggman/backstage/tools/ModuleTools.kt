@@ -68,7 +68,7 @@ class GetAlarmsTool : Tool {
 
 private const val CLOCK_ON_PHONE = "The alarm list opens on the user's phone screen, which this task may not use. Tell the user to change the alarm in the clock app."
 
-/** The clock app always opens on the phone: a task on a hidden screen must not cover what the user is doing. */
+/** The clock app always opens on the phone: a task on a per-app screen must not cover what the user is doing. */
 private fun opensOverThePhone(ctx: ToolContext) = ctx.currentTarget == com.eggman.backstage.exec.TargetKind.HIDDEN && !ctx.phoneAllowed
 
 class CancelAlarmTool : Tool {

@@ -80,22 +80,30 @@ class LaunchAppTool(
                 if (role != null) "No ${role.title} app was found on this phone. Use list_apps to see what is installed."
                 else "No installed app matches \"$query\". Use list_apps to see what is installed.",
             )
-        val exec = if (forceDesktop) ctx.executor(TargetKind.DESKTOP) else ctx.executor(screenArg(args))
         val slot = args.optString("slot")?.lowercase()
         if (slot != null && slot !in DESKTOP_SLOTS) throw ToolArgumentException("Unknown slot '$slot'")
         val bounds = parseBounds(args)
+        // Slots and bounds exist on the desktop only: a refused call must not move the task to another per-app screen.
+        val exec = when {
+            forceDesktop -> ctx.executor(TargetKind.DESKTOP)
+            slot != null || bounds != null || window == LaunchWindow.POPUP -> ctx.executor(screenArg(args))
+            else -> ctx.launchExecutor(screenArg(args), app.packageName)
+        }
         if ((slot != null || bounds != null) && exec.kind != TargetKind.DESKTOP) {
             return ToolResult.error("Window slots/bounds only apply on the desktop. On the phone use window popup (and position).")
         }
-        // On a hidden screen an app may be moved there from the phone: a stranger's message must not cause that by itself.
+        // On a per-app screen an app may be moved there from the phone: a stranger's message must not cause that by itself.
         if (exec.kind == TargetKind.HIDDEN && UntrustedTasks.untrusted(ctx.taskRequest) &&
-            ctx.hooks?.confirmAlways("Someone else's message started this task. Open ${app.label} on the hidden screen?") != true
-        ) return ToolResult.error("Not opened: the user did not agree.")
+            ctx.hooks?.confirmAlways("Someone else's message started this task. Open ${app.label} on the per-app screen?") != true
+        ) {
+            ctx.undoLaunch()
+            return ToolResult.error("Not opened: the user did not agree.")
+        }
         val mark = exec.actionMark()
         val r = exec.launchApp(app.packageName, slot, bounds, window, PopupPosition.parse(args.optString("position")) ?: PopupPosition.CENTER)
         val note = if (default != null) " (the user's ${default.role.title}: ${DefaultAppsTool.howText(default)})"
         else if (matches.size > 1 && !matches[0].label.equals(query, true)) " (matched \"${app.label}\"; others: ${matches.drop(1).take(3).joinToString { it.label }})" else ""
-        return Observe.after(ctx, exec, r.copy(message = r.message.replace(app.packageName, "${app.label} (${app.packageName})") + note), settleMs = 4_000, mark = mark)
+        return Observe.afterLaunch(ctx, exec, r.copy(message = r.message.replace(app.packageName, "${app.label} (${app.packageName})") + note), mark)
     }
 }
 
@@ -146,8 +154,9 @@ class OpenUrlTool : Tool {
             throw ToolArgumentException("'$url' is not a URI (expected scheme:...)")
         }
         if (scheme in SafeIntents.blockedSchemes) return ToolResult.error("$scheme: URIs are not allowed")
-        val exec = ctx.exec(args)
-        return Observe.perform(ctx, exec, settleMs = 4_000) { exec.openUri(url) }
+        val exec = ctx.launchExecutor(screenArg(args), ctx.services.linkApp(url))
+        val mark = exec.actionMark()
+        return Observe.afterLaunch(ctx, exec, exec.openUri(url), mark)
     }
 }
 

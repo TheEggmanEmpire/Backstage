@@ -96,7 +96,7 @@ internal class BackstageHiddenScreens(
         set(value) = memory.edit().clear().apply { value?.let { putString(Build.FINGERPRINT, it.name) } }.apply()
     private val prefix = "${context.packageName}:Hidden:"
     /**
-     * Windows seen on the phone while hidden screens are open. Android may move one to a hidden screen by itself, for
+     * Windows seen on the phone while per-app screens are open. Android may move one to a per-app screen by itself, for
      * example when an app there opens a link for another app: it is the user's and goes back.
      */
     private val phoneTasks = ConcurrentHashMap.newKeySet<Int>()
@@ -140,10 +140,10 @@ internal class BackstageHiddenScreens(
         displays.getDisplay(Display.DEFAULT_DISPLAY)?.state != Display.STATE_ON
 
     override fun hiddenScreenProblem(): String? = when {
-        BuildConfig.DISTRIBUTION_CHANNEL == "play" -> "Hidden screens are unavailable in this build."
-        Build.VERSION.SDK_INT < HiddenScreenPolicy.MIN_SDK -> "Hidden screens need Android 14 or later."
-        !host.privilegedAvailable() -> "Connect privileged access to use a hidden screen."
-        phoneLocked() && !runWhileLocked() -> "Unlock the phone to use a hidden screen."
+        BuildConfig.DISTRIBUTION_CHANNEL == "play" -> "Per-app screens are unavailable in this build."
+        Build.VERSION.SDK_INT < HiddenScreenPolicy.MIN_SDK -> "Per-app screens need Android 14 or later."
+        !host.privilegedAvailable() -> "Connect privileged access to use a per-app screen."
+        phoneLocked() && !runWhileLocked() -> "Unlock the phone to use a per-app screen."
         else -> null
     }
 
@@ -162,7 +162,7 @@ internal class BackstageHiddenScreens(
                 it.operationProblem()?.let(::error)
                 return@withLock it
             }
-            check(active.size < HiddenScreenHost.MAX_SCREENS) { "All ${HiddenScreenHost.MAX_SCREENS} hidden screens are in use. Close one first." }
+            check(active.size < HiddenScreenHost.MAX_SCREENS) { "All ${HiddenScreenHost.MAX_SCREENS} per-app screens are in use. Close one first." }
             Screen(owner, createDisplay(emptySet())).also { screen ->
                 active[owner] = screen
                 opened.trySend(Unit)
@@ -235,8 +235,8 @@ internal class BackstageHiddenScreens(
                 Log.i(TAG, "Hidden display ${handle.id} created: $kind 0x${flags.toString(16)}")
                 return Backing(name, geometry.copy(displayId = handle.id), kind, effective, handle, sink)
             }
-            error(if (phoneLocked()) "This device could not keep a hidden screen running while locked."
-                  else "The platform refused to create a trusted hidden screen that safely removes its apps.")
+            error(if (phoneLocked()) "This device could not keep a per-app screen running while locked."
+                  else "The platform refused to create a trusted per-app screen that safely removes its apps.")
         } catch (failure: Exception) {
             sink.close()
             throw failure
@@ -369,10 +369,10 @@ internal class BackstageHiddenScreens(
 
         override fun operationProblem(): String? = when {
             HiddenLaunch.cancelled -> "The task was stopped."
-            !open -> "The hidden screen is closed."
+            !open -> "The per-app screen is closed."
             !privileged() -> "Privileged access was lost."
             phoneLocked() && !(runsWhileLocked && runWhileLocked()) ->
-                "Unlock the phone to work on this hidden screen."
+                "Unlock the phone to work on this per-app screen."
             else -> null
         }
 
@@ -519,14 +519,14 @@ internal class BackstageHiddenScreens(
             launchNote = null
             operationProblem()?.let { return failLaunch(it) }
             val safe = BackstageDesktopBridge.sanitizeLaunchIntent(intent, context.packageName)
-                ?: return failLaunch("This app cannot be launched on a hidden screen.")
+                ?: return failLaunch("This app cannot be launched on a per-app screen.")
             val component = safe.component ?: safe.resolveActivity(context.packageManager)
-                ?: return failLaunch("No app can open this on the hidden screen.")
+                ?: return failLaunch("No app can open this on the per-app screen.")
             if (component.packageName in ownPackages || component.packageName == "android")
-                return failLaunch("Choose a specific app to open on the hidden screen.")
+                return failLaunch("Choose a specific app to open on the per-app screen.")
             if (safe.hasCategory(Intent.CATEGORY_HOME) || safe.hasCategory(Intent.CATEGORY_SECONDARY_HOME))
-                return failLaunch("The hidden screen has no launcher. Open the app directly.")
-            if (!launches.add(component.packageName)) return failLaunch("This app is already being opened on another hidden screen.")
+                return failLaunch("The per-app screen has no launcher. Open the app directly.")
+            if (!launches.add(component.packageName)) return failLaunch("This app is already being opened on another per-app screen.")
             try {
                 refusal(component.packageName, singleTask(component))?.let { return failLaunch(it) }
                 safe.component = component
@@ -848,10 +848,10 @@ internal class BackstageHiddenScreens(
         const val DRAW_CHECKS = 30
         const val WAKE_SETTLE_MS = 600L
         const val ACTIVITY_TYPE_HOME = 2
-        const val NOT_OPENED = "The app did not open on the hidden screen."
+        const val NOT_OPENED = "The app did not open on the per-app screen."
         const val UNKNOWN_TASKS = "Cannot verify which apps are open, so nothing was opened."
         const val NOT_MOVED = "This app allows one window only, and the one on the phone could not be moved here. Close it on the phone, then open it again."
-        const val LANDED_ON_PHONE = "The app opened on the phone instead of the hidden screen."
+        const val LANDED_ON_PHONE = "The app opened on the phone instead of the per-app screen."
         val forbiddenKeys = setOf(KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN,
             KeyEvent.KEYCODE_VOLUME_MUTE, KeyEvent.KEYCODE_MUTE, KeyEvent.KEYCODE_NOTIFICATION, KeyEvent.KEYCODE_SEARCH)
         const val globalModifiers = KeyEvent.META_META_MASK or KeyEvent.META_ALT_MASK or KeyEvent.META_FUNCTION_ON

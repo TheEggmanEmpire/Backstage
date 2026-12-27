@@ -36,6 +36,8 @@ import com.eggman.backstage.tools.ToolContext
 import com.eggman.backstage.tools.ToolRegistry
 import com.eggman.backstage.tools.ToolResult
 import com.eggman.backstage.omp.engine.OmpDisplayRedactor
+import com.eggman.backstage.routines.opens
+import com.eggman.backstage.routines.startApp
 import com.eggman.backstage.routines.Routine
 import com.eggman.backstage.routines.RoutineLaunch
 import com.eggman.backstage.routines.RoutinePlayer
@@ -511,11 +513,13 @@ class AgentControllerImpl(
             if (decision.kind != routine.target) throw TaskNotReady(decision.reason)
             env.beforeTask(q.request)
             val channel = Channel(q.id, interactive = true, preAuthorized = false, untrusted = false, ActiveTimer(env.now()), {}, update)
-            outcome = RoutinePlayer({ env.executor(it, MAIN_OWNER) }, channel::confirmAlways, beforeStep = { number, text ->
+            outcome = RoutinePlayer({ env.launchExecutor(it, MAIN_OWNER, routine.startApp(env.services::linkApp)) }, channel::confirmAlways, beforeStep = { number, text ->
                 awaitResumed()
                 log(q.id, TranscriptItem.Kind.ACTION, text)
                 update { it.copy(step = number, shownActions = number, lastAction = text) }
-            }, playDistribution = PLAY_DISTRIBUTION).playInTask(routine, replay.values)
+            }, playDistribution = PLAY_DISTRIBUTION,
+                launchScreen = { env.launchExecutor(routine.target, MAIN_OWNER, it.opens(env.services::linkApp)) },
+                undoLaunch = { env.undoLaunch(MAIN_OWNER) }).playInTask(routine, replay.values)
             snap = snap.copy(status = if (outcome is RoutineResult.Completed) TaskStatus.SUCCEEDED else TaskStatus.FAILED, result = outcome.summary)
         } catch (_: CancellationException) {
             snap = snap.copy(status = TaskStatus.CANCELLED, result = "Stopped.")
@@ -606,7 +610,7 @@ class AgentControllerImpl(
 
         try {
             hiddenIdle?.cancelAndJoin()
-            // A task needs every hidden screen it may open; direct calls wait until it ends anyway.
+            // A task needs every per-app screen it may open; direct calls wait until it ends anyway.
             env.releaseHidden(com.eggman.backstage.mcp.MCP_SCREEN_OWNER)
             val config = settings.providerConfig().copy(sessionId = q.id)
             if (engineChoice == com.eggman.backstage.data.AgentEngine.OMP) {
@@ -626,7 +630,7 @@ class AgentControllerImpl(
             val skillsAsync = startupScope.async {
                 runCatching { env.services.skills?.list()?.let(com.eggman.backstage.skills.SkillPrompt::build) }.getOrNull().orEmpty()
             }
-            // The preparation must not wake the phone for a task that stays on a hidden screen.
+            // The preparation must not wake the phone for a task that stays on a per-app screen.
             val wantsHidden = TargetResolver.wantsHidden(env.targetContext(request, conv.target))
             env.beforeTask(if (wantsHidden) request.copy(target = Target.HIDDEN) else request)
             val targetContext = env.targetContext(request, conv.target)
@@ -669,7 +673,7 @@ class AgentControllerImpl(
                 run = { r -> runSubAgent(r) },
                 openOwnScreen = { owner ->
                     val current = env.targetContext(request, conv.target)
-                    check(current.hiddenAvailable) { current.hiddenProblem ?: "The hidden screen is unavailable." }
+                    check(current.hiddenAvailable) { current.hiddenProblem ?: "The per-app screen is unavailable." }
                     env.executor(TargetKind.HIDDEN, owner)
                 },
                 releaseOwnScreen = env::releaseHidden,
@@ -693,6 +697,7 @@ class AgentControllerImpl(
                     targetDescription = decision.kind?.let { env.peekExecutor(it)?.description },
                     desktopAvailable = hostPresent && decision.kind != TargetKind.HIDDEN,
                     hiddenAvailable = targetContext.hiddenAvailable,
+                    appScreens = if (targetContext.hiddenAvailable && decision.kind != TargetKind.PHONE) env.appScreens() else emptyList(),
                     planMode = planMode,
                     confirmSensitive = settings.confirmSensitive || untrusted,
                     interactive = interactive,
@@ -1081,7 +1086,7 @@ class AgentControllerImpl(
         val kind = decision.kind ?: return null
         if (decision.needsDesktopStart) return null
         if (kind == TargetKind.DESKTOP && env.peekExecutor(TargetKind.DESKTOP) == null && !env.targetContext(TaskRequest("", Source.CHAT), null).desktopActive) return null
-        if (kind == TargetKind.HIDDEN && env.peekExecutor(kind, MAIN_OWNER) == null) return null
+        if (kind == TargetKind.HIDDEN && !env.hasAppScreen(MAIN_OWNER)) return null
         return runCatching {
             val exec = env.executor(kind, MAIN_OWNER)
             var screen = exec.screen()
@@ -1269,7 +1274,7 @@ class AgentControllerImpl(
     companion object {
         const val INTERACTIVE_WAIT_MS = 10 * 60_000L
         const val CONFIRM_WAIT_MS = 5 * 60_000L
-        /** How long the main agent's hidden screen stays open for a chat follow-up. */
+        /** How long the main agent's per-app screen stays open for a chat follow-up. */
         const val HIDDEN_KEEP_MS = 60_000L
         /** Prefix of an instruction given with resume(taskId, instruction), as the model reads it. */
         const val RESUME_NOTE_PREFIX = "While you were working, I added this instruction (where it conflicts with the task, follow it): "
@@ -1297,7 +1302,7 @@ object TaskTools {
      * A PHONE task gets no desktop tools; a desktop-gated task no phone-only tools. Without a desktop host (phone-only
      * builds) the phone is the only screen, but remote callers still need the phone-control opt-in.
    */
-    const val HIDDEN_DESKTOP_GATED = "This task works on a hidden screen. Open apps there with launch_app."
+    const val HIDDEN_DESKTOP_GATED = "This task works on a per-app screen. Open apps there with launch_app."
 
     fun availability(
         base: ToolRegistry.Availability, hostPresent: Boolean, target: TargetKind?, phoneAllowed: Boolean,
@@ -1331,10 +1336,22 @@ internal class TaskToolContext(
 
     override val userWords: List<String>? get() = words()
 
-    override suspend fun executor(kind: TargetKind?): Executor {
+    override suspend fun executor(kind: TargetKind?): Executor = resolve(kind) { env.executor(it, screenOwner) }
+
+    override suspend fun launchExecutor(kind: TargetKind?, packageName: String?): Executor =
+        resolve(kind) { env.launchExecutor(it, screenOwner, packageName) }
+
+    override fun undoLaunch(): Boolean = currentTarget == TargetKind.HIDDEN && env.undoLaunch(screenOwner)
+
+    override suspend fun useAppScreen(name: String): Executor? {
+        gate(TargetKind.HIDDEN)?.let(::error)
+        return if (env.useAppScreen(screenOwner, name)) executor(TargetKind.HIDDEN) else null
+    }
+
+    private suspend fun resolve(kind: TargetKind?, open: suspend (TargetKind) -> Executor): Executor {
         val k = kind ?: currentTarget ?: decision.kind ?: throw IllegalStateException(decision.reason)
         gate(k)?.let(::error)
-        val e = env.executor(k, screenOwner)
+        val e = open(k)
         if (k != currentTarget) switchTarget(k)
         return e
     }
@@ -1343,7 +1360,7 @@ internal class TaskToolContext(
         TargetKind.PHONE -> TargetResolver.PHONE_GATED.takeUnless { phoneAllowed }
         TargetKind.DESKTOP -> (if (decision.kind == TargetKind.HIDDEN) TaskTools.HIDDEN_DESKTOP_GATED else TaskTools.DESKTOP_GATED)
             .takeUnless { desktopAllowed }
-        TargetKind.HIDDEN -> "This task has no access to a hidden screen.".takeUnless { hiddenAllowed }
+        TargetKind.HIDDEN -> "This task has no access to a per-app screen.".takeUnless { hiddenAllowed }
     }
 
     override fun switchTarget(kind: TargetKind) {

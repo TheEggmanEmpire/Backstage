@@ -118,7 +118,8 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
         // Questions, Stop and the input row must stay reachable: what is above them scrolls once it needs too much room.
         val room = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp -
             with(androidx.compose.ui.platform.LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp().value.toInt() }
-        com.eggman.backstage.ui.hidden.HiddenScreensPane(hiddenChosen, active && current?.resolvedTarget == Target.HIDDEN, vm::stopAgent,
+        var screensCollapsed by remember { mutableStateOf(vm.settings.appScreensCollapsed) }
+        com.eggman.backstage.ui.hidden.HiddenScreensPane(hiddenChosen, screensCollapsed, { screensCollapsed = it; vm.settings.appScreensCollapsed = it },
             Modifier.heightIn(max = (room * if (question != null) 0.25f else 0.55f).dp).verticalScroll(rememberScrollState()))
         if (!hiddenChosen) DesktopPane(vm)
         if (!coreInstalled) Banner("The agent core is not available in this build.", null, null)
@@ -166,7 +167,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
 internal fun targetDescription(t: com.eggman.backstage.agent.api.Target): String = when (t) {
     com.eggman.backstage.agent.api.Target.DESKTOP -> "DeX desktop: the agent works on the DeX desktop, never on your phone screen"
     com.eggman.backstage.agent.api.Target.PHONE -> "Phone: the agent works on your phone's own screen"
-    com.eggman.backstage.agent.api.Target.HIDDEN -> "Hidden screen: the agent works on a screen of its own, which you can watch in the chat or pop out"
+    com.eggman.backstage.agent.api.Target.HIDDEN -> "Per-app screen: the agent works on a screen of its own, which you can watch in the chat or pop out"
     com.eggman.backstage.agent.api.Target.AUTO -> "Auto: the desktop when it runs, otherwise the phone"
 }
 

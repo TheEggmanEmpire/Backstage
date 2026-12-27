@@ -230,4 +230,40 @@ class RoutinePlayerTest {
         assertEquals(RoutineResult.Completed(1), result)
         assertTrue(asked.single().contains("https://example.com/?q=a%26b"))
     }
+
+    private fun twoApps() = routine(
+        RoutineStep("com.launcher", RoutineAction.OpenApp("com.first"), "com.first"),
+        RoutineStep("com.first", RoutineAction.OpenApp("com.second"), "com.second"),
+    ).copy(target = TargetKind.HIDDEN)
+
+    @Test fun anotherAppOpensOnItsOwnPerAppScreen() = runTest {
+        val first = FakeExecutor(kind = TargetKind.HIDDEN, capture = Screens.app(pkg = "com.launcher"))
+        first.onAction = { first.capture = Screens.app(pkg = "com.first") }
+        val second = FakeExecutor(kind = TargetKind.HIDDEN, capture = Screens.app(pkg = "com.launcher"))
+        second.onAction = { second.capture = Screens.app(pkg = "com.second") }
+        val chosen = mutableListOf<String?>()
+        val result = RoutinePlayer({ first }, { true }, launchScreen = { chosen += it.opens { null }; second }).play(twoApps())
+        assertEquals(RoutineResult.Completed(2), result)
+        assertEquals(listOf<String?>("com.second"), chosen)
+        assertEquals(listOf("launch com.first"), first.actions)
+        assertEquals(listOf("launch com.second"), second.actions)
+    }
+
+    @Test fun anAppThatWasAlreadyOpenOnItsScreenIsFoundThere() = runTest {
+        val first = FakeExecutor(kind = TargetKind.HIDDEN, capture = Screens.app(pkg = "com.first"))
+        val second = FakeExecutor(kind = TargetKind.HIDDEN, capture = Screens.app(pkg = "com.second"))
+        // Recorded with both apps open: each step has its own app in front from the start.
+        val routine = routine(
+            RoutineStep("com.first", RoutineAction.OpenApp("com.first"), "com.first"),
+            RoutineStep("com.second", RoutineAction.OpenApp("com.second"), "com.second"),
+        ).copy(target = TargetKind.HIDDEN)
+        assertEquals(RoutineResult.Completed(2), RoutinePlayer({ first }, { true }, launchScreen = { second }).play(routine))
+        assertEquals(listOf("launch com.second"), second.actions)
+    }
+
+    @Test fun startsWhereTheFirstStepWasRecorded() {
+        assertEquals("com.first", twoApps().startApp { null })
+        assertEquals("com.browser", routine(RoutineStep("com.launcher", RoutineAction.OpenUrl("https://example.com"))).startApp { "com.browser" })
+        assertEquals(pkg, routine(RoutineStep(pkg, RoutineAction.Key("back")), RoutineStep(pkg, RoutineAction.OpenApp("com.second"))).startApp { null })
+    }
 }

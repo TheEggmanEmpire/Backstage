@@ -14,7 +14,7 @@ class HiddenScreenPolicyTest {
         )
         assertTrue(reason(0)!!.contains("the phone"))
         assertTrue(reason(4)!!.contains("the desktop"))
-        assertTrue(reason(6)!!.contains("another hidden screen"))
+        assertTrue(reason(6)!!.contains("another per-app screen"))
         assertNull(reason(8))
         assertNull(reason(0, visible = false))
         assertNull(HiddenScreenPolicy.launchRefusal("app", 8, 4,

@@ -86,7 +86,7 @@ data class SessionNotificationModel(
         fun targetLine(t: com.eggman.backstage.agent.api.Target?): String? = when (t) {
             com.eggman.backstage.agent.api.Target.DESKTOP -> "Messages go to: DeX desktop"
             com.eggman.backstage.agent.api.Target.PHONE -> "Messages go to: Phone"
-            com.eggman.backstage.agent.api.Target.HIDDEN -> "Messages go to: Hidden screen"
+            com.eggman.backstage.agent.api.Target.HIDDEN -> "Messages go to: Per-app screen"
             com.eggman.backstage.agent.api.Target.AUTO -> "Messages go to: Auto"
             null -> null
         }

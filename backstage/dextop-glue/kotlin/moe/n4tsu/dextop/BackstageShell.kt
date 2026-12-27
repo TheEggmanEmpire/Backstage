@@ -2,6 +2,7 @@ package moe.n4tsu.dextop
 
 import android.app.Activity
 import android.app.Application
+import android.content.Context
 import android.os.Bundle
 import android.content.Intent
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.MotionEvent
+import android.view.View
 import com.eggman.backstage.entry.EntryRouter
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.host.PreviewHealth
@@ -17,9 +19,14 @@ import com.eggman.backstage.host.PresentationNames
 import com.eggman.backstage.ui.AgentScreenActivity
 import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.shell.ShellLifecycle
+import com.eggman.backstage.ui.hidden.AppScreens
 import com.eggman.backstage.ui.settings.SettingsStores
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
 import io.flutter.view.TextureRegistry
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -37,12 +44,15 @@ import kotlinx.coroutines.runBlocking
 internal object BackstageShell {
     private const val TAG = "BackstageShell"
     const val CHANNEL = "com.eggman.backstage/shell"
+    private const val APP_SCREEN_VIEW = "com.eggman.backstage/app_screen"
     private const val ACTION_DOWN = 0
     private const val ACTION_MOVE = 1
     private const val ACTION_UP = 2
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "Backstage-shell").apply { isDaemon = true } }
+    /** Starting the desktop keeps [worker] busy for a while: the per-app screens never wait for it. */
+    private val screensWorker = Executors.newSingleThreadExecutor { task -> Thread(task, "Backstage-screens").apply { isDaemon = true } }
     private val sessions = HashMap<FlutterEngine, Session>()
     /** At most one automatic desktop restart for a black preview per [PREVIEW_RESTART_GAP_MS]. */
     private var lastPreviewRestart = 0L
@@ -115,6 +125,7 @@ internal object BackstageShell {
         sessions[engine] = session
         activity.application.registerActivityLifecycleCallbacks(session.lifecycle)
         onIntent(activity, activity.intent)
+        engine.platformViewsController.registry.registerViewFactory(APP_SCREEN_VIEW, AppScreenViews)
         channel.setMethodCallHandler { call, result ->
             runCatching {
                 when (call.method) {
@@ -166,6 +177,16 @@ internal object BackstageShell {
                             else -> PlayDesktopStart.launch(call.argument<String>("presentation"), result)
                         }
                     }
+                    "appScreens" -> screensWorker.execute {
+                        val screens = runCatching { appScreens(session) }.onFailure { Log.w(TAG, "listing per-app screens failed", it) }.getOrNull()
+                        main.post { result.success(screens) }
+                    }
+                    "appScreensShown" -> { AppScreens.onHome = call.arguments == true; result.success(true) }
+                    "appScreenPick" -> result.success(AppScreens.pick(activity))
+                    "appScreenPopOut" -> result.success(owner(call).let { AppScreens.popOut(activity, it); true })
+                    "appScreenPopIn" -> result.success(owner(call).let { AppScreens.popIn(it); true })
+                    "appScreenFull" -> result.success(AppScreens.fullScreen(activity, owner(call)))
+                    "appScreenClose" -> result.success(owner(call).let { AppScreens.close(it); true })
                     "present" -> result.success(present(call.argument<String>("presentation")))
                     "stop" -> result.success(true.also { BackstageDesktopBridge.stopDesktop() })
                     else -> result.notImplemented()
@@ -217,6 +238,34 @@ internal object BackstageShell {
             "privileged" to BackstageDesktopBridge.privilegedAvailable(),
             "textureId" to session.producer?.id(),
         )
+    }
+
+    private fun owner(call: MethodCall): String = requireNotNull(call.argument<String>("owner")) { "owner is missing" }
+
+    /** Home's per-app screens, or null where Home does not offer them. */
+    private fun appScreens(session: Session): Map<String, Any?>? {
+        if (BuildConfig.DISTRIBUTION_CHANNEL == "play" || !session.phoneUi || !SettingsStores.get(session.activity).onboardingDone) return null
+        val problem = AppScreens.problem()
+        val opening = AppScreens.opening.value
+        return mapOf(
+            "problem" to problem,
+            "canAdd" to AppScreens.canAdd(problem),
+            "opening" to opening.app,
+            "failure" to opening.failure,
+            "screens" to AppScreens.list().map {
+                mapOf("owner" to it.id, "title" to it.title, "width" to it.width, "height" to it.height, "poppedOut" to it.poppedOut,
+                    "agentWorking" to it.agentWorking)
+            },
+        )
+    }
+
+    /** The live, touchable picture of one per-app screen inside Home. */
+    private object AppScreenViews : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+        override fun create(context: Context, viewId: Int, args: Any?): PlatformView = object : PlatformView {
+            private val picture = AppScreens.view(context, args as? String ?: "")
+            override fun getView(): View = picture
+            override fun dispose() = Unit
+        }
     }
 
     /** The Agent tab: the agent screen in the same task (shared affinity), no transition, never a second recents card. */

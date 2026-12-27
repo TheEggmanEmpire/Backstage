@@ -188,7 +188,8 @@ private fun DesktopPopupSettings(store: BackstageSettingsStore) {
             "while it keeps running in the background. Inside Backstage it plays in the Home screen.",
     ) {
         SettingToggle("Pop out when leaving the app", "The running desktop comes back as the popup whenever you leave " +
-            "Backstage, also after you sent it to the background", { store.popOutOnLeave }) { store.popOutOnLeave = it }
+            "Backstage, also after you sent it to the background. So does a per-app screen when it is the only one open and " +
+            "you work with per-app screens", { store.popOutOnLeave }) { store.popOutOnLeave = it }
         SettingToggle("Start desktop when Backstage opens", "Opening Backstage starts the desktop in the Home player " +
             "when it is not running", { store.startDesktopOnOpen }) { store.startDesktopOnOpen = it }
         com.eggman.backstage.ui.desktop.MiniShapeChips()
@@ -1062,6 +1063,6 @@ internal fun unattendedDetail(c: NonInteractiveConfirm): String = when (c) {
 internal fun targetLabel(t: Target): String = when (t) {
     Target.DESKTOP -> "DeX desktop"
     Target.PHONE -> "Phone"
-    Target.HIDDEN -> "Hidden screen"
+    Target.HIDDEN -> "Per-app screen"
     Target.AUTO -> "Auto"
 }

@@ -27,7 +27,7 @@ interface SubAgentHost {
         name: String, task: String, screen: SubAgentScreen, maxActions: Int?,
         model: String? = null, provider: String? = null,
     ): SubAgentView {
-        require(screen != SubAgentScreen.OWN) { "A private hidden screen is unavailable." }
+        require(screen != SubAgentScreen.OWN) { "A private per-app screen is unavailable." }
         require(model == null && provider == null) { "Model selection is unavailable for subagents." }
         return spawn(name, task, screen == SubAgentScreen.SHARED, maxActions)
     }
@@ -160,7 +160,7 @@ class SubAgentManager(
     private val onChange: () -> Unit = {},
     private val maxRunning: Int = MAX_RUNNING,
     private val maxTotal: Int = MAX_TOTAL,
-    private val openOwnScreen: suspend (String) -> Unit = { error("A private hidden screen is unavailable.") },
+    private val openOwnScreen: suspend (String) -> Unit = { error("A private per-app screen is unavailable.") },
     private val releaseOwnScreen: suspend (String) -> Unit = {},
     private val selectModel: (String?, String?) -> ProviderConfig? = { model, provider ->
         require(model == null && provider == null) { "Model selection is unavailable for subagents." }
@@ -231,7 +231,7 @@ class SubAgentManager(
             } finally {
                 withContext(NonCancellable) {
                     r.screenOwner?.let { owner ->
-                        runCatching { releaseOwnScreen(owner) }.onFailure { r.note("The hidden screen could not be closed.") }
+                        runCatching { releaseOwnScreen(owner) }.onFailure { r.note("The per-app screen could not be closed.") }
                     }
                 }
                 AgentCursor.hide(r.owner)
@@ -414,8 +414,8 @@ object SubAgentPrompt {
         reports back; they do not see this conversation, so give each a complete, self-contained task with everything it
         needs. Do simple or strictly sequential work yourself.
         - screen=none (default) for work without the device screen.
-        - screen=own for independent app tasks that can run in parallel. Each subagent gets a separate hidden screen.
-          Give them different apps. If a hidden screen is unavailable, choose shared when the task needs a screen.
+        - screen=own for independent app tasks that can run in parallel. Each subagent gets a separate per-app screen.
+          Give them different apps. If a per-app screen is unavailable, choose shared when the task needs a screen.
         - screen=shared when the helper needs your current app state. Shared-screen subagents take turns with you.
         - The default model comes from Settings. Supply model and optionally provider to use another configured model.
         - wait_subagents collects results (it also returns their messages); message_subagent sends one more instruction;
@@ -430,7 +430,7 @@ object SubAgentPrompt {
         append("You are subagent ${r.id} “${r.name}”, started by the main Backstage agent for one part of a larger request. ")
         append("Your task is the first user message; work only on it. You cannot start subagents. ")
         if (r.screenKind == SubAgentScreen.OWN) {
-            append("You work on your own hidden screen and may act independently. ")
+            append("You work on your own per-app screen and may act independently. ")
         } else if (r.screen) {
             append("You share the screen with the main agent and other subagents: you act in turns, so the screen may ")
             append("change between your looks. Look again before acting when in doubt, and stay in the app or window of your task. ")

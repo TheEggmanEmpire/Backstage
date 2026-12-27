@@ -38,7 +38,7 @@ private class SpawnSubAgentTool : SubAgentTool() {
     override val schema: JSONObject = Schema.obj(
         "name" to Schema.str("Short role name shown to the user, e.g. \"Flight search\" (max ${SubAgentManager.NAME_MAX} characters)"),
         "task" to Schema.str("The complete task with every detail the subagent needs, and what its result must contain"),
-        "screen" to Schema.enum("none for no screen, shared to take turns, own for a separate hidden screen", "none", "shared", "own"),
+        "screen" to Schema.enum("none for no screen, shared to take turns, own for a separate per-app screen", "none", "shared", "own"),
         "model" to Schema.str("Optional configured model ID for this subagent"),
         "provider" to Schema.str("Optional provider already configured with an API key"),
         "max_actions" to Schema.int("Optional action budget for the subagent (default: half of yours)"),

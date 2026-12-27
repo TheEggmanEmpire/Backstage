@@ -32,7 +32,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Test
 
-/** Whole tasks on hidden screens: which screen they use, when it closes, and that own screens never wait for each other. */
+/** Whole tasks on per-app screens: which screen they use, when it closes, and that own screens never wait for each other. */
 class HiddenScreenTaskTest {
     private class HiddenEnv(
         val base: FakeEnv,
@@ -66,17 +66,17 @@ class HiddenScreenTaskTest {
     @Test fun anUnavailableHiddenScreenFailsTheTaskWithoutTouchingThePhone() = runTest {
         val llm = ScriptedLlm(script(call("tap", """{"x":5,"y":5}"""), text("done")))
         for (source in listOf(Source.CHAT, Source.MCP)) {
-            val env = HiddenEnv(FakeEnv(this, llm)).apply { problem = "Unlock the phone to use a hidden screen." }
+            val env = HiddenEnv(FakeEnv(this, llm)).apply { problem = "Unlock the phone to use a per-app screen." }
             val result = controller(env).submit(TaskRequest("Open the notes app", source, Target.HIDDEN)).await()
             assertEquals(TaskStatus.FAILED, result.status)
-            assertEquals("Unlock the phone to use a hidden screen.", result.result)
+            assertEquals("Unlock the phone to use a per-app screen.", result.result)
             assertTrue(env.base.phone.actions.isEmpty())
         }
         assertTrue(llm.requests.isEmpty())
     }
 
     @Test fun aHiddenTaskActsOnItsScreenAndIsRefusedThePhone() = runTest {
-        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        assumeFalse("Play offers no per-app screen tools", PLAY_DISTRIBUTION)
         val llm = ScriptedLlm(script(
             call("tap", """{"x":5,"y":5}"""),
             call("tap", """{"x":7,"y":7,"target":"phone"}"""),
@@ -85,8 +85,8 @@ class HiddenScreenTaskTest {
         ))
         val screen = FakeExecutor(kind = TargetKind.HIDDEN)
         val env = HiddenEnv(FakeEnv(this, llm), screens = { screen })
-        // The phone is the default target and open to remote callers; naming the hidden screen still keeps the task there.
-        val result = controller(env).submit(TaskRequest("On a hidden screen, open the notes", Source.CHAT)).await()
+        // The phone is the default target and open to remote callers; naming the per-app screen still keeps the task there.
+        val result = controller(env).submit(TaskRequest("On a per-app screen, open the notes", Source.CHAT)).await()
         assertEquals(TaskStatus.SUCCEEDED, result.status)
         assertEquals(Target.HIDDEN, result.resolvedTarget)
         assertEquals(listOf(Target.HIDDEN), env.prepared)
@@ -95,11 +95,11 @@ class HiddenScreenTaskTest {
     }
 
     @Test fun aChatKeepsItsHiddenScreenForAFollowUpAndThenClosesIt() = runTest {
-        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        assumeFalse("Play offers no per-app screen tools", PLAY_DISTRIBUTION)
         val env = HiddenEnv(FakeEnv(this, ScriptedLlm(script(call("tap", """{"x":5,"y":5}"""), text("one"), text("two")))))
         val c = controller(env)
         env.base.settings.defaultTarget = Target.AUTO
-        c.submit(TaskRequest("Use a hidden screen", Source.CHAT)).await()
+        c.submit(TaskRequest("Use a per-app screen", Source.CHAT)).await()
         advanceTimeBy(30_000)
         assertEquals(setOf(MAIN_OWNER), env.open.keys)
         assertEquals(Target.HIDDEN, c.submit(TaskRequest("go on", Source.CHAT)).await().resolvedTarget)
@@ -110,7 +110,7 @@ class HiddenScreenTaskTest {
     }
 
     @Test fun anAutomationOrAStoppedTaskClosesItsHiddenScreenAtOnce() = runTest {
-        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        assumeFalse("Play offers no per-app screen tools", PLAY_DISTRIBUTION)
         val finished = HiddenEnv(FakeEnv(this, ScriptedLlm(script(call("tap", """{"x":5,"y":5}"""), text("done")))))
         controller(finished).submit(TaskRequest("x", Source.TASKER, Target.HIDDEN, interactive = false)).await()
         assertEquals(listOf(MAIN_OWNER), finished.closed)
@@ -134,13 +134,13 @@ class HiddenScreenTaskTest {
 
     @Test fun aTaskThatNeedsNoScreenOfItsOwnTakesNone() = runTest {
         val env = HiddenEnv(FakeEnv(this, ScriptedLlm(script(text("closed them")))))
-        val result = controller(env).submit(TaskRequest("Close all hidden screens", Source.CHAT, Target.HIDDEN)).await()
+        val result = controller(env).submit(TaskRequest("Close all per-app screens", Source.CHAT, Target.HIDDEN)).await()
         assertEquals(TaskStatus.SUCCEEDED, result.status)
         assertTrue(env.open.isEmpty() && env.closed.isEmpty())
     }
 
     @Test fun twoOwnScreenSubagentsAreInsideTheirActionsAtTheSameTime() = runTest {
-        assumeFalse("Play offers no hidden screen tools", PLAY_DISTRIBUTION)
+        assumeFalse("Play offers no per-app screen tools", PLAY_DISTRIBUTION)
         val inside = mutableMapOf<String, CompletableDeferred<Unit>>()
         val both = CompletableDeferred<Unit>()
         // Each tap returns only once the other screen's tap has started: taking turns would never finish.

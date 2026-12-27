@@ -55,8 +55,8 @@ object HiddenScreenPolicy {
         }
     }
 
-    const val IN_USE = "This app is open on a hidden screen, where an agent works in it. Opening it here would take it away: " +
-        "wait until that work is done, or use another app."
+    const val IN_USE = "This app is open on a per-app screen. Opening it here would take it away from there. " +
+        "Work in it on that screen (launch_app with screen hidden) if this task may, otherwise ask the user to close it there."
 
     fun geometry(id: Int, width: Int, height: Int, dpi: Int): DesktopHost.Geometry {
         val short = minOf(width, height).coerceAtLeast(1)
@@ -78,12 +78,12 @@ object HiddenScreenPolicy {
             val where = when (id) {
                 0 -> "the phone"
                 desktopId -> "the desktop"
-                else -> "another hidden screen"
+                else -> "another per-app screen"
             }
             if (tasks == null) return "Cannot verify which apps are open on $where."
             if (id == 0 && !singleTask) continue
             val task = tasks.firstOrNull { it.displayId == id && it.packageName == packageName && (id != 0 || it.visible || it.focused) }
-            if (task != null) return "${task.name} is open on $where. Close it there before launching it on this hidden screen."
+            if (task != null) return "${task.name} is open on $where. Close it there before launching it on this per-app screen."
         }
         return null
     }
@@ -93,7 +93,7 @@ object HiddenScreenPolicy {
     /**
      * How [packageName] can start [here]. An app that waits in the background on the phone gets a second task
      * ([Launch.OWN_TASK]), so the phone's stays as it is. An app that allows a [singleTask] only is moved here and goes
-     * back to the phone when the hidden screen closes ([Launch.BORROW]).
+     * back to the phone when the per-app screen closes ([Launch.BORROW]).
      */
     fun launch(packageName: String, here: List<DesktopTask>, phone: List<DesktopTask>, singleTask: Boolean): Launch = when {
         here.any { it.packageName == packageName } || phone.none { it.packageName == packageName } -> Launch.PLAIN

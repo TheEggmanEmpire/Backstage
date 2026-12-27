@@ -51,13 +51,14 @@ class BackstageMcpTools(
     private var hiddenIdle: kotlinx.coroutines.Job? = null
     private val hiddenIdleLock = Mutex()
 
-    /** One direct call at a time uses the hidden screen of direct calls; it closes a minute after the last one. */
+    /** One direct call at a time uses the per-app screen of direct calls; it closes a minute after the last one. */
     private suspend fun <T> withHiddenLease(block: suspend () -> T): T = hiddenIdleLock.withLock {
         hiddenIdle?.cancelAndJoin()
         try {
             block()
         } finally {
-            if (env.peekExecutor(TargetKind.HIDDEN, MCP_SCREEN_OWNER) != null) {
+            // Also while it works on a screen of the user: its own may still be open.
+            if (env.hasAppScreen(MCP_SCREEN_OWNER)) {
                 hiddenIdle = scope.launch { kotlinx.coroutines.delay(60_000); env.releaseHidden(MCP_SCREEN_OWNER) }
             }
         }
@@ -185,7 +186,7 @@ class BackstageMcpTools(
         val kind = decision?.kind
         if (ReadinessCheck.needsPhoneScreen(env.readinessInputs(), kind)) {
             if (!r.screenOn) {
-                if (kind == TargetKind.HIDDEN) return "Switch on the phone to use the hidden screen without locked mode."
+                if (kind == TargetKind.HIDDEN) return "Switch on the phone to use the per-app screen without locked mode."
                 wake?.invoke()
                 r = controller().readiness()
                 if (!r.screenOn) return "Display is dark and the remote wake did not work; someone at the phone must switch it on."
@@ -258,7 +259,7 @@ class BackstageMcpTools(
         }
         if (kind == TargetKind.HIDDEN) {
             if (busy()) return env.peekExecutor(kind) ?: env.peekExecutor(kind, MCP_SCREEN_OWNER)
-                ?: throw McpInvalidParams("There is no active hidden screen to observe.")
+                ?: throw McpInvalidParams("There is no active per-app screen to observe.")
             return withHiddenLease { env.executor(kind, MCP_SCREEN_OWNER) }
         }
         return env.executor(kind)
@@ -375,7 +376,15 @@ class McpToolContext(private val env: AgentEnvironment) : ToolContext, PeekableC
     override var currentTarget: TargetKind? = null
         private set
 
-    override suspend fun executor(kind: TargetKind?): Executor {
+    override suspend fun executor(kind: TargetKind?): Executor =
+        resolve(kind) { if (it == TargetKind.HIDDEN) env.executor(it, MCP_SCREEN_OWNER) else env.executor(it) }
+
+    override suspend fun launchExecutor(kind: TargetKind?, packageName: String?): Executor =
+        resolve(kind) { if (it == TargetKind.HIDDEN) env.launchExecutor(it, MCP_SCREEN_OWNER, packageName) else env.executor(it) }
+
+    override fun undoLaunch(): Boolean = currentTarget == TargetKind.HIDDEN && env.undoLaunch(MCP_SCREEN_OWNER)
+
+    private suspend fun resolve(kind: TargetKind?, open: suspend (TargetKind) -> Executor): Executor {
         val k = kind ?: currentTarget ?: run {
             val c = env.targetContext(TaskRequest("", Source.MCP), null)
             when {
@@ -387,10 +396,10 @@ class McpToolContext(private val env: AgentEnvironment) : ToolContext, PeekableC
         if (k == TargetKind.PHONE && !phoneAllowed) throw ToolFailure(TargetResolver.PHONE_LOCKED)
         if (k == TargetKind.HIDDEN) {
             val context = env.targetContext(TaskRequest("", Source.MCP, Target.HIDDEN), null)
-            if (!context.hiddenAvailable) throw ToolFailure(context.hiddenProblem ?: "The hidden screen is unavailable.")
+            if (!context.hiddenAvailable) throw ToolFailure(context.hiddenProblem ?: "The per-app screen is unavailable.")
         }
         currentTarget = k
-        return if (k == TargetKind.HIDDEN) env.executor(k, MCP_SCREEN_OWNER) else env.executor(k)
+        return open(k)
     }
 
     /** A direct MCP call may change the phone's windows only with "Remote callers may use the phone screen". */
@@ -405,5 +414,5 @@ class McpToolContext(private val env: AgentEnvironment) : ToolContext, PeekableC
     override val autoScreenshot: Boolean = false
 }
 
-/** Owner of the hidden screen direct tool calls work on. */
+/** Owner of the per-app screen direct tool calls work on. */
 internal const val MCP_SCREEN_OWNER = "mcp"

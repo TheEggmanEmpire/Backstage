@@ -12,7 +12,7 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     override val displayId get() = hiddenScreen.displayId
     override val width get() = hiddenScreen.width
     override val height get() = hiddenScreen.height
-    override val description get() = "the hidden screen (display $displayId, ${width}x$height)"
+    override val description get() = "the per-app screen (display $displayId, ${width}x$height)"
 
     override fun preferNodeClick() = true
     override fun screenshotAllowed() = hiddenScreen.operationProblem() == null
@@ -59,7 +59,7 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     private suspend fun perform(label: String, cursorEvent: CursorEvent?, block: suspend () -> Boolean): ActionResult {
         hiddenScreen.operationProblem()?.let { return ActionResult.fail(it) }
         cursorEvent?.let { cursor(it) }
-        return if (block()) ActionResult.ok(label) else ActionResult.fail("$label was rejected on the hidden screen.")
+        return if (block()) ActionResult.ok(label) else ActionResult.fail("$label was rejected on the per-app screen.")
     }
 
     override suspend fun setText(element: UiElement?, text: String) =
@@ -68,7 +68,7 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     override suspend fun key(name: String): ActionResult {
         val normalized = KeyNames.normalize(name)
         if (normalized in setOf("home", "recents", "notifications", "notification"))
-            return ActionResult.fail("The hidden screen has no $normalized view. Use launch_app to open an app.")
+            return ActionResult.fail("The per-app screen has no $normalized view. Use launch_app to open an app.")
         val chord = KeyNames.chord(name) ?: return ActionResult.fail("Unknown key '$name'")
         return keyChord(chord.first, chord.second, name)
     }
@@ -76,7 +76,7 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     override suspend fun keyChord(keyCode: Int, metaState: Int, label: String): ActionResult {
         if (keyCode in setOf(3, 83, 187) || DesktopShortcuts.match(DesktopShortcuts.Chord(keyCode, metaState))?.route
             in setOf(ShortcutRoute.DESKTOP_HOME, ShortcutRoute.REFUSED, ShortcutRoute.CLOSE_WINDOW))
-            return ActionResult.fail("This key is unavailable on the hidden screen. Use the app's own controls or launch_app.")
+            return ActionResult.fail("This key is unavailable on the per-app screen. Use the app's own controls or launch_app.")
         return perform("Pressed $label", null) {
             (keyCode == 66 && metaState == 0 && a11y()?.imeEnter(displayId) == true) || hiddenScreen.key(keyCode, metaState)
         }
@@ -85,14 +85,14 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     override suspend fun launchApp(packageName: String, slot: String?, bounds: Box?, window: LaunchWindow, position: PopupPosition) =
         opening {
             if (slot != null || bounds != null || window == LaunchWindow.POPUP) {
-                return@opening ActionResult.fail("Apps on a hidden screen open fullscreen without slots or custom bounds.")
+                return@opening ActionResult.fail("Apps on a per-app screen open fullscreen without slots or custom bounds.")
             }
-            if (hiddenScreen.launchPackage(packageName)) ActionResult.ok("Opened $packageName on the hidden screen (display $displayId)." + hiddenScreen.launchNote?.let { " $it" }.orEmpty())
-            else ActionResult.fail(hiddenScreen.launchProblem ?: "Could not open $packageName on the hidden screen.")
+            if (hiddenScreen.launchPackage(packageName)) ActionResult.ok("Opened $packageName on the per-app screen (display $displayId)." + hiddenScreen.launchNote?.let { " $it" }.orEmpty())
+            else ActionResult.fail(hiddenScreen.launchProblem ?: "Could not open $packageName on the per-app screen.")
         }
 
     override suspend fun openUri(uri: String) =
-        hiddenScreen.operationProblem()?.let(ActionResult::fail) ?: opening { openDisplayUri(uri, "the hidden screen") }
+        hiddenScreen.operationProblem()?.let(ActionResult::fail) ?: opening { openDisplayUri(uri, "the per-app screen") }
 
     /** A launch can move the screen to another display with another size. */
     private suspend fun opening(launch: suspend () -> ActionResult): ActionResult {
@@ -103,6 +103,6 @@ class HiddenExecutor(val hiddenScreen: HiddenScreen, ownPackages: Set<String>) :
     suspend fun showOnPhone(taskId: Int): ActionResult = perform("Opened the app on the phone for the user", null) { hiddenScreen.showOnPhone(taskId) }
 
     private companion object {
-        const val ELEMENT_GONE = "That element is no longer on the hidden screen. Look at the screen again (get_screen), then act."
+        const val ELEMENT_GONE = "That element is no longer on the per-app screen. Look at the screen again (get_screen), then act."
     }
 }

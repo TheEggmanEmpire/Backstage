@@ -141,6 +141,13 @@ object ShellPresence {
         Target.AUTO, null -> chip == Target.PHONE
     }
 
+    /**
+     * The per-app screen that pops out when the user leaves the app, or null: only while they work with per-app screens
+     * and exactly one is open. With several nobody can tell which one they want to keep in view.
+     */
+    fun appScreenToPopOut(target: Target, popOut: Boolean, open: List<String>, alreadyShown: Set<String>): String? =
+        open.singleOrNull()?.takeIf { popOut && target == Target.HIDDEN && it !in alreadyShown }
+
     /** The screen the active (queued, running, waiting or paused) task works on, once resolved; null otherwise. */
     fun runningTarget(task: TaskSnapshot?): Target? = task
         ?.takeIf { it.status == TaskStatus.RUNNING || it.status == TaskStatus.WAITING_FOR_USER }

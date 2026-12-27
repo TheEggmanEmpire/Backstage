@@ -82,6 +82,19 @@ sealed interface RoutineResult {
     }
 }
 
+/** The app this action opens, by name or through a link ([linkApp]); null for any other action. */
+internal fun RoutineAction.opens(linkApp: (String) -> String?): String? = when (this) {
+    is RoutineAction.OpenApp -> packageName
+    is RoutineAction.OpenUrl -> linkApp(url)
+    else -> null
+}
+
+/** The app the routine starts in: a per-app screen that already shows it is where the routine begins. */
+internal fun Routine.startApp(linkApp: (String) -> String?): String? = steps.firstOrNull()?.let { first ->
+    if (first.action is RoutineAction.OpenApp || first.action is RoutineAction.OpenUrl) first.action.opens(linkApp)
+    else first.frontPackage.takeIf(String::isNotBlank)
+}
+
 /**
  * A replay has one owner. Controller and tool callers use the task's already-held lease.
  *
@@ -95,6 +108,10 @@ class RoutinePlayer(
     private val playDistribution: Boolean = false,
     private val elementWaitMs: Long = 2_000,
     private val returnWaitMs: Long = 15_000,
+    /** The per-app screen where a later step opens its app; null keeps the whole routine on the first one. */
+    private val launchScreen: (suspend (RoutineAction) -> Executor)? = null,
+    /** The step's app did not open: whoever continues stays on the screen before it. */
+    private val undoLaunch: () -> Unit = {},
 ) {
     /** The blanks filled in for this replay, shown with every approval so nobody approves unseen content. */
     private var filled = ""
@@ -119,7 +136,7 @@ class RoutinePlayer(
         filled = routine.blanks.mapNotNull { blank ->
             (values[blank.name] ?: blank.default).takeIf(String::isNotBlank)?.let { "${blank.name}: ${it.take(500)}" }
         }.joinToString("\n")
-        val exec = try {
+        var exec = try {
             executor(routine.target)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -133,7 +150,7 @@ class RoutinePlayer(
             try {
                 beforeStep(index + 1, routine.steps[index].description())
                 val afterManualStep = steps.getOrNull(index - 1)?.action is RoutineAction.UserPause
-                replay(exec, guard, step, index, if (afterManualStep) returnWaitMs else elementWaitMs) { dispatched = true }
+                exec = replay(exec, guard, step, index, if (afterManualStep) returnWaitMs else elementWaitMs) { dispatched = true }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -145,12 +162,28 @@ class RoutinePlayer(
         return RoutineResult.Completed(steps.size)
     }
 
+    /** Another app opens on its own per-app screen, never over the app of an earlier step. The first step has its screen. */
+    private suspend fun screenFor(current: Executor, action: RoutineAction, index: Int): Executor {
+        if (index == 0 || current.kind != TargetKind.HIDDEN) return current
+        val launch = launchScreen ?: return current
+        return try {
+            launch(action)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            throw Stop(failure.message ?: "The per-app screen is unavailable.")
+        }
+    }
+
     private suspend fun replay(
         exec: Executor, guard: SensitiveActionGuard, step: RoutineStep, index: Int, frontWaitMs: Long, dispatched: () -> Unit,
-    ) {
+    ): Executor {
         val action = step.action
-        // Opening something, going home and a manual step can start from any screen.
-        val anywhere = action is RoutineAction.UserPause || index == 0 && (action is RoutineAction.OpenApp || action is RoutineAction.OpenUrl ||
+        var screen = exec
+        // Opening something, going home and a manual step can start from any screen. On per-app screens every app opens
+        // on its own one, so what the step before left in front says nothing about it.
+        val opening = action is RoutineAction.OpenApp || action is RoutineAction.OpenUrl
+        val anywhere = action is RoutineAction.UserPause || opening && exec.kind == TargetKind.HIDDEN || index == 0 && (opening ||
             action is RoutineAction.Key && com.eggman.backstage.exec.KeyNames.normalize(action.key) == "home")
         val expected = if (anywhere) "" else step.frontPackage
         if (expected.isBlank() && !anywhere) throw Stop("The recording has no foreground app for this step.")
@@ -158,8 +191,11 @@ class RoutinePlayer(
         when (action) {
             is RoutineAction.OpenApp -> {
                 guard(guard, index, "launch_app", start)
-                perform(exec, dispatched) { exec.launchApp(action.packageName, action.slot, action.bounds, action.window, action.position) }
-                awaitFront(exec, action.packageName, OPEN_WAIT_MS)
+                screen = screenFor(exec, action, index)
+                perform(screen, dispatched) {
+                    screen.launchApp(action.packageName, action.slot, action.bounds, action.window, action.position).also { if (!it.ok) undoLaunch() }
+                }
+                awaitFront(screen, action.packageName, OPEN_WAIT_MS)
             }
             is RoutineAction.OpenUrl -> {
                 if (!RoutineValues.validUri(action.url) || RoutinePrivacy.privateUrl(action.url)) {
@@ -167,7 +203,8 @@ class RoutinePlayer(
                 }
                 guard(guard, index, "open_url", start)
                 if (!confirm("Open this link?\n${action.url}")) throw Stop("Opening the link was declined.", declined = true)
-                perform(exec, dispatched) { exec.openUri(action.url) }
+                screen = screenFor(exec, action, index)
+                perform(screen, dispatched) { screen.openUri(action.url).also { if (!it.ok) undoLaunch() } }
             }
             is RoutineAction.Tap -> click(exec, guard, index, expected, action.element, false, dispatched)
             is RoutineAction.LongPress -> click(exec, guard, index, expected, action.element, true, dispatched)
@@ -227,8 +264,9 @@ class RoutinePlayer(
             }
         }
         if (step.nextPackage.isNotBlank()) {
-            awaitFront(exec, step.nextPackage, if (action is RoutineAction.UserPause) returnWaitMs else OPEN_WAIT_MS)
+            awaitFront(screen, step.nextPackage, if (action is RoutineAction.UserPause) returnWaitMs else OPEN_WAIT_MS)
         }
+        return screen
     }
 
     private suspend fun click(
@@ -398,6 +436,6 @@ class RoutinePlayer(
             "dismiss_notifications", "media_play_pause", "all_apps", "split_screen")
 
         fun blockedTarget(target: TargetKind, playDistribution: Boolean): String? =
-            if (playDistribution && target == TargetKind.HIDDEN) "This routine needs a hidden screen, which is unavailable in this build." else null
+            if (playDistribution && target == TargetKind.HIDDEN) "This routine needs a per-app screen, which is unavailable in this build." else null
     }
 }
