@@ -1,9 +1,15 @@
 import 'dart:async';
 
+import 'package:free_dextop/l10n/inline_text.dart';
+
 import 'package:flutter/services.dart';
 import 'package:free_dextop/l10n/app_localizations.dart';
 import 'package:free_dextop/linux/linux_apps.dart';
+import 'package:free_dextop/linux/linux_backups.dart';
+import 'package:free_dextop/linux/linux_error_log.dart';
+import 'package:free_dextop/linux/linux_storage_ui.dart';
 import 'package:free_dextop/linux/linux_first_run.dart';
+import 'package:free_dextop/linux/linux_privilege_warning.dart';
 import 'package:free_dextop/linux/linux_expressive.dart';
 import 'package:free_dextop/linux/linux_store_page.dart';
 import 'package:free_dextop/linux/linux_widgets.dart';
@@ -26,11 +32,13 @@ class LinuxPage extends StatefulWidget {
     super.key,
     required this.onSwitchToPlasmaV2,
     this.onSetupPrivilege,
+    this.privilegeConnectionLabel,
   });
 
   /// Selects Plasma v2 as the window manager (owned by the home screen).
   final Future<void> Function() onSwitchToPlasmaV2;
   final Future<void> Function()? onSetupPrivilege;
+  final String? privilegeConnectionLabel;
 
   @override
   State<LinuxPage> createState() => _LinuxPageState();
@@ -46,6 +54,7 @@ class _LinuxContainer {
       runtimeError = json['runtimeError'] as String?,
       bytes = (json['bytes'] as num?)?.toInt() ?? -1,
       error = json['error'] as String?,
+      inactiveMode = json['inactiveMode'] as String?,
       setupOptions =
           (json['setupOptions'] as Map?)?.cast<Object?, Object?>() ?? const {},
       progress = json['phase'] is String
@@ -66,6 +75,11 @@ class _LinuxContainer {
   final String? error;
   final Map<Object?, Object?> setupOptions;
 
+  /// The execution mode this container belongs to when it is not the selected one.
+  /// Such a container is shown for reference only and cannot be operated.
+  final String? inactiveMode;
+  bool get inactive => inactiveMode != null;
+
   /// The install phase reported by the service when the list was read.
   final _Progress? progress;
 }
@@ -83,15 +97,25 @@ class _LinuxPageState extends State<LinuxPage> {
 
   Timer? _runtimePoll;
   bool _refreshing = false;
+  int _dataGeneration = 0;
+  int _statusRequest = 0;
+  int _sizeRequest = 1;
+  int _sizeHandled = 0;
+  String? _executionMode;
   bool loading = true;
   bool enabled = false;
   Map<Object?, Object?> status = const {};
   List<_LinuxContainer> containers = const [];
+
+  /// The container list has been read once; until then the pages show it loading, not empty.
+  bool _containersLoaded = false;
   String defaultContainer = '';
   List<Map<Object?, Object?>> catalog = const [];
   final Map<String, _Progress> progress = {};
+  final Set<String> _deleting = {};
   final Map<String, List<String>> logs = {};
   String? error;
+  static const _setupLogLines = 2000;
   final setupProgress = ValueNotifier<Map<String, LinuxSetupProgress>>({});
 
   /// 0: applications, 1: containers.
@@ -107,16 +131,18 @@ class _LinuxPageState extends State<LinuxPage> {
   bool get usable => privilege && supportedDevice;
 
   List<_LinuxContainer> get installedContainers =>
-      containers.where((c) => c.state == 'installed').toList();
+      containers.where((c) => !c.inactive && c.state == 'installed').toList();
 
-  /// The containers whose applications are listed: the default one, or all.
+  /// Only the preferred installed container, falling back to the first installed one.
   List<_LinuxContainer> get appContainers {
     final installed = installedContainers;
     final preferred = installed.where((c) => c.id == defaultContainer).toList();
-    return preferred.isNotEmpty ? preferred : installed;
+    return preferred.isNotEmpty
+        ? preferred.take(1).toList()
+        : installed.take(1).toList();
   }
 
-  String t(String ja, String en) => linuxText(context, ja, en);
+  String t(String key) => linuxText(context, key);
 
   @override
   void initState() {
@@ -164,13 +190,27 @@ class _LinuxPageState extends State<LinuxPage> {
         final map = args as Map<Object?, Object?>;
         final lines = logs.putIfAbsent(map['id'] as String, () => []);
         lines.add(map['line'] as String);
-        if (lines.length > 500) lines.removeRange(0, lines.length - 500);
+        if (lines.length > _setupLogLines) {
+          lines.removeRange(0, lines.length - _setupLogLines);
+        }
       case 'changed':
         unawaited(_refreshContainers());
       case 'connection':
         unawaited(_load());
     }
     _publishSetupProgress();
+  }
+
+  /// The container service kept logging while nothing was showing it.
+  Future<void> _restoreSetupLog(String id) async {
+    try {
+      final lines = await _channel.invokeListMethod<String>('installLog', {'id': id});
+      if (!mounted || lines == null || lines.isEmpty) return;
+      logs[id] = lines;
+      _publishSetupProgress();
+    } on PlatformException {
+      // The live log still fills in from here on.
+    }
   }
 
   void _publishSetupProgress() {
@@ -191,20 +231,82 @@ class _LinuxPageState extends State<LinuxPage> {
   }
 
   Future<void> _load() async {
-    final next =
-        await _channel.invokeMapMethod<Object?, Object?>('status') ?? const {};
-    if (!mounted) return;
-    setState(() {
-      // No on/off switch: Linux is either set up (first setup done) or offers its setup.
-      enabled = true;
-      status = next;
-      loading = false;
-    });
-    if (enabled && usable) {
-      await _channel.invokeMethod('connect');
-      await _refreshContainers();
-      await _maybeFirstRun();
+    final request = ++_statusRequest;
+    try {
+      final next =
+          await _channel
+              .invokeMapMethod<Object?, Object?>('status')
+              .timeout(const Duration(seconds: 10)) ??
+          const {};
+      if (!mounted || request != _statusRequest) return;
+      final mode = next['executionMode'] as String? ?? 'android';
+      if (_executionMode != mode) {
+        _executionMode = mode;
+        _dataGeneration++;
+        _sizeRequest++;
+        _refreshing = false;
+        _containersLoaded = false;
+        containers = const [];
+        catalog = const [];
+        defaultContainer = '';
+        _appsSignature = '';
+        progress.clear();
+        logs.clear();
+        firstRun = false;
+        apps.resetForExecutionMode();
+      }
+      setState(() {
+        enabled = true;
+        status = next;
+        loading = false;
+      });
+      apps.operationsEnabled = usable;
+      if (enabled && usable) {
+        await _channel
+            .invokeMethod('connect')
+            .timeout(const Duration(seconds: 10));
+        await _refreshContainers();
+        if (mounted && request == _statusRequest) await _maybeFirstRun();
+      } else if (supportedDevice) {
+        await _loadOfflineOverview(request);
+      }
+    } on Exception catch (e) {
+      if (mounted && request == _statusRequest) {
+        setState(() {
+          error = e is PlatformException ? e.message : e.toString();
+          loading = false;
+          _containersLoaded = true;
+        });
+      }
     }
+  }
+
+  /// The last successful lists remain visible without contacting a privileged service.
+  Future<void> _loadOfflineOverview(int request) async {
+    final cached = await _channel.invokeMapMethod<Object?, Object?>(
+      'offlineOverview',
+    );
+    if (!mounted || request != _statusRequest || usable) return;
+    setState(() {
+      containers = ((cached?['containers'] as List?) ?? const [])
+          .cast<Map<Object?, Object?>>()
+          .map(_LinuxContainer.new)
+          .toList();
+      _containersLoaded = true;
+      defaultContainer =
+          cached?['defaultContainer'] as String? ?? defaultContainer;
+      firstRun = false;
+      _appsSignature = '';
+    });
+    final ids = appContainers.map((c) => c.id).toSet();
+    apps.showCached([
+      for (final raw in (cached?['apps'] as List?) ?? const [])
+        if (raw is Map && ids.contains(raw['container']))
+          LinuxAppEntry(
+            raw.cast<Object?, Object?>(),
+            raw['container'] as String,
+          ),
+    ]);
   }
 
   /// Linux is not set up yet: the tab offers the first setup instead of its apps and containers.
@@ -220,7 +322,10 @@ class _LinuxPageState extends State<LinuxPage> {
   }
 
   Future<void> _startFirstRun() async {
-    await _openSetup(firstRun: true);
+    await _openSetup(
+      firstRun: true,
+      offerExecutionMode: await linuxPrivilegedModeOffered(),
+    );
     await _maybeFirstRun();
   }
 
@@ -248,16 +353,30 @@ class _LinuxPageState extends State<LinuxPage> {
   Future<void> _refreshContainers() async {
     if (!enabled || !usable || _refreshing) return;
     _refreshing = true;
+    final generation = _dataGeneration;
+    final sizeRequest = _sizeRequest;
     try {
-      final list = await _channel.invokeListMethod<Object?>('list') ?? const [];
+      final list =
+          await _channel
+              .invokeListMethod<Object?>('listAll', {
+                'refreshSizes': tab == 1 && _sizeHandled != sizeRequest,
+              })
+              .timeout(const Duration(seconds: 20)) ??
+          const [];
       final settings =
-          await _channel.invokeMapMethod<Object?, Object?>('settings') ??
+          await _channel
+              .invokeMapMethod<Object?, Object?>('settings')
+              .timeout(const Duration(seconds: 10)) ??
           const {};
       final distros = catalog.isEmpty
-          ? (await _channel.invokeListMethod<Object?>('catalog') ?? const [])
+          ? (await _channel
+                        .invokeListMethod<Object?>('catalog')
+                        .timeout(const Duration(seconds: 10)) ??
+                    const [])
                 .cast<Map<Object?, Object?>>()
           : catalog;
-      if (!mounted) return;
+      if (!mounted || generation != _dataGeneration) return;
+      if (tab == 1) _sizeHandled = sizeRequest;
       setState(() {
         containers = list
             .cast<Map<Object?, Object?>>()
@@ -266,6 +385,7 @@ class _LinuxPageState extends State<LinuxPage> {
         catalog = distros;
         defaultContainer = settings['defaultContainer'] as String? ?? '';
         error = null;
+        _containersLoaded = true;
       });
       _publishSetupProgress();
       unawaited(_prepareFirstRunSources());
@@ -275,15 +395,22 @@ class _LinuxPageState extends State<LinuxPage> {
         _appsSignature = signature;
         unawaited(_loadApps());
       }
-    } on PlatformException catch (e) {
-      if (mounted) setState(() => error = e.message);
+    } on Exception catch (e) {
+      if (mounted && generation == _dataGeneration) {
+        setState(() {
+          error = e is PlatformException ? e.message : e.toString();
+          _containersLoaded = true;
+        });
+      }
     } finally {
-      _refreshing = false;
+      if (generation == _dataGeneration) _refreshing = false;
     }
   }
 
-  Future<void> _loadApps() =>
-      apps.loadAll([for (final c in appContainers) c.id]);
+  Future<void> _loadApps() async {
+    if (!usable) return;
+    await apps.loadAll([for (final c in appContainers) c.id]);
+  }
 
   Future<void> _reload() async {
     await _load();
@@ -292,6 +419,10 @@ class _LinuxPageState extends State<LinuxPage> {
 
   Future<void> _setTab(int value) async {
     setState(() => tab = value);
+    if (value == 1) {
+      _sizeRequest++;
+      unawaited(_refreshContainers());
+    }
     final preferences = await SharedPreferences.getInstance();
     await preferences.setInt(_tabKey, value);
   }
@@ -315,34 +446,42 @@ class _LinuxPageState extends State<LinuxPage> {
     return '${value.toStringAsFixed(unit == 0 ? 0 : 1)} ${units[unit]}';
   }
 
-  /// Install phases in order; the step shown is the phase's position.
-  static const _phases = [
-    'prepare',
-    'download',
-    'verify',
-    'extract',
-    'configure',
-    'refresh',
-    'provision',
-    'language',
-    'input',
-    'desktop',
-    'graphics',
-    'applications',
-    'integration',
-    'finish',
-  ];
+  /// The phases this operation runs, in order; the step shown is the phase's position here.
+  List<String> _phasesOf(_LinuxContainer container) {
+    final options = container.setupOptions;
+    final ime = options['ime'];
+    return [
+      if (container.state != 'updating') ...[
+        'prepare',
+        'download',
+        'verify',
+        'extract',
+      ],
+      'configure',
+      'refresh',
+      'language',
+      if (ime != null && ime != 'none') 'input',
+      if ((options['apps'] as List?)?.isNotEmpty ?? false) 'applications',
+      'integration',
+      'finish',
+    ];
+  }
 
   String _phaseLabel(AppLocalizations l, String phase) =>
       phase == 'error' ? l.linuxStateFailed : linuxSetupPhaseLabel(l, phase);
 
   /// "Step 3 of 8 · Extracting", or the plain state before the first report.
-  String _phaseTitle(AppLocalizations l, _Progress? current) {
+  String _phaseTitle(
+    AppLocalizations l,
+    _Progress? current,
+    _LinuxContainer container,
+  ) {
     if (current == null) return l.linuxStateInstalling;
-    final step = _phases.indexOf(current.phase);
+    final phases = _phasesOf(container);
+    final step = phases.indexOf(current.phase);
     final label = _phaseLabel(l, current.phase);
     if (step < 0) return label;
-    return '${l.linuxPhaseStep(step + 1, _phases.length)} · $label';
+    return '${l.linuxPhaseStep(step + 1, phases.length)} · $label';
   }
 
   /// Detail under the progress bar: transferred size, package name, percentage.
@@ -367,9 +506,14 @@ class _LinuxPageState extends State<LinuxPage> {
   Future<void> _openSetup({
     _LinuxContainer? container,
     bool firstRun = false,
+    bool offerExecutionMode = true,
   }) async {
     if (catalog.isEmpty) await _refreshContainers();
     if (!mounted || catalog.isEmpty) return;
+    if (container != null &&
+        (container.state == 'installing' || container.state == 'updating')) {
+      unawaited(_restoreSetupLog(container.id));
+    }
     await Navigator.of(context).push<void>(
       linuxRoute(
         LinuxSetupPage(
@@ -382,6 +526,7 @@ class _LinuxPageState extends State<LinuxPage> {
               container?.state == 'installing' ||
               container?.state == 'updating',
           firstRun: firstRun,
+          offerExecutionMode: offerExecutionMode,
           progress: setupProgress,
           refresh: _refreshContainers,
           install: (name, distro, options, targetId) async {
@@ -393,7 +538,7 @@ class _LinuxPageState extends State<LinuxPage> {
               });
               if (accepted != true) {
                 throw StateError(
-                  'Linux setup is already running or unavailable',
+                  currentUiText('uiLinuxSetupIsAlreadyRunningOrUnavailable'),
                 );
               }
               id = targetId;
@@ -460,6 +605,7 @@ class _LinuxPageState extends State<LinuxPage> {
   }
 
   Future<void> _remove(_LinuxContainer container) async {
+    if (_deleting.contains(container.id)) return;
     final l = AppLocalizations.of(context);
     if (!await _confirm(
       l.linuxDelete,
@@ -469,8 +615,31 @@ class _LinuxPageState extends State<LinuxPage> {
     )) {
       return;
     }
-    await _channel.invokeMethod('remove', {'id': container.id});
-    await _refreshContainers();
+    if (!mounted || _deleting.contains(container.id)) return;
+    setState(() => _deleting.add(container.id));
+    try {
+      final removed = await LinuxBackupsUi.duringOperation<bool?>(
+        context,
+        t('uiDeletingTheContainer'),
+        container.name,
+        () => _channel.invokeMethod<bool>('remove', {'id': container.id}),
+      );
+      if (removed != true) {
+        throw StateError(t('uiCouldNotDeleteTheContainer'));
+      }
+      await _refreshContainers();
+    } catch (exception) {
+      if (mounted) {
+        M3ESnackbar.show(
+          context,
+          message: exception is PlatformException
+              ? exception.message ?? '$exception'
+              : '$exception',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deleting.remove(container.id));
+    }
   }
 
   /// Opens an interactive shell of [container] in its own window.
@@ -492,10 +661,7 @@ class _LinuxPageState extends State<LinuxPage> {
     if (installed.isEmpty) {
       M3ESnackbar.show(
         context,
-        message: t(
-          'Store は Debian／Ubuntu のコンテナに対応しています',
-          'Store supports Debian and Ubuntu containers',
-        ),
+        message: t('uiStoreSupportsDebianAndUbuntuContainers'),
       );
       return;
     }
@@ -538,17 +704,19 @@ class _LinuxPageState extends State<LinuxPage> {
       );
     }
     final ready = enabled && usable && !firstRun;
+    final showContents =
+        enabled && supportedDevice && (!firstRun || !privilege);
     final wide = linuxWide(context);
     final tabs = M3ESegmentedButton<int>(
       segments: [
         M3ESegment(
           value: 0,
-          label: t('アプリ', 'Apps'),
+          label: t('uiApps'),
           icon: const Icon(M3EIcons.apps_rounded),
         ),
         M3ESegment(
           value: 1,
-          label: t('コンテナ', 'Containers'),
+          label: t('uiContainers'),
           icon: const Icon(M3EIcons.dns_rounded),
         ),
       ],
@@ -582,7 +750,7 @@ class _LinuxPageState extends State<LinuxPage> {
             slivers: [
               SliverToBoxAdapter(
                 child: wide
-                    ? _wideHeader(l, theme, ready ? tabs : null)
+                    ? _wideHeader(l, theme, showContents ? tabs : null)
                     : _header(l, theme),
               ),
               if (!enabled || !usable) ..._setupNotices(l, theme),
@@ -591,7 +759,7 @@ class _LinuxPageState extends State<LinuxPage> {
                 SliverToBoxAdapter(
                   child: _notice(M3EIcons.error_outline_rounded, error!),
                 ),
-              if (ready) ...[
+              if (showContents) ...[
                 if (!wide)
                   SliverToBoxAdapter(
                     child: Padding(
@@ -599,10 +767,20 @@ class _LinuxPageState extends State<LinuxPage> {
                       child: tabs,
                     ),
                   ),
-                if (tab == 0)
-                  ..._appsSlivers(theme)
-                else
-                  ..._containerSlivers(l, theme),
+                SliverOpacity(
+                  opacity: usable ? 1 : 0.38,
+                  sliver: SliverIgnorePointer(
+                    ignoring: !usable,
+                    sliver: ExcludeFocus(
+                      excluding: !usable,
+                      child: SliverMainAxisGroup(
+                        slivers: tab == 0
+                            ? _appsSlivers(theme)
+                            : _containerSlivers(l, theme),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ],
           ),
@@ -630,7 +808,7 @@ class _LinuxPageState extends State<LinuxPage> {
             M3EButton.tonal(
               icon: const Icon(M3EIcons.storefront_rounded),
               onPressed: _openStore,
-              label: const Text('Store'),
+              label: Text(localText(context, 'uiStore')),
             ),
           const SizedBox(width: 4),
           M3EIconButton(
@@ -671,7 +849,7 @@ class _LinuxPageState extends State<LinuxPage> {
                 M3EButton.tonal(
                   icon: const Icon(M3EIcons.storefront_rounded),
                   onPressed: _openStore,
-                  label: const Text('Store'),
+                  label: Text(localText(context, 'uiStore')),
                 ),
               const SizedBox(width: 4),
               M3EIconButton(
@@ -705,22 +883,18 @@ class _LinuxPageState extends State<LinuxPage> {
                 color: theme.colorScheme.primary,
               ),
               const SizedBox(height: 16),
-              Text(
-                t('Linux をセットアップ', 'Set up Linux'),
-                style: theme.textTheme.headlineSmall,
-              ),
+              Text(t('uiSetUpLinux'), style: theme.textTheme.headlineSmall),
               const SizedBox(height: 8),
               Text(
                 t(
-                  'Linux の動かし方、Store の配布元、Linux 環境の中身を順に選んで、最初の Linux 環境を作成します。',
-                  'Choose how Linux runs, the Store sources and what the environment contains, then create your first Linux environment.',
+                  'uiChooseHowLinuxRunsTheStoreSourcesAndWhatTheEnvironmentContainsThenCreateYourFirstLinuxEnvironment',
                 ),
               ),
               const SizedBox(height: 20),
               M3EButton.filled(
                 icon: const Icon(M3EIcons.arrow_forward_rounded),
                 onPressed: _startFirstRun,
-                label: Text(t('セットアップする', 'Set up')),
+                label: Text(t('uiSetUp')),
               ),
             ],
           ),
@@ -745,7 +919,7 @@ class _LinuxPageState extends State<LinuxPage> {
                 Text(l.linuxRequiresPrivilege),
                 const SizedBox(height: 12),
                 M3EButton.tonal(
-                  icon: const Icon(Icons.security_rounded),
+                  icon: const Icon(M3EIcons.security_rounded),
                   onPressed: () async {
                     await Navigator.of(context).push<void>(
                       MaterialPageRoute(
@@ -754,7 +928,7 @@ class _LinuxPageState extends State<LinuxPage> {
                     );
                     if (mounted) await _load();
                   },
-                  label: Text(t('実行方式を変更', 'Change the execution mode')),
+                  label: Text(t('uiChangeTheExecutionMode')),
                 ),
                 if (widget.onSetupPrivilege != null) ...[
                   const SizedBox(height: 12),
@@ -765,7 +939,7 @@ class _LinuxPageState extends State<LinuxPage> {
                       if (mounted) await _load();
                     },
                     label: Text(
-                      t('内蔵バインダをセットアップ', 'Set up the built-in binder'),
+                      widget.privilegeConnectionLabel ?? l.uiRestorePrivileges,
                     ),
                   ),
                 ],
@@ -796,26 +970,77 @@ class _LinuxPageState extends State<LinuxPage> {
 
   // region applications
 
+  /// Shown while the containers are still being read (the Linux service may take a moment).
+  List<Widget> _loadingSlivers(ThemeData theme) => [
+    SliverFillRemaining(
+      hasScrollBody: false,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const M3ELoadingIndicator(),
+            const SizedBox(height: 16),
+            Text(
+              t('uiLoadingContainers'),
+              style: theme.textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    ),
+  ];
+
   List<Widget> _appsSlivers(ThemeData theme) {
+    if (!_containersLoaded) return _loadingSlivers(theme);
     if (installedContainers.isEmpty) {
+      final elsewhere = containers
+          .where((c) => c.inactive && c.state == 'installed')
+          .firstOrNull;
+      if (elsewhere != null) {
+        final environment = elsewhere.inactiveMode == 'android'
+            ? t('uiAndroidEnvironment')
+            : t('uiPrivilegedEnvironment');
+        return [
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: _emptyState(
+              theme,
+              M3EIcons.dns_rounded,
+              inlineFormat(t('uiSwitchToThe0'), [environment]),
+              inlineFormat(
+                t(
+                  'uiThisModeHasNoContainersThe0ContainersAppsAreAvailableAfterSwitching',
+                ),
+                [environment],
+              ),
+              M3EButton.filled(
+                icon: const Icon(M3EIcons.add_rounded),
+                onPressed: () {
+                  _setTab(1);
+                  _addContainer();
+                },
+                label: Text(t('uiCreateAContainerInThisMode')),
+              ),
+            ),
+          ),
+        ];
+      }
       return [
         SliverFillRemaining(
           hasScrollBody: false,
           child: _emptyState(
             theme,
             M3EIcons.dns_rounded,
-            t('まだコンテナがありません', 'No containers yet'),
-            t(
-              'コンテナを作成すると、ここにLinuxアプリが並びます。',
-              'Create a container and its Linux apps appear here.',
-            ),
+            t('uiNoContainersYet'),
+            t('uiCreateAContainerAndItsLinuxAppsAppearHere'),
             M3EButton.filled(
               icon: const Icon(M3EIcons.add_rounded),
               onPressed: () {
                 _setTab(1);
                 _addContainer();
               },
-              label: Text(t('コンテナを作成', 'Create a container')),
+              label: Text(t('uiCreateAContainer')),
             ),
           ),
         ),
@@ -836,15 +1061,12 @@ class _LinuxPageState extends State<LinuxPage> {
                 ? _emptyState(
                     theme,
                     M3EIcons.storefront_rounded,
-                    t('アプリがありません', 'No apps'),
-                    t(
-                      'Storeからアプリをインストールしましょう。',
-                      'Install apps from the Store.',
-                    ),
+                    t('uiNoApps'),
+                    t('uiInstallAppsFromTheStore'),
                     M3EButton.filled(
                       icon: const Icon(M3EIcons.storefront_rounded),
                       onPressed: _openStore,
-                      label: Text(t('Storeを開く', 'Open the Store')),
+                      label: Text(t('uiOpenTheStore')),
                     ),
                   )
                 : const SizedBox.shrink(),
@@ -870,15 +1092,20 @@ class _LinuxPageState extends State<LinuxPage> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        M3EShapeContainer(
-          kind: M3EShapeKind.cookie9Sided,
-          width: 112,
-          height: 112,
-          color: theme.colorScheme.primaryContainer,
-          child: Icon(
-            icon,
-            size: 48,
-            color: theme.colorScheme.onPrimaryContainer,
+        DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: const CircleBorder(),
+            color: theme.colorScheme.primaryContainer,
+          ),
+          child: SizedBox.square(
+            dimension: 96,
+            child: Center(
+              child: Icon(
+                icon,
+                size: 44,
+                color: theme.colorScheme.onPrimaryContainer,
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 20),
@@ -903,6 +1130,7 @@ class _LinuxPageState extends State<LinuxPage> {
   // region containers
 
   List<Widget> _containerSlivers(AppLocalizations l, ThemeData theme) {
+    if (!_containersLoaded) return _loadingSlivers(theme);
     if (containers.isEmpty) {
       return [
         SliverFillRemaining(
@@ -939,17 +1167,26 @@ class _LinuxPageState extends State<LinuxPage> {
     ThemeData theme,
     _LinuxContainer container,
   ) {
-    final current = progress[container.id] ?? container.progress;
+    if (container.inactive) return _inactiveContainerCard(theme, container);
+    final deleting = _deleting.contains(container.id);
+    final current = deleting
+        ? null
+        : progress[container.id] ?? container.progress;
     final installing =
-        container.state == 'installing' || container.state == 'updating';
+        deleting ||
+        container.state == 'installing' ||
+        container.state == 'updating';
     final running = container.runtimeState == 'running';
     final subtitle = [
       _distroName(container.distro),
-      switch (container.state) {
-        'installed' => l.linuxStateInstalled,
-        'installing' || 'updating' => _phaseTitle(l, current),
-        _ => l.linuxStateFailed,
-      },
+      if (deleting)
+        t('uiDeleting')
+      else
+        switch (container.state) {
+          'installed' => l.linuxStateInstalled,
+          'installing' || 'updating' => _phaseTitle(l, current, container),
+          _ => l.linuxStateFailed,
+        },
       if (!installing)
         switch (container.runtimeState) {
           'starting' => l.linuxRuntimeStarting,
@@ -959,13 +1196,13 @@ class _LinuxPageState extends State<LinuxPage> {
         },
       if (container.bytes >= 0 && !installing) _size(container.bytes),
     ].join(' · ');
-    final detail = installing ? _phaseDetail(current) : null;
+    final detail = installing && !deleting ? _phaseDetail(current) : null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       child: M3ECard(
         variant: M3ECardVariant.filled,
         padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
-        onPressed: () => _containerMenu(l, container),
+        onPressed: deleting ? null : () => _containerMenu(l, container),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1008,7 +1245,9 @@ class _LinuxPageState extends State<LinuxPage> {
                 M3EIconButton(
                   variant: M3EIconButtonVariant.standard,
                   icon: const Icon(M3EIcons.more_vert_rounded),
-                  onPressed: () => _containerMenu(l, container),
+                  onPressed: deleting
+                      ? null
+                      : () => _containerMenu(l, container),
                 ),
               ],
             ),
@@ -1031,13 +1270,14 @@ class _LinuxPageState extends State<LinuxPage> {
                     style: theme.textTheme.bodySmall,
                   ),
                 ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: M3EButton.text(
-                  onPressed: () => _openSetup(container: container),
-                  child: Text(l.linuxSetupLog),
+              if (!deleting)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: M3EButton.text(
+                    onPressed: () => _openSetup(container: container),
+                    child: Text(l.linuxSetupLog),
+                  ),
                 ),
-              ),
             ],
             if (!installing && container.runtimeState == 'starting') ...[
               const SizedBox(height: 16),
@@ -1046,23 +1286,68 @@ class _LinuxPageState extends State<LinuxPage> {
                 trackStrokeWidth: 3,
               ),
             ],
+            // One line on the card; the whole text in its own overlay.
             if (!installing && container.runtimeError != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: SelectableText(
-                  container.runtimeError!,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
+              LinuxErrorLine(
+                title: inlineFormat(t('ui0Error'), [container.name]),
+                text: container.runtimeError!,
               ),
             if (!installing && container.error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  container.error!,
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
+              LinuxErrorLine(
+                title: inlineFormat(t('ui0Error'), [container.name]),
+                text: container.error!,
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// A container of the execution mode that is not selected: grayed out and not operable.
+  Widget _inactiveContainerCard(ThemeData theme, _LinuxContainer container) {
+    final environment = container.inactiveMode == 'android'
+        ? t('uiAndroidEnvironment')
+        : t('uiPrivilegedEnvironment');
+    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.38);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: 0.6,
+          child: M3ECard(
+            variant: M3ECardVariant.filled,
+            padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
+            child: Row(
+              children: [
+                PenguinIcon(filled: false, size: 40, color: muted),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        container.name,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: muted,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        inlineFormat(t('uiSwitchToThe0'), [environment]),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: muted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Icon(M3EIcons.more_vert_rounded, color: muted),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1072,6 +1357,7 @@ class _LinuxPageState extends State<LinuxPage> {
     AppLocalizations l,
     _LinuxContainer container,
   ) async {
+    if (container.inactive || _deleting.contains(container.id)) return;
     final installing =
         container.state == 'installing' || container.state == 'updating';
     final installed = container.state == 'installed';
@@ -1083,11 +1369,7 @@ class _LinuxPageState extends State<LinuxPage> {
           if (installed)
             ('desktop', l.linuxOpenDesktop, M3EIcons.desktop_windows_rounded),
           if (installed)
-            (
-              'terminal',
-              t('ターミナルを開く', 'Open terminal'),
-              M3EIcons.terminal_rounded,
-            ),
+            ('terminal', t('uiOpenTerminal'), M3EIcons.terminal_rounded),
           if (!installing)
             ('reset', l.linuxSessionReset, M3EIcons.restart_alt_rounded),
           if (!installing)
@@ -1098,6 +1380,13 @@ class _LinuxPageState extends State<LinuxPage> {
             ('setup', l.linuxSetupCustomize, M3EIcons.settings_suggest_rounded),
           if (!installing)
             ('repair', l.linuxRepair, M3EIcons.home_repair_service_rounded),
+          if (installed)
+            ('appimage', t('uiAddAnAppImage'), M3EIcons.add_box_rounded),
+          if (installed)
+            ('snapshot', t('uiCreateASnapshot'), M3EIcons.inventory_2_rounded),
+          if (installed)
+            ('storage', t('uiStorageUse'), M3EIcons.storage_rounded),
+          ('snapshots', t('uiSnapshotsAndBackups'), M3EIcons.history_rounded),
           ('log', l.linuxShowLog, M3EIcons.description_rounded),
           ('delete', l.linuxDelete, M3EIcons.delete_forever_rounded),
         ];
@@ -1161,6 +1450,34 @@ class _LinuxPageState extends State<LinuxPage> {
           if (opened != true && mounted) {
             M3ESnackbar.show(context, message: l.linuxStartPlasmaFirst);
           }
+        case 'appimage':
+          await LinuxBackupsUi.addAppImage(context, container.id);
+          await _refreshContainers();
+          unawaited(_loadApps());
+        case 'snapshot':
+          if (container.runtimeState != 'stopped') {
+            if (mounted) {
+              M3ESnackbar.show(
+                context,
+                message: t('uiStopTheContainerFirstForceStop'),
+              );
+            }
+          } else {
+            await LinuxBackupsUi.createSnapshot(context, container.id);
+          }
+        case 'storage':
+          await LinuxStorageUi.show(
+            context,
+            container.id,
+            stopped: container.runtimeState == 'stopped',
+          );
+          await _refreshContainers();
+        case 'snapshots':
+          await LinuxBackupsUi.showSnapshots(
+            context,
+            containerId: container.id,
+          );
+          await _refreshContainers();
         case 'delete':
           await _remove(container);
       }

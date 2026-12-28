@@ -11,19 +11,20 @@ Namespace shell paths, launch intents, companion trust and device-report setting
  .../kotlin/moe/n4tsu/dextop/MainActivity.kt   | 17 ++++----
  .../moe/n4tsu/dextop/linux/LinuxChannel.kt    |  3 +-
  .../dextop/linux/LinuxContainerService.kt     | 12 +++++-
+ .../n4tsu/dextop/linux/LinuxModeContainers.kt |  2 +-
  .../moe/n4tsu/dextop/linux/LinuxProot.kt      |  8 +++-
- .../n4tsu/dextop/linux/LinuxServiceHost.kt    | 22 +++++++++-
+ .../n4tsu/dextop/linux/LinuxServiceHost.kt    | 21 +++++++++-
  .../n4tsu/dextop/linux/LinuxSessionService.kt |  2 +-
  .../moe/n4tsu/dextop/linux/LinuxStoreJobs.kt  |  2 +-
  .../privilege/EmbeddedPairingNotification.kt  |  2 +-
- .../dextop/privilege/EmbeddedServerPayload.kt |  5 ++-
+ .../dextop/privilege/EmbeddedServerPayload.kt |  2 +-
  .../moe/n4tsu/dextop/privilege/ShellPaths.kt  | 17 ++++++++
  .../dextop/CardCompanionForkTrustTest.kt      | 39 ++++++++++++++++++
  .../dextop/linux/LinuxServiceHostForkTest.kt  | 27 +++++++++++++
  .../n4tsu/dextop/privilege/ShellPathsTest.kt  | 17 ++++++++
- lib/app_info.dart                             |  6 ++-
- lib/home_screen.dart                          | 10 +----
- 18 files changed, 220 insertions(+), 32 deletions(-)
+ lib/app_info.dart                             |  4 +-
+ lib/home_screen.dart                          | 12 ++----
+ 19 files changed, 217 insertions(+), 33 deletions(-)
  create mode 100644 android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLaunchIntent.kt
  create mode 100644 android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/ShellPaths.kt
  create mode 100644 android/app/src/test/kotlin/moe/n4tsu/dextop/CardCompanionForkTrustTest.kt
@@ -31,11 +32,11 @@ Namespace shell paths, launch intents, companion trust and device-report setting
  create mode 100644 android/app/src/test/kotlin/moe/n4tsu/dextop/privilege/ShellPathsTest.kt
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/CardCompanionCallerVerifier.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/CardCompanionCallerVerifier.kt
-index 362a03cdbac5a90af6c189ccb6c8028f55f50219..2d949819041074df2f5d07ac9522b9a1a7a2b0b3 100644
+index 046e7c8ffff762c27a627fd3a347e532bfbae7b4..1849a6877c2a5e42bc94228c4c6b1f6f79b97f7f 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/CardCompanionCallerVerifier.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/CardCompanionCallerVerifier.kt
-@@ -18,11 +18,21 @@ internal object CardCompanionCallerVerifier {
-         "8f232a21b091ac6ddc64298f845116a0ef8fe862f2911f970964d31387a1cbea",
+@@ -24,11 +24,21 @@ internal object CardCompanionCallerVerifier {
+         "b0383a2153e333f42d426dbeb43253e591a8d91cc18c24aed6b00d290e968bac",
      )
  
 +    /** Identity this build trusts: the official companions, or (fork build) only its own, see [trustedIdentity]. */
@@ -58,7 +59,7 @@ index 362a03cdbac5a90af6c189ccb6c8028f55f50219..2d949819041074df2f5d07ac9522b9a1
  
          val info = runCatching {
              context.packageManager.getPackageInfo(
-@@ -38,17 +48,37 @@ internal object CardCompanionCallerVerifier {
+@@ -44,17 +54,37 @@ internal object CardCompanionCallerVerifier {
          } else {
              signingInfo.signingCertificateHistory
          }
@@ -100,10 +101,10 @@ index 362a03cdbac5a90af6c189ccb6c8028f55f50219..2d949819041074df2f5d07ac9522b9a1
      private fun ByteArray.sha256(): String =
          MessageDigest.getInstance("SHA-256")
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/CardexRelayService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/CardexRelayService.kt
-index a6242f81ad7244f1762c538ec01ee8fb75aba211..8256d2a5910a02202fa3cb3f823df1f8dcb0c9d6 100644
+index b130fa716e901f0ded2e3e3745e98fdebb6f4bbb..34c466e0d71979e8bc614aa573c0728348d75d4e 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/CardexRelayService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/CardexRelayService.kt
-@@ -867,7 +867,7 @@ class CardexRelayService : Service() {
+@@ -870,7 +870,7 @@ class CardexRelayService : Service() {
          val packages = packageManager.getPackagesForUid(uid).orEmpty()
          activeClientMode = when {
              packages.any { it.endsWith(".driving") } -> "Driving"
@@ -140,10 +141,10 @@ index 0000000000000000000000000000000000000000..5664539367ef58d135a0028857b53274
 +            .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 +}
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index 9b3c002466c14cf2eb0e91d8213dd1ed28567d9d..ca1ce9684a148148ca60d38e4bb3950e3022cb00 100644
+index 8f8b2d892a8bc13a37c55bc854f0c518932aeee7..529d1e9c8b724036d99cc8987c68b020d9cc6d1a 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -36,7 +36,7 @@ open class MainActivity : FlutterActivity() {
+@@ -39,7 +39,7 @@ open class MainActivity : FlutterActivity() {
      companion object {
          private const val STELLAR_PACKAGE = "roro.stellar.manager"
          private const val SHEVERY_PACKAGE = "com.hamondev.shevery"
@@ -152,7 +153,7 @@ index 9b3c002466c14cf2eb0e91d8213dd1ed28567d9d..ca1ce9684a148148ca60d38e4bb3950e
          private const val SHIZUKU_PERMISSION = "moe.shizuku.manager.permission.API_V23"
          private const val STELLAR_REQUEST_BINDER_ACTION = "roro.stellar.intent.action.REQUEST_BINDER"
          private const val EMBEDDED_NOTIFICATION_PERMISSION_REQUEST = 8104
-@@ -593,7 +593,8 @@ open class MainActivity : FlutterActivity() {
+@@ -660,7 +660,8 @@ open class MainActivity : FlutterActivity() {
                      }
                  ))
                  "sendDeviceReportEmail" -> {
@@ -162,7 +163,7 @@ index 9b3c002466c14cf2eb0e91d8213dd1ed28567d9d..ca1ce9684a148148ca60d38e4bb3950e
                      val subject = call.argument<String>("subject").orEmpty()
                      val body = call.argument<String>("body").orEmpty()
                      // Keep the recipient in the literal mailto path. Some mail
-@@ -601,13 +602,15 @@ open class MainActivity : FlutterActivity() {
+@@ -668,13 +669,15 @@ open class MainActivity : FlutterActivity() {
                      // in an opaque Uri.Builder part.
                      val uri = Uri.parse(
                          "mailto:$recipient" +
@@ -182,7 +183,7 @@ index 9b3c002466c14cf2eb0e91d8213dd1ed28567d9d..ca1ce9684a148148ca60d38e4bb3950e
                          putExtra(Intent.EXTRA_SUBJECT, subject)
                          putExtra(Intent.EXTRA_TEXT, body)
                      }
-@@ -1241,7 +1244,7 @@ open class MainActivity : FlutterActivity() {
+@@ -1323,7 +1326,7 @@ open class MainActivity : FlutterActivity() {
  
      private fun restartApp(result: MethodChannel.Result) {
          result.success(null)
@@ -192,24 +193,24 @@ index 9b3c002466c14cf2eb0e91d8213dd1ed28567d9d..ca1ce9684a148148ca60d38e4bb3950e
          } ?: return
          Handler(Looper.getMainLooper()).postDelayed({
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxChannel.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxChannel.kt
-index 147b418d47d80ca5dad1420adc3de2610572faf0..044719381cd0de712a4b61a87fc053863b864889 100644
+index d3acd2532702ad491233e30060e804630b685e10..39d73a053fba9e1235d37197929aa9e2c2bd46f5 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxChannel.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxChannel.kt
-@@ -160,7 +160,8 @@ internal class LinuxChannel(private val context: Context, messenger: BinaryMesse
+@@ -385,7 +385,8 @@ internal class LinuxChannel(private val context: Context, messenger: BinaryMesse
                      }
                      val privileged = moe.n4tsu.dextop.PrivilegedAccess("DextopLinuxReset")
-                     val privilegedCleared = privileged.isAvailable() &&
+                     val privilegedCleared = LinuxExecutionMode.privilegedSupported && privileged.isAvailable() &&
 -                        privileged.execute("/system/bin/rm", "-rf", "/data/local/tmp/dextop/linux").succeeded
 +                        privileged.execute("/system/bin/rm", "-rf",
 +                            moe.n4tsu.dextop.privilege.ShellPaths.linuxBase(context.packageName)).succeeded
-                     mapOf("privilegedLeft" to !privilegedCleared)
+                     mapOf("privilegedLeft" to (privilegedExpected && !privilegedCleared))
                  })
                  "repair" -> remote({ it.repair(call.argument<String>("id")!!) })
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxContainerService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxContainerService.kt
-index 3ad67743b96aa3af0b551c9aa1041a58e7a907b6..371c6936edcacad2451597cdad8d0cc52d4138ac 100644
+index c4a1115f9ad15bf426ea63628835b7af3318f8cb..cefd42e8a0b2e916515de8ed7f55a1c51fcb549b 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxContainerService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxContainerService.kt
-@@ -32,6 +32,15 @@ class LinuxContainerService(context: android.content.Context? = null) : ILinuxCo
+@@ -33,6 +33,15 @@ class LinuxContainerService(context: android.content.Context? = null) : ILinuxCo
      // Shizuku/Stellar can also supply a Context to a shell-owned UserService.
      // Only an ordinary Android UID selects the in-app runtime.
      private val androidContext = context?.takeUnless { Os.getuid() in setOf(0, 2000) }
@@ -224,10 +225,10 @@ index 3ad67743b96aa3af0b551c9aa1041a58e7a907b6..371c6936edcacad2451597cdad8d0cc5
 +    }
      companion object {
          private const val TAG = "DextopLinuxService"
-         // Includes guest state files (AIDL transaction 47).
-@@ -133,7 +142,8 @@ class LinuxContainerService(context: android.content.Context? = null) : ILinuxCo
+         // Includes APK-approved macOS runtime installation (AIDL transaction 65).
+@@ -241,7 +250,8 @@ class LinuxContainerService(context: android.content.Context? = null) : ILinuxCo
              apk.close()
-             throw SecurityException("Silent package installation belongs to the explicit privilege broker")
+             throw SecurityException(moe.n4tsu.dextop.localText("uiSilentPackageInstallationBelongsToTheExplicitPrivilegeBroker"))
          }
 -        require(installerPackage == "moe.n4tsu.dextop" || installerPackage == "moe.n4tsu.gpdextop")
 +        require(installerPackage == "moe.n4tsu.dextop" || installerPackage == "moe.n4tsu.gpdextop" ||
@@ -235,8 +236,21 @@ index 3ad67743b96aa3af0b551c9aa1041a58e7a907b6..371c6936edcacad2451597cdad8d0cc5
          require(size in 1..(32L * 1024 * 1024))
          // PackageManager cannot open an APK in /sdcard/Android/data under its SELinux
          // domain. Pass an already-open descriptor, then feed pm through stdin instead.
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxModeContainers.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxModeContainers.kt
+index b79241a89098c1f1be29e35d5d94e87472d203b0..cec2ea2049bf03638856c85a8b1bb26aa7695eba 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxModeContainers.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxModeContainers.kt
+@@ -29,7 +29,7 @@ internal object LinuxModeContainers {
+ 
+     private fun storage(context: Context, mode: String) = File(
+         if (mode == LinuxExecutionMode.ANDROID) File(context.noBackupFilesDir, "linux-android")
+-        else File("/data/local/tmp/dextop/linux"), "containers")
++        else File(moe.n4tsu.dextop.privilege.ShellPaths.linuxBase(context.packageName)), "containers")
+ 
+     private fun summary(config: JSONObject) = JSONObject().apply {
+         KEPT.forEach { key -> if (config.has(key) && !config.isNull(key)) put(key, config.get(key)) }
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxProot.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxProot.kt
-index 3d4f62edf01823c9bd43dbc38cb81b4f67b9b4ee..d35c919da8e2a82d6724f02a95726fcf63c1ac16 100644
+index 9ffbc495b9b4510b987955dd056fb10939b3c5a1..3a9ec8b2157f17ac637d64023da2435efd98cfb3 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxProot.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxProot.kt
 @@ -6,11 +6,17 @@ import java.util.concurrent.TimeUnit
@@ -259,10 +273,10 @@ index 3d4f62edf01823c9bd43dbc38cb81b4f67b9b4ee..d35c919da8e2a82d6724f02a95726fcf
          check(android.system.Os.getuid() !in setOf(0, 2000))
          val selected = File(context.noBackupFilesDir, "linux-android")
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxServiceHost.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxServiceHost.kt
-index 4b82eb3009f96b22fb30d1e8dc235a8f40197d48..5754cf0b4d00fd0c3a303435e0bf72470ba8b6f1 100644
+index bb103370e7a37181a49a943851ecb37bb8d2d69f..550e04c2ffa876b4d7e4b1a133c1bf7b181664f7 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxServiceHost.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxServiceHost.kt
-@@ -14,10 +14,29 @@ object LinuxServiceHost {
+@@ -14,6 +14,24 @@ object LinuxServiceHost {
      const val LIBRARY_PROPERTY = "moe.n4tsu.dextop.linux_library"
      private const val APK_CHECK_MS = 5_000L
      private var fontsInitialized = false
@@ -286,29 +300,31 @@ index 4b82eb3009f96b22fb30d1e8dc235a8f40197d48..5754cf0b4d00fd0c3a303435e0bf7247
 +        if (uid == 0 || uid == 2000) contextPackage?.takeIf { it.isNotBlank() } ?: fallback else null
  
      @JvmStatic fun main(arguments: Array<String>) {
-         require(arguments.size == 3) { "Expected package, APK and native library directory" }
-         val (packageName, apk, nativeDirectory) = arguments
+         require(arguments.size in 3..4) { moe.n4tsu.dextop.localText("uiExpectedPackageAPKNativeLibraryDirectoryAndKey") }
+@@ -21,6 +39,7 @@ object LinuxServiceHost {
+         // The key Dextop gave this process (PublisherKeys), so its provider accepts this daemon only.
+         val key = System.`in`.bufferedReader().readLine()
+         val payload = android.os.Bundle().apply { if (key != null) putString(moe.n4tsu.dextop.privilege.PublisherKeys.EXTRA, key) }
 +        bindHost(packageName)
          System.setProperty(LIBRARY_PROPERTY, File(nativeDirectory, "libdextop_linux.so").absolutePath)
          Looper.prepareMainLooper()
          HiddenApiBypass.addHiddenApiExemptions("Landroid/app/", "Landroid/content/", "Landroid/os/",
-@@ -82,7 +101,8 @@ object LinuxServiceHost {
-         "CLASSPATH=${quote(apk)} nohup /system/bin/setsid /system/bin/app_process /system/bin " +
+@@ -89,7 +108,7 @@ object LinuxServiceHost {
+         "IFS= read -r key; echo \"\$key\" | CLASSPATH=${quote(apk)} nohup /system/bin/setsid /system/bin/app_process /system/bin " +
              "--nice-name=${quote("$packageName:dextop_linux_embedded")} " +
              "moe.n4tsu.dextop.linux.LinuxServiceHost ${quote(packageName)} ${quote(apk)} ${quote(nativeDirectory)} " +
--            ">/data/local/tmp/dextop-linux-embedded.log 2>&1 </dev/null &"
-+            ">/data/local/tmp/${moe.n4tsu.dextop.privilege.ShellPaths.prefix(packageName)}-linux-embedded.log " +
-+            "2>&1 </dev/null &"
+-            ">/data/local/tmp/dextop-linux-embedded.log 2>&1 &"
++            ">/data/local/tmp/${moe.n4tsu.dextop.privilege.ShellPaths.prefix(packageName)}-linux-embedded.log 2>&1 &"
  
      private fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
  }
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
-index d87c2ebd8ed99ba722cf23099c93107ee198d541..bd8ac1a189770369cf7e4cbbb033945dd83b7f08 100644
+index 538510c26fa612c4a8b99242b12326d90188dec6..3e57c59e1b836db2fdcdc862e2b234ddba790c50 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
-@@ -134,7 +134,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
-         val text = if (apps.isEmpty()) t("実行中のアプリはありません", "No apps running")
-             else moe.n4tsu.dextop.InlineStrings.format(t("実行中のアプリ {0} 個: ", "{0} apps running: "), apps.size) + apps.joinToString(", ")
+@@ -146,7 +146,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
+         val text = if (apps.isEmpty()) t("uiNoAppsRunning")
+             else moe.n4tsu.dextop.InlineStrings.format(t("ui0AppsRunning"), apps.size) + apps.joinToString(", ")
          val open = PendingIntent.getActivity(this, 0,
 -            packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 +            moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(this)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -316,12 +332,12 @@ index d87c2ebd8ed99ba722cf23099c93107ee198d541..bd8ac1a189770369cf7e4cbbb033945d
          return Notification.Builder(this, CHANNEL_RUNNING)
              .setSmallIcon(moe.n4tsu.dextop.R.drawable.ic_qs_dextop)
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
-index 3e04ef178979515a0820bfc5315e28cbee8e2924..989134faa82c8f32f0d98bf21d4fa54874c6a593 100644
+index 2f48c7906e3799e00c1764531fe29e022b51c220..ae315877649e6279d1717b228fa64ddc9fe86415 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
-@@ -85,7 +85,7 @@ internal object LinuxStoreJobs {
-                     else -> text("インストール中", "Installing")
-                 } + if (job.percent >= 0) " ${job.percent.coerceIn(0, 100)}%" else ""
+@@ -110,7 +110,7 @@ internal object LinuxStoreJobs {
+                     else -> text("uiInstalling")
+                 } + if (job.percent >= 0) " ${"%.1f".format(java.util.Locale.ROOT, job.percent.coerceIn(0.0, 100.0))}%" else ""
              }
 -            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)
 +            val intent = moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(context)
@@ -329,7 +345,7 @@ index 3e04ef178979515a0820bfc5315e28cbee8e2924..989134faa82c8f32f0d98bf21d4fa548
                  android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE) }
              val notification = android.app.Notification.Builder(context, channel)
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedPairingNotification.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedPairingNotification.kt
-index b5d18f243366a8ef288979855a4b283682e96ef4..2e3fd6217959cec0a71790dbbc545896f2c3b66a 100644
+index 8484e890d9fa1743d87bdcc9c60e375dc58054f3..ebf52c3053d8abd6cf96f67a507cddb56af972a0 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedPairingNotification.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedPairingNotification.kt
 @@ -145,7 +145,7 @@ internal object EmbeddedPairingNotification {
@@ -342,28 +358,18 @@ index b5d18f243366a8ef288979855a4b283682e96ef4..2e3fd6217959cec0a71790dbbc545896
          }
          manager(context).notify(
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedServerPayload.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedServerPayload.kt
-index a2e4bfb9656b78f09b12f1b84f31440023603754..23581cb85150fed1523a595d49dc7a563ee5c3bc 100644
+index 9adfee733918acaef9c8bd225315894f87199cdb..cc648be4ceceb9ad1481c111f5a65302f4203b20 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedServerPayload.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/EmbeddedServerPayload.kt
-@@ -10,7 +10,8 @@ internal object EmbeddedServerPayload {
-         val abi = Build.SUPPORTED_ABIS.firstOrNull {
-             it in setOf("arm64-v8a", "armeabi-v7a", "x86_64")
-         } ?: "arm64-v8a"
--        val nativeDirectory = "/data/local/tmp/dextop-input-$abi"
-+        val shellPrefix = ShellPaths.prefix(context.packageName)
-+        val nativeDirectory = "/data/local/tmp/$shellPrefix-input-$abi"
-         val nativeLibrary = "$nativeDirectory/libdextop_input.so"
-         val archiveEntry = "lib/$abi/libdextop_input.so"
-         // app_process does not inherit the app's native-library namespace. Extract
-@@ -22,7 +23,7 @@ internal object EmbeddedServerPayload {
+@@ -17,7 +17,7 @@ internal object EmbeddedServerPayload {
+         return "IFS= read -r key; echo \"\$key\" | CLASSPATH=${shellQuote(apk)} " +
              "nohup /system/bin/setsid /system/bin/app_process /system/bin " +
-             "moe.n4tsu.dextop.privilege.EmbeddedPrivilegeServer ${shellQuote(context.packageName)} " +
-             "${shellQuote(nativeLibrary)} " +
--            ">/data/local/tmp/dextop-embedded.log 2>&1 </dev/null &"
-+            ">/data/local/tmp/$shellPrefix-embedded.log 2>&1 </dev/null &"
+             "moe.n4tsu.dextop.privilege.EmbeddedPrivilegeServer ${shellQuote(packageName)} " +
+-            "${shellQuote(nativeLibrary)} > /data/local/tmp/dextop-embedded.log 2>&1 & " +
++            "${shellQuote(nativeLibrary)} > /data/local/tmp/${ShellPaths.prefix(packageName)}-embedded.log 2>&1 & " +
+             "echo DEXTOP_RUNTIME_PID=$!"
      }
  
-     private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/ShellPaths.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/privilege/ShellPaths.kt
 new file mode 100644
 index 0000000000000000000000000000000000000000..747760308f82ce2788ec787d2a28449da038ed7e
@@ -489,31 +495,28 @@ index 0000000000000000000000000000000000000000..bcf63fa6907c8529d4df046a2f73f580
 +    }
 +}
 diff --git a/lib/app_info.dart b/lib/app_info.dart
-index 783a75b86d13d84d0b1939c59c74ca4fcb149479..e8155171b8fdd3bbe36c20dc9e86ae96d060f654 100644
+index 8565f92f232642e83321a55f9c7513d5fff2af2a..16cd7a0e00f0a74d2fc7eead83860560eba16dcb 100644
 --- a/lib/app_info.dart
 +++ b/lib/app_info.dart
-@@ -175,10 +175,12 @@ class AppInfoPage extends StatelessWidget {
-               ListTile(
-                 leading: Icon(Icons.code_rounded),
-                 title: Text(currentLocalizations().uiGitHub),
--                subtitle: Text(currentLocalizations().uiGitHubRepository),
-+                subtitle: Text('TheEggmanEmpire/Backstage'),
-                 trailing: Icon(Icons.open_in_new_rounded),
-                 onTap: () =>
--                    bridge.openUrl('https://github.com/NarYuki/Dextop'),
-+                    bridge.openUrl(
-+                      'https://github.com/TheEggmanEmpire/Backstage',
-+                    ),
-               ),
-               ListTile(
-                 leading: Icon(Icons.description_outlined),
+@@ -199,9 +199,9 @@ class AppInfoPage extends StatelessWidget {
+             M3EListItem(
+               leading: const Icon(M3EIcons.code_rounded),
+               headline: currentLocalizations().uiGitHub,
+-              supportingText: currentLocalizations().uiGitHubRepository,
++              supportingText: 'TheEggmanEmpire/Backstage',
+               trailing: const Icon(M3EIcons.open_in_new_rounded),
+-              onTap: () => bridge.openUrl('https://github.com/NarYuki/Dextop'),
++              onTap: () => bridge.openUrl('https://github.com/TheEggmanEmpire/Backstage'),
+             ),
+             M3EListItem(
+               leading: const Icon(M3EIcons.description_outlined),
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index cb4aa3f69dc771d60ba81ef1d8951168c4f759f6..d29cc378d70fe7903f8066ee25af7792a30697f4 100644
+index 30642511ede632c4ee1de10d2d6cc26fbda8d1f2..c383c01c9cded5707ab70213663fefd5e83e646a 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -356,11 +356,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-   String? releaseCheckError;
-   DateTime? releaseCheckedAt;
+@@ -367,11 +367,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   /// GitHub builds only: also offer pre-releases (betas) as updates.
+   var receivePreReleases = false;
    AppUpdateInfo? playUpdateInfo;
 -  // Product flavors live on the Android side. A Gradle BuildConfig field is
 -  // not a Dart --define, so String.fromEnvironment would always fall back to
@@ -523,12 +526,14 @@ index cb4aa3f69dc771d60ba81ef1d8951168c4f759f6..d29cc378d70fe7903f8066ee25af7792
    bool get updateAvailable => latestReleaseVersion != null;
    var secureSettingsGranted = false;
    String? error;
-@@ -639,12 +634,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-       client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+@@ -680,13 +675,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
        final request = await client.getUrl(
          Uri.parse(
--          'https://api.github.com/repos/NarYuki/Dextop/releases/latest',
-+          'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases/latest',
+           preReleases
+-              ? 'https://api.github.com/repos/NarYuki/Dextop/releases?per_page=30'
+-              : 'https://api.github.com/repos/NarYuki/Dextop/releases/latest',
++              ? 'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases?per_page=30'
++              : 'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases/latest',
          ),
        );
        request.headers
@@ -538,7 +543,7 @@ index cb4aa3f69dc771d60ba81ef1d8951168c4f759f6..d29cc378d70fe7903f8066ee25af7792
          ..set('X-GitHub-Api-Version', '2022-11-28');
        final response = await request.close().timeout(
          const Duration(seconds: 8),
-@@ -1072,7 +1067,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -1125,7 +1120,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          privilegeProvider = '${value['privilegeProvider'] ?? 'stellar'}';
          privilegeProviderName =
              '${value['privilegeProviderName'] ?? 'Stellar'}';

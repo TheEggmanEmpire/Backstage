@@ -2,6 +2,7 @@
 # Check tracked publication content, or the complete index with PUBLICATION_STAGED=1.
 set -euo pipefail
 exec python3 - <<'PY'
+import hashlib
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -22,6 +23,11 @@ for entry in git('ls-files', '--stage', '-z').split(b'\0'):
         mode, oid, stage = metadata.split()
         entries.append((os.fsdecode(name), mode, oid, stage))
 tracked = {name for name, _, _, _ in entries}
+# Source lines that write a PEM header around a key made at run time; they hold no key. File and SHA-256 of the line.
+key_writers = {
+    ('upstream/dextop/tool/linux_image/LinuxImageSigner.java',
+     '67bbe4c2ca6a8e5a6120a69e605046fdd9b288b41e5232b8f5f22da97fa13f3d'),
+}
 allowed_md = {'README.md', 'CHANGELOG.md', 'NOTICE.md', 'CLAUDE.md',
               'docs/PRIVACY.md'}
 version = re.compile(r'\b0\.1\.[0-9]+')
@@ -87,7 +93,8 @@ try:
             for target in sorted(set(reference.findall(line))) if not upstream else ():
                 if target not in tracked:
                     report(name, 'untracked document reference: ' + target, number)
-            if private_key.search(line):
+            if private_key.search(line) and (
+                    name, hashlib.sha256(line.strip().encode()).hexdigest()) not in key_writers:
                 report(name, 'private key material must remain local', number)
             if not upstream and name != 'LICENSE' and not name.startswith('licenses/texts/'):
                 folded = line.casefold()

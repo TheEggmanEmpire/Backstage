@@ -1,0 +1,643 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:40:59 +0900
+Subject: [PATCH] expressive-home
+
+---
+ lib/backstage_app_screens.dart    | 132 +++++++++++-----------
+ lib/backstage_shell.dart          | 176 ++++++++++++++++--------------
+ lib/play_desktop_start.dart       |  56 +++++-----
+ test/backstage_shell_test.dart    |  29 +++--
+ test/play_desktop_start_test.dart |   9 +-
+ 5 files changed, 214 insertions(+), 188 deletions(-)
+
+diff --git a/lib/backstage_app_screens.dart b/lib/backstage_app_screens.dart
+index 8edb97465ca33282363fc3e25a682851689feb6e..601edd62ea819be8696e25d4bd2f2d82d3650d6e 100644
+--- a/lib/backstage_app_screens.dart
++++ b/lib/backstage_app_screens.dart
+@@ -188,26 +188,23 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+       crossAxisAlignment: CrossAxisAlignment.stretch,
+       children: [
+         if (tabs) ...[
+-          SegmentedButton<BackstageHomeTab>(
++          DextopChoiceGroup<BackstageHomeTab>(
+             key: const ValueKey('backstage-home-tabs'),
+-            showSelectedIcon: false,
+-            segments: [
+-              const ButtonSegment(
+-                value: BackstageHomeTab.desktop,
+-                icon: Icon(Icons.desktop_windows_outlined),
+-                label: Text('DeX'),
++            choices: [
++              (
++                BackstageHomeTab.desktop,
++                'DeX',
++                M3EIcons.desktop_windows_outlined,
+               ),
+-              ButtonSegment(
+-                value: BackstageHomeTab.appScreens,
+-                icon: const Icon(Icons.smartphone),
+-                label: Text(
+-                  count > 0 ? 'Per-app screens · $count' : 'Per-app screens',
+-                ),
++              (
++                BackstageHomeTab.appScreens,
++                count > 0 ? 'Per-app screens · $count' : 'Per-app screens',
++                M3EIcons.smartphone_rounded,
+               ),
+             ],
+-            selected: {tab},
+-            onSelectionChanged: (choice) {
+-              setState(() => chosen = choice.first);
++            selected: tab,
++            onSelected: (choice) {
++              setState(() => chosen = choice);
+               reportShown();
+             },
+           ),
+@@ -228,10 +225,10 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+         if (open != null && !tabs && !showScreens)
+           Padding(
+             padding: const EdgeInsets.only(bottom: 16),
+-            child: OutlinedButton.icon(
++            child: M3EButton.outlined(
+               key: const ValueKey('backstage-first-app-screen'),
+               onPressed: canAdd ? () => act('appScreenPick') : null,
+-              icon: const Icon(Icons.add_to_home_screen),
++              icon: const Icon(M3EIcons.add_to_home_screen),
+               label: const Text('Open an app on its own screen'),
+             ),
+           ),
+@@ -262,51 +259,50 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+     );
+     return Padding(
+       padding: const EdgeInsets.only(bottom: 16),
+-      child: Card(
++      child: M3ECard(
+         key: const ValueKey('backstage-app-screens'),
+-        elevation: 0,
+-        color: Theme.of(context).colorScheme.surfaceContainerHigh,
+-        child: Padding(
+-          padding: const EdgeInsets.all(12),
+-          child: Column(
+-            crossAxisAlignment: CrossAxisAlignment.stretch,
+-            children: [
+-              Row(
+-                children: [
+-                  Expanded(
+-                    child: Text(
+-                      open.isEmpty ? 'No app is open' : 'Apps on their own',
+-                      style: Theme.of(context).textTheme.titleSmall,
+-                    ),
+-                  ),
+-                  FilledButton.tonalIcon(
+-                    key: const ValueKey('backstage-add-app-screen'),
+-                    onPressed: canAdd ? () => act('appScreenPick') : null,
+-                    icon: const Icon(Icons.add),
+-                    label: const Text('Open app'),
++        variant: M3ECardVariant.filled,
++        borderRadius: BorderRadius.circular(dextopGroupOuterRadius),
++        padding: const EdgeInsets.all(12),
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            Row(
++              children: [
++                Expanded(
++                  child: Text(
++                    open.isEmpty ? 'No app is open' : 'Apps on their own',
++                    style: Theme.of(context).textTheme.titleSmall,
+                   ),
+-                ],
+-              ),
+-              const SizedBox(height: 8),
+-              statusLine(),
+-              if (open.isNotEmpty)
+-                Center(
+-                  child: SingleChildScrollView(
+-                    scrollDirection: Axis.horizontal,
+-                    child: Row(
+-                      children: [
+-                        for (final screen in open)
+-                          Padding(
+-                            key: ValueKey('app-screen-${screen.owner}'),
+-                            padding: const EdgeInsets.symmetric(horizontal: 6),
+-                            child: appScreen(screen, height),
+-                          ),
+-                      ],
+-                    ),
++                ),
++                M3EButton.tonal(
++                  size: M3EButtonSize.sm,
++                  key: const ValueKey('backstage-add-app-screen'),
++                  onPressed: canAdd ? () => act('appScreenPick') : null,
++                  icon: const Icon(M3EIcons.add),
++                  label: const Text('Open app'),
++                ),
++              ],
++            ),
++            const SizedBox(height: 8),
++            statusLine(),
++            if (open.isNotEmpty)
++              Center(
++                child: SingleChildScrollView(
++                  scrollDirection: Axis.horizontal,
++                  child: Row(
++                    children: [
++                      for (final screen in open)
++                        Padding(
++                          key: ValueKey('app-screen-${screen.owner}'),
++                          padding: const EdgeInsets.symmetric(horizontal: 6),
++                          child: appScreen(screen, height),
++                        ),
++                    ],
+                   ),
+                 ),
+-            ],
+-          ),
++              ),
++          ],
+         ),
+       ),
+     );
+@@ -327,7 +323,8 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+                 color: Colors.black,
+                 child: screen.poppedOut
+                     ? Center(
+-                        child: TextButton(
++                        child: M3EButton.tonal(
++                          size: M3EButtonSize.sm,
+                           onPressed: () => act('appScreenPopIn', screen.owner),
+                           child: const Text(
+                             'Popped out. Show here',
+@@ -356,22 +353,25 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+           Row(
+             mainAxisAlignment: MainAxisAlignment.center,
+             children: [
+-              IconButton(
++              M3EIconButton(
++                variant: M3EIconButtonVariant.standard,
+                 tooltip: 'Pop out',
+                 onPressed: () => act('appScreenPopOut', screen.owner),
+-                icon: const Icon(Icons.picture_in_picture_alt_outlined),
++                icon: const Icon(M3EIcons.picture_in_picture_alt_outlined),
+               ),
+-              IconButton(
++              M3EIconButton(
++                variant: M3EIconButtonVariant.standard,
+                 tooltip: 'Full screen',
+                 onPressed: () => act('appScreenFull', screen.owner),
+-                icon: const Icon(Icons.fullscreen),
++                icon: const Icon(M3EIcons.fullscreen),
+               ),
+-              IconButton(
++              M3EIconButton(
++                variant: M3EIconButtonVariant.standard,
+                 tooltip: screen.agentWorking
+                     ? 'Stop the agent and close its screen'
+                     : 'Close the app and its screen',
+                 onPressed: () => act('appScreenClose', screen.owner),
+-                icon: const Icon(Icons.close),
++                icon: const Icon(M3EIcons.close),
+               ),
+             ],
+           ),
+diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index 546d820fa9d311813b440983d0d387c4e32ee70a..b620ac89dfa9d76fa9abd79ca9ddcef46b9e6240 100644
+--- a/lib/backstage_shell.dart
++++ b/lib/backstage_shell.dart
+@@ -413,7 +413,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+     return AspectRatio(
+       aspectRatio: aspect,
+       child: ClipRRect(
+-        borderRadius: BorderRadius.circular(16),
++        borderRadius: BorderRadius.circular(12),
+         child: ColoredBox(
+           color: Colors.black,
+           child: inApp
+@@ -446,11 +446,12 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+                   },
+                 )
+               : presentation == 'hidden' && (!attempted || previewBusy)
+-              ? const Center(child: CircularProgressIndicator())
++              ? const Center(child: M3ELoadingIndicator())
+               : Center(
+-                  child: TextButton.icon(
++                  child: M3EButton.tonal(
++                    size: M3EButtonSize.sm,
+                     onPressed: () => present('in_app'),
+-                    icon: const Icon(Icons.play_circle_outline),
++                    icon: const Icon(M3EIcons.play_circle_outline),
+                     label: Text(switch (presentation) {
+                       'mini' => 'Playing in the popup. Show it here',
+                       'hidden' => 'Running in the background. Show it here',
+@@ -464,13 +465,26 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+     );
+   }
+ 
++  Widget playerAction(IconData icon, String label, VoidCallback onPressed) =>
++      M3EButton.text(
++        onPressed: onPressed,
++        child: Row(
++          mainAxisSize: MainAxisSize.min,
++          children: [
++            Icon(icon, size: 18),
++            const SizedBox(width: 6),
++            Text(label),
++          ],
++        ),
++      );
++
+   @override
+   Widget build(BuildContext context) {
+     if (!available || !widget.active) return const SizedBox.shrink();
+     if (!onboardingDone) {
+       return Padding(
+         padding: const EdgeInsets.only(bottom: 16),
+-        child: OutlinedButton(
++        child: M3EButton.outlined(
+           onPressed: () => BackstageShellBridge.openAgent(),
+           child: const Text('Finish Backstage setup'),
+         ),
+@@ -482,89 +496,85 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+     final colors = Theme.of(context).colorScheme;
+     return Padding(
+       padding: const EdgeInsets.only(bottom: 16),
+-      child: Card(
++      child: M3ECard(
+         key: const ValueKey('backstage-live-player'),
+-        elevation: 0,
+-        color: colors.surfaceContainerHigh,
+-        child: Padding(
+-          padding: const EdgeInsets.all(12),
+-          child: running
+-              ? Column(
+-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+-                  children: [
+-                    picture(colors),
+-                    const SizedBox(height: 8),
+-                    Wrap(
+-                      alignment: WrapAlignment.center,
+-                      spacing: 4,
+-                      children: [
+-                        TextButton.icon(
+-                          onPressed: () => present('full'),
+-                          icon: const Icon(Icons.fullscreen),
+-                          label: const Text('Full screen'),
+-                        ),
+-                        TextButton.icon(
+-                          onPressed: () => present('mini'),
+-                          icon: const Icon(
+-                            Icons.picture_in_picture_alt_outlined,
+-                          ),
+-                          label: const Text('Pop out'),
+-                        ),
+-                        TextButton.icon(
+-                          onPressed: () => present('hidden'),
+-                          icon: const Icon(Icons.headphones_outlined),
+-                          label: const Text('Background'),
+-                        ),
+-                        TextButton.icon(
+-                          onPressed: () async {
+-                            await BackstageShellBridge.invoke<bool>('stop');
+-                            refresh();
+-                          },
+-                          icon: const Icon(Icons.stop_circle_outlined),
+-                          label: const Text('Stop'),
+-                        ),
+-                      ],
+-                    ),
+-                  ],
+-                )
+-              : PlayDesktopStart.enabled
+-              ? Row(
+-                  children: [
+-                    const Expanded(child: Text('Desktop')),
+-                    FilledButton(
+-                      key: const ValueKey('backstage-start-in-app'),
+-                      onPressed: () => PlayDesktopStart.run(
+-                        context,
+-                        () => PlayDesktopStart.startPlayer('hidden'),
++        variant: M3ECardVariant.filled,
++        borderRadius: BorderRadius.circular(dextopGroupOuterRadius),
++        padding: const EdgeInsets.all(12),
++        child: running
++            ? Column(
++                crossAxisAlignment: CrossAxisAlignment.stretch,
++                children: [
++                  picture(colors),
++                  const SizedBox(height: 8),
++                  Wrap(
++                    alignment: WrapAlignment.center,
++                    spacing: 4,
++                    children: [
++                      playerAction(
++                        M3EIcons.fullscreen,
++                        'Full screen',
++                        () => present('full'),
+                       ),
+-                      child: const Text('Start'),
+-                    ),
+-                  ],
+-                )
+-              : Row(
+-                  children: [
+-                    if (starting)
+-                      const SizedBox(
+-                        width: 18,
+-                        height: 18,
+-                        child: CircularProgressIndicator(strokeWidth: 2),
+-                      )
+-                    else
+-                      Icon(
+-                        Icons.desktop_windows_outlined,
+-                        color: colors.primary,
++                      playerAction(
++                        M3EIcons.picture_in_picture_alt_outlined,
++                        'Pop out',
++                        () => present('mini'),
++                      ),
++                      playerAction(
++                        M3EIcons.headphones_outlined,
++                        'Background',
++                        () => present('hidden'),
+                       ),
+-                    const SizedBox(width: 12),
+-                    Expanded(
+-                      child: Text(
+-                        starting
+-                            ? 'Starting Backstage (background)…'
+-                            : 'Finish the setup below to start the desktop.',
++                      playerAction(
++                        M3EIcons.stop_circle_outlined,
++                        'Stop',
++                        () async {
++                          await BackstageShellBridge.invoke<bool>('stop');
++                          refresh();
++                        },
+                       ),
++                    ],
++                  ),
++                ],
++              )
++            : PlayDesktopStart.enabled
++            ? Row(
++                children: [
++                  const Expanded(child: Text('Desktop')),
++                  M3EButton.filled(
++                    key: const ValueKey('backstage-start-in-app'),
++                    onPressed: () => PlayDesktopStart.run(
++                      context,
++                      () => PlayDesktopStart.startPlayer('hidden'),
+                     ),
+-                  ],
+-                ),
+-        ),
++                    child: const Text('Start'),
++                  ),
++                ],
++              )
++            : Row(
++                children: [
++                  if (starting)
++                    const SizedBox(
++                      width: 24,
++                      height: 24,
++                      child: M3ELoadingIndicator(size: 24),
++                    )
++                  else
++                    Icon(
++                      M3EIcons.desktop_windows_outlined,
++                      color: colors.primary,
++                    ),
++                  const SizedBox(width: 12),
++                  Expanded(
++                    child: Text(
++                      starting
++                          ? 'Starting Backstage (background)…'
++                          : 'Finish the setup below to start the desktop.',
++                    ),
++                  ),
++                ],
++              ),
+       ),
+     );
+   }
+diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
+index c33dbd521a2d66781bdc471e55f75c89f41d9347..3d3ff2d8079ccc8b0963369ef0b6d46e1134d38a 100644
+--- a/lib/play_desktop_start.dart
++++ b/lib/play_desktop_start.dart
+@@ -160,37 +160,41 @@ class PlayDesktopStart {
+     String message,
+     String fix,
+   ) async =>
+-      await showDialog<bool>(
+-        context: context,
+-        builder: (dialog) => AlertDialog(
+-          title: Text(title),
+-          content: SingleChildScrollView(child: Text(message)),
+-          actions: [
+-            TextButton(
+-              onPressed: () => Navigator.pop(dialog, false),
+-              child: const Text('Cancel'),
+-            ),
+-            FilledButton(
+-              onPressed: () => Navigator.pop(dialog, true),
+-              child: Text(fix),
+-            ),
+-          ],
++      await M3EDialog.show<bool>(
++        context,
++        dialog: Builder(
++          builder: (dialog) => M3EDialog(
++            title: title,
++            content: SingleChildScrollView(child: Text(message)),
++            actions: [
++              M3EButton.text(
++                onPressed: () => Navigator.pop(dialog, false),
++                child: const Text('Cancel'),
++              ),
++              M3EButton.filled(
++                onPressed: () => Navigator.pop(dialog, true),
++                child: Text(fix),
++              ),
++            ],
++          ),
+         ),
+       ) ??
+       false;
+ 
+   static Future<void> _showMessage(BuildContext context, String message) =>
+-      showDialog<void>(
+-        context: context,
+-        builder: (dialog) => AlertDialog(
+-          title: const Text('Desktop did not start'),
+-          content: Text(message),
+-          actions: [
+-            TextButton(
+-              onPressed: () => Navigator.pop(dialog),
+-              child: const Text('OK'),
+-            ),
+-          ],
++      M3EDialog.show<void>(
++        context,
++        dialog: Builder(
++          builder: (dialog) => M3EDialog(
++            title: 'Desktop did not start',
++            content: Text(message),
++            actions: [
++              M3EButton.text(
++                onPressed: () => Navigator.pop(dialog),
++                child: const Text('OK'),
++              ),
++            ],
++          ),
+         ),
+       );
+ }
+diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index c1cee4a3f761a31c5cec66b12cc7cb2e191b7e37..371526df3b76d2a82aa1cd9165f7f31e5c03681d 100644
+--- a/test/backstage_shell_test.dart
++++ b/test/backstage_shell_test.dart
+@@ -1,8 +1,9 @@
+-import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:free_dextop/main.dart';
+ import 'package:free_dextop/setup_page.dart';
++import 'package:material_3_expressive/material_3_expressive.dart';
++import 'package:material_ui/material_ui.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
+ // Backstage (patch 0005-backstage-shell): the Agent destination and the live desktop player on Home.
+@@ -118,9 +119,9 @@ void main() {
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+     expect(find.text('Backstage'), findsWidgets);
+-    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
++    final bar = tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar));
+     expect(bar.destinations.length, 4);
+-    expect((bar.destinations[1] as NavigationDestination).label, 'Agent');
++    expect(bar.destinations[1].label, 'Agent');
+     expect(bar.selectedIndex, 0);
+ 
+     // Agent opens the agent screen; the page stays Home.
+@@ -128,7 +129,7 @@ void main() {
+     await settle(tester);
+     expect(shellCalls.where((c) => c.method == 'openAgent'), isNotEmpty);
+     expect(
+-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
++      tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar)).selectedIndex,
+       0,
+     );
+ 
+@@ -136,7 +137,7 @@ void main() {
+     await tester.tap(find.byIcon(Icons.tune_outlined));
+     await settle(tester);
+     expect(
+-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
++      tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar)).selectedIndex,
+       3,
+     );
+     await tester.pumpWidget(const SizedBox());
+@@ -324,7 +325,7 @@ void main() {
+     expect(find.byType(Texture), findsOneWidget);
+     expect(screensCard, findsNothing);
+ 
+-    await tester.tap(find.text('Per-app screens · 2'));
++    await tester.tap(find.text('Per-app screens · 2').first);
+     await settle(tester);
+     expect(screensCard, findsOneWidget);
+     expect(find.text('Airbnb'), findsOneWidget);
+@@ -337,7 +338,7 @@ void main() {
+       true,
+     );
+ 
+-    await tester.tap(find.text('DeX'));
++    await tester.tap(find.text('DeX').first);
+     await settle(tester);
+     expect(
+       shellCalls.lastWhere((c) => c.method == 'appScreensShown').arguments,
+@@ -361,7 +362,9 @@ void main() {
+       'Full screen': 'appScreenFull',
+       'Close the app and its screen': 'appScreenClose',
+     }.entries) {
+-      final button = find.byTooltip(entry.key);
++      final button = find.byWidgetPredicate(
++        (widget) => widget is M3EIconButton && widget.tooltip == entry.key,
++      );
+       await tester.ensureVisible(button);
+       await tester.pump();
+       await tester.tap(button);
+@@ -489,7 +492,7 @@ void main() {
+         await settle(tester);
+         expect(
+           tester
+-              .widget<NavigationBar>(find.byType(NavigationBar))
++              .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+               .selectedIndex,
+           entry.value,
+         );
+@@ -503,11 +506,13 @@ void main() {
+       );
+       await settle(tester);
+       expect(
+-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
++        tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar)).selectedIndex,
+         0,
+       );
+       expect(shellCalls.where((c) => c.method == 'openAgent'), isEmpty);
+       await tester.pumpWidget(const SizedBox());
++    // The Linux page's session list waits this long for its service.
++    await tester.pump(const Duration(seconds: 20));
+     },
+   );
+ 
+@@ -516,7 +521,7 @@ void main() {
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+     expect(
+-      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
++      tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar)).selectedIndex,
+       3,
+     );
+     expect(find.text('Agent settings'), findsOneWidget);
+@@ -567,6 +572,8 @@ void main() {
+     expect(shellState['presentation'], 'hidden');
+     expect(shellCalls.where((c) => c.method == 'present'), isEmpty);
+     await tester.pumpWidget(const SizedBox());
++    // The Linux page's session list waits this long for its service.
++    await tester.pump(const Duration(seconds: 20));
+   });
+ 
+   testWidgets('auto-preview restores on pause and reappears on return', (
+diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
+index 4a89b54590ca605440e8832ffcf687c6ad13de65..06bc4bc8ba87062954ab54e09752309fc79b9f35 100644
+--- a/test/play_desktop_start_test.dart
++++ b/test/play_desktop_start_test.dart
+@@ -1,10 +1,11 @@
+ import 'dart:async';
+ 
+-import 'package:flutter/material.dart';
+ import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
++import 'package:free_dextop/expressive/dextop_expressive.dart';
+ import 'package:free_dextop/l10n/app_localizations.dart';
+ import 'package:free_dextop/main.dart';
++import 'package:material_ui/material_ui.dart';
+ 
+ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+@@ -37,7 +38,11 @@ void main() {
+   }) async {
+     await tester.pumpWidget(
+       MaterialApp(
+-        localizationsDelegates: AppLocalizations.localizationsDelegates,
++        builder: (context, child) => DextopExpressive(child: child!),
++        localizationsDelegates: const [
++          ...AppLocalizations.localizationsDelegates,
++          dextopMaterialUiLocalizations,
++        ],
+         supportedLocales: AppLocalizations.supportedLocales,
+         home: Scaffold(
+           body: Builder(

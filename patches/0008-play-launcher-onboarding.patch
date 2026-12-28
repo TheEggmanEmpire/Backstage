@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage patch bot <patches@backstage.invalid>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 12:31:18 +0900
 Subject: [PATCH] play-launcher-onboarding
 
@@ -8,10 +8,10 @@ Subject: [PATCH] play-launcher-onboarding
  1 file changed, 9 insertions(+)
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
-index 5cfd7792d5b1624a98e02d6eb777d8730a4d62ad..8cfac6e4c47681727cc7e327ae2c360062013cb8 100644
+index a528c11d1603b13c7cce4b88aa66a4885a017e72..6b5e5387ea6dbec170338ab182acbe20ebbc6435 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
-@@ -11,6 +11,15 @@ class DextopLauncherActivity : Activity() {
+@@ -17,6 +17,15 @@ class DextopLauncherActivity : Activity() {
      override fun onCreate(savedInstanceState: Bundle?) {
          super.onCreate(savedInstanceState)
          val launchDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY

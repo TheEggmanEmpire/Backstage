@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +34,7 @@ import com.eggman.backstage.a11y.CompanionConnection
 import com.eggman.backstage.a11y.CompanionState
 import com.eggman.backstage.a11y.companion.CompanionProtocol
 import com.eggman.backstage.a11y.companion.CompanionSignatures
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.update.CompanionReleaseLink
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,7 +71,7 @@ internal fun CompanionSetupCard(state: CompanionState, showHeading: Boolean) {
             }
         } else CompanionConnection.refresh()
     }
-    Card(Modifier.fillMaxWidth()) {
+    BackstageCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (showHeading) {
                 Text(stringResource(R.string.play_onboarding_companion_title), style = MaterialTheme.typography.titleMedium)

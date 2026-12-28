@@ -1,15 +1,34 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage <backstage@localhost>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 17:15:00 +0900
 Subject: [PATCH] backstage-only-onboarding
 
 Open Home for Backstage onboarding and migrate the desktop completion preference.
-
 ---
+ .../n4tsu/dextop/DextopLauncherActivity.kt    |  2 +-
+ lib/app_shell.dart                            | 41 +++++--------------
+ lib/main.dart                                 |  1 -
+ test/backstage_shell_test.dart                | 28 +++++++++++++
+ 4 files changed, 39 insertions(+), 33 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+index 6b5e5387ea6dbec170338ab182acbe20ebbc6435..617a74d03804869aa2d4d33ecb0fa9c007c3a31d 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+@@ -17,7 +17,7 @@ class DextopLauncherActivity : Activity() {
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         val launchDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
+-        if (BuildConfig.DISTRIBUTION_CHANNEL == "play" && launchDisplayId == Display.DEFAULT_DISPLAY &&
++        if (launchDisplayId == Display.DEFAULT_DISPLAY &&
+             intent.action == Intent.ACTION_MAIN &&
+             intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
+             !com.eggman.backstage.ui.settings.SettingsStores.get(this).onboardingDone) {
 diff --git a/lib/app_shell.dart b/lib/app_shell.dart
+index 743de7137bace5c9c8cee12f54758ef453529c63..619e7f6f843fc095995c794543b1f64bb6afec84 100644
 --- a/lib/app_shell.dart
 +++ b/lib/app_shell.dart
-@@ -9,7 +9,7 @@
+@@ -9,13 +9,9 @@ class DextopApp extends StatefulWidget {
  
  class _DextopAppState extends State<DextopApp> {
    var themeMode = ThemeMode.system;
@@ -17,17 +36,23 @@ diff --git a/lib/app_shell.dart b/lib/app_shell.dart
 +  bool startupPreferencesLoaded = false;
    bool? desktopWindow;
  
+-  /// Setup skipped from its first page to use only Linux (the Android execution mode):
+-  /// the home screen opens with the Dextop desktop features locked until setup is done.
+-  var linuxOnly = false;
+-
    /// Shown on an external display (DeX, Dextop's desktop): a window with a title bar
-@@ -20,7 +20,7 @@
+   /// and no status bar, although Android still reports a status bar inset.
+   bool externalDisplay = false;
+@@ -24,7 +20,7 @@ class _DextopAppState extends State<DextopApp> {
    void initState() {
      super.initState();
      loadThemeMode();
 -    loadSetupState();
 +    loadStartupPreferences();
      loadLaunchContext();
-   }
- 
-@@ -36,10 +36,10 @@
+     windowModeSubscription = NativeDisplayEvents.stream
+         .where((call) => call.method == 'windowModeChanged')
+@@ -55,12 +51,10 @@ class _DextopAppState extends State<DextopApp> {
      }
    }
  
@@ -35,55 +60,80 @@ diff --git a/lib/app_shell.dart b/lib/app_shell.dart
 +  Future<void> loadStartupPreferences() async {
      final preferences = await SharedPreferences.getInstance();
 -    final completed = preferences.getBool('setup_completed') ?? false;
+-    final onlyLinux =
+-        !completed && (preferences.getBool('linux_only_mode') ?? false);
 -    if (!completed) {
 +    final desktopSetupCompleted = preferences.getBool('setup_completed') ?? false;
 +    if (!desktopSetupCompleted) {
        // Mark the current gesture guide as known as soon as a fresh 1.1.0+
        // installation starts. Updated installations already have setup marked
        // complete, so they remain eligible for the one-time migration guide.
-@@ -48,9 +48,12 @@
+@@ -68,22 +62,15 @@ class _DextopAppState extends State<DextopApp> {
+         'multi_touch_upgrade_notice_acknowledged',
          true,
        );
-       await preferences.setString('last_launched_app_version', '1.1.0');
 +      if (await BackstageShellBridge.invoke<bool>('onboardingDone') == true) {
 +        await preferences.setBool('setup_completed', true);
 +      }
      }
      if (mounted) {
--      setState(() => setupCompleted = completed);
+-      setState(() {
+-        setupCompleted = completed;
+-        linuxOnly = onlyLinux;
+-      });
 +      setState(() => startupPreferencesLoaded = true);
      }
    }
  
-@@ -94,12 +97,8 @@
-         linuxMaterialUiLocalizations,
+-  /// Leaves the Linux-only home for Dextop's full setup.
+-  Future<void> startFullSetup() async {
+-    final preferences = await SharedPreferences.getInstance();
+-    await preferences.setBool('linux_only_mode', false);
+-    if (mounted) setState(() => linuxOnly = false);
+-  }
+-
+   Future<void> loadThemeMode() async {
+     final prefs = await SharedPreferences.getInstance();
+     final name = prefs.getString('theme_mode');
+@@ -123,20 +110,12 @@ class _DextopAppState extends State<DextopApp> {
+         dextopMaterialUiLocalizations,
        ],
        supportedLocales: AppLocalizations.supportedLocales,
 -      home: setupCompleted == null || desktopWindow == null
 +      home: !startupPreferencesLoaded || desktopWindow == null
-           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
--          : setupCompleted == false
+           ? const Scaffold(body: Center(child: M3ELoadingIndicator()))
+-          : setupCompleted == false && !linuxOnly
 -          ? DextopSetupPage(
 -              onCompleted: () => setState(() => setupCompleted = true),
+-              onLinuxOnly: () => setState(() => linuxOnly = true),
 -            )
            : HomeScreen(
+-              key: ValueKey(setupCompleted == false ? 'home-linux' : 'home'),
                themeMode: themeMode,
                onThemeModeChanged: setThemeMode,
+               desktopWindow: desktopWindow!,
+-              linuxOnly: setupCompleted == false,
+-              onStartSetup: startFullSetup,
+             ),
+     );
+   }
 diff --git a/lib/main.dart b/lib/main.dart
+index 0c0a018b20f235612d346db831a68069bbc72cee..8477033f974646606c14f1f583b23dc7dcc11664 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
-@@ -15,7 +15,6 @@
- import 'package:free_dextop/linux_page.dart';
- import 'package:free_dextop/linux/linux_expressive.dart';
+@@ -20,7 +20,6 @@ import 'package:free_dextop/linux/linux_expressive.dart';
+ import 'package:free_dextop/linux/macos_feature.dart';
+ import 'package:free_dextop/linux/landlock_feature.dart';
  import 'package:free_dextop/penguin_icon.dart';
 -import 'package:free_dextop/setup_page.dart';
  import 'package:free_dextop/embedded_binder_setup.dart';
  import 'package:shared_preferences/shared_preferences.dart';
  import 'package:archive/archive.dart';
 diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index 539ca2acec2802096fe7a55cb4a7d770da8bc372..717f65c031bf377a5e4e4720e027183f63627335 100644
 --- a/test/backstage_shell_test.dart
 +++ b/test/backstage_shell_test.dart
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
  import 'package:flutter_test/flutter_test.dart';
  import 'package:free_dextop/main.dart';
@@ -91,7 +141,7 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
  import 'package:shared_preferences/shared_preferences.dart';
  
  // Backstage (patch 0005-backstage-shell): the Agent destination and the live desktop player on Home.
-@@ -85,6 +86,8 @@
+@@ -85,6 +86,8 @@ void main() {
              'height': 1080,
            });
            return true;
@@ -100,13 +150,10 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
          case 'homeShown':
            return null;
          case 'playerAttach':
-@@ -132,6 +135,31 @@
-       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-       3,
-     );
-+    await tester.pumpWidget(const SizedBox());
-+  });
-+
+@@ -135,6 +138,31 @@ void main() {
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
 +  testWidgets('fresh installs use Backstage setup from Home', (tester) async {
 +    SharedPreferences.setMockInitialValues({});
 +    shellState['onboardingDone'] = false;
@@ -129,18 +176,9 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
 +    expect(find.text('Finish Backstage setup'), findsNothing);
 +    final preferences = await SharedPreferences.getInstance();
 +    expect(preferences.getBool('setup_completed'), isTrue);
-     await tester.pumpWidget(const SizedBox());
-   });
- 
-diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
---- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
-+++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
-@@ -11,7 +11,7 @@
-     override fun onCreate(savedInstanceState: Bundle?) {
-         super.onCreate(savedInstanceState)
-         val launchDisplayId = display?.displayId ?: Display.DEFAULT_DISPLAY
--        if (BuildConfig.DISTRIBUTION_CHANNEL == "play" && launchDisplayId == Display.DEFAULT_DISPLAY &&
-+        if (launchDisplayId == Display.DEFAULT_DISPLAY &&
-             intent.action == Intent.ACTION_MAIN &&
-             intent.hasCategory(Intent.CATEGORY_LAUNCHER) &&
-             !com.eggman.backstage.ui.settings.SettingsStores.get(this).onboardingDone) {
++    await tester.pumpWidget(const SizedBox());
++  });
++
+   testWidgets('Play Start enters the Home preview through background', (
+     tester,
+   ) async {

@@ -1,15 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage <backstage@localhost>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 17:15:00 +0900
 Subject: [PATCH] play-home-preview-start
 
 Start the desktop in the background before Home takes the live preview.
-
 ---
+ lib/backstage_shell.dart       |  8 +++--
+ test/backstage_shell_test.dart | 54 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 60 insertions(+), 2 deletions(-)
+
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index e572c3ac9c95bafd3e742addf641eb598188607e..65fe7e584894e56a7689547e9ee7fe927595d669 100644
 --- a/lib/backstage_shell.dart
 +++ b/lib/backstage_shell.dart
-@@ -337,7 +337,11 @@
+@@ -337,7 +337,11 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
        });
      }
      if (autoSwitched && presentation != 'in_app') autoSwitched = false;
@@ -22,7 +26,7 @@ diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
      if (!mounted || !visible) return;
      if (running && (textureId == null || state['textureId'] == null)) {
        final player = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
-@@ -512,7 +516,7 @@
+@@ -512,7 +516,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
                        key: const ValueKey('backstage-start-in-app'),
                        onPressed: () => PlayDesktopStart.run(
                          context,
@@ -32,9 +36,10 @@ diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
                        child: const Text('Start'),
                      ),
 diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index abf9b3e98ced9d38f4babca438e78534d57a3324..539ca2acec2802096fe7a55cb4a7d770da8bc372 100644
 --- a/test/backstage_shell_test.dart
 +++ b/test/backstage_shell_test.dart
-@@ -75,6 +75,16 @@
+@@ -75,6 +75,16 @@ void main() {
            return true;
          case 'state':
            return shellState;
@@ -51,11 +56,10 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
          case 'homeShown':
            return null;
          case 'playerAttach':
-@@ -124,6 +134,50 @@
-     );
+@@ -125,6 +135,50 @@ void main() {
      await tester.pumpWidget(const SizedBox());
    });
-+
+ 
 +  testWidgets('Play Start enters the Home preview through background', (
 +    tester,
 +  ) async {
@@ -99,6 +103,7 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
 +    expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
 +    await tester.pumpWidget(const SizedBox());
 +  }, skip: !PlayDesktopStart.enabled);
- 
++
    testWidgets('Home reports visibility for desktop startup after setup', (
      tester,
+   ) async {

@@ -16,6 +16,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.system.Os
+import android.system.OsConstants
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,12 +51,10 @@ internal class LinuxBluetoothBridge(private val roots: () -> List<File>) {
                 installed.forEach { root ->
                     val directory = File(root, "etc/dextop-bluetooth-requests")
                     directory.mkdirs()
-                    directory.listFiles().orEmpty().filter { it.name.matches(Regex("[a-f0-9]{32}[.]json")) }.take(32).forEach { request ->
+                    requestBatch(directory).forEach { request ->
                         val result = runCatching {
-                            require(!Files.isSymbolicLink(request.toPath())) { "Bluetooth request must be a regular file" }
-                            require(request.length() <= 8192) { "Bluetooth request is too large" }
-                            val value = JSONObject(request.readText())
-                            require(value.optLong("deadline") > SystemClock.elapsedRealtime()) { "Bluetooth request expired" }
+                            val value = JSONObject(readRequest(request))
+                            require(value.optLong("deadline") > SystemClock.elapsedRealtime()) { moe.n4tsu.dextop.localText("uiBluetoothRequestExpired") }
                             backend.action(value)
                         }.getOrElse { error ->
                             JSONObject().put("ok", false).put("error", error.cause?.message ?: error.message ?: "Bluetooth request failed")
@@ -64,7 +64,12 @@ internal class LinuxBluetoothBridge(private val roots: () -> List<File>) {
                         request.delete()
                     }
                     // The caller normally removes results; also remove orphaned replies.
-                    directory.listFiles().orEmpty().filter { it.name.endsWith(".result") && System.currentTimeMillis() - it.lastModified() > 180_000 }.forEach { it.delete() }
+                    Files.newDirectoryStream(directory.toPath()).use { entries ->
+                        entries.forEach { path ->
+                            val file = path.toFile()
+                            if (file.name.endsWith(".result") && System.currentTimeMillis() - file.lastModified() > 180_000) file.delete()
+                        }
+                    }
                 }
                 val state = backend.snapshot().toString()
                 installed.forEach { write(File(it, "etc/dextop-bluetooth.json"), state) }
@@ -72,8 +77,41 @@ internal class LinuxBluetoothBridge(private val roots: () -> List<File>) {
         }, 0, 1, TimeUnit.SECONDS)
     }
     fun close() { worker.shutdownNow(); controller?.close() }
+    internal fun requestBatch(directory: File): List<File> {
+        val selected = ArrayList<File>(32)
+        Files.newDirectoryStream(directory.toPath()).use { entries ->
+            for (path in entries) {
+                if (path.fileName.toString().matches(REQUEST_NAME)) {
+                    selected.add(path.toFile())
+                    if (selected.size == 32) break
+                }
+            }
+        }
+        return selected
+    }
+    private companion object { val REQUEST_NAME = Regex("[a-f0-9]{32}[.]json") }
+    private fun readRequest(file: File): String {
+        // Check the opened descriptor, not a pathname that the guest can swap.
+        // NONBLOCK prevents a substituted FIFO from hanging this shared worker.
+        val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or
+            OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC, 0)
+        try {
+            require(OsConstants.S_ISREG(Os.fstat(descriptor).st_mode)) {
+                moe.n4tsu.dextop.localText("uiBluetoothRequestMustBeARegularFile")
+            }
+            val bytes = ByteArray(8193)
+            var count = 0
+            while (count < bytes.size) {
+                val read = Os.read(descriptor, bytes, count, bytes.size - count)
+                if (read == 0) break
+                count += read
+            }
+            require(count <= 8192) { moe.n4tsu.dextop.localText("uiBluetoothRequestIsTooLarge") }
+            return String(bytes, 0, count, Charsets.UTF_8)
+        } finally { Os.close(descriptor) }
+    }
     private fun write(file: File, value: String) {
-        if (file.isFile && file.readText() == value) return
+        // Replace atomically without reading guest-controlled existing contents.
         file.parentFile?.mkdirs()
         val temporary = File.createTempFile(".dextop-bt-", ".staged", file.parentFile)
         try {
@@ -86,10 +124,10 @@ internal class LinuxBluetoothBridge(private val roots: () -> List<File>) {
 
 /** Runs only in the shell service, using shell attribution and its Bluetooth permissions. */
 @androidx.annotation.Keep
-@android.annotation.SuppressLint("MissingPermission")
+@android.annotation.SuppressLint("MissingPermission", "BlockedPrivateApi") // Shell-only bridge with explicit hidden-API exemptions.
 private class AndroidBluetooth {
     private fun <T> mainCall(block: () -> T): T {
-        val main = Looper.getMainLooper() ?: error("No Android main looper")
+        val main = Looper.getMainLooper() ?: error(moe.n4tsu.dextop.localText("uiNoAndroidMainLooper"))
         if (Looper.myLooper() == main) return block()
         val task = FutureTask(block)
         Handler(main).post(task)
@@ -123,14 +161,18 @@ private class AndroidBluetooth {
             // The module initializer is absent on some older vendor frameworks.
         }
         val result = if (Build.VERSION.SDK_INT >= 31) {
-            // Recent Bluetooth modules take Context, earlier modules take AttributionSource.
+            // Android 16 exposes the Context factory with package visibility.
+            // getMethod only finds public methods, even with hidden-API exemptions.
+            org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("Landroid/bluetooth/")
             try {
-                BluetoothAdapter::class.java.getMethod("createAdapter", Context::class.java).invoke(null, context)
+                BluetoothAdapter::class.java.getDeclaredMethod("createAdapter", Context::class.java)
+                    .apply { isAccessible = true }.invoke(null, context)
             } catch (_: NoSuchMethodException) {
-                BluetoothAdapter::class.java.getMethod("createAdapter", AttributionSource::class.java).invoke(null, context.attributionSource)
+                BluetoothAdapter::class.java.getDeclaredMethod("createAdapter", AttributionSource::class.java)
+                    .apply { isAccessible = true }.invoke(null, context.attributionSource)
             }
         } else context.getSystemService(BluetoothManager::class.java).adapter
-        requireNotNull(result as? BluetoothAdapter) { "Android Bluetooth adapter unavailable" }
+        requireNotNull(result as? BluetoothAdapter) { moe.n4tsu.dextop.localText("uiAndroidBluetoothAdapterUnavailable") }
     }
     private val discovered = ConcurrentHashMap<String, BluetoothDevice>()
     private val signal = ConcurrentHashMap<String, Int>()
@@ -234,25 +276,25 @@ private class AndroidBluetooth {
             "power" -> {
                 val enable = request.getBoolean("value")
                 val accepted = adapter.javaClass.getMethod(if (enable) "enable" else "disable").invoke(adapter) as Boolean
-                check(accepted) { "Android rejected Bluetooth power change" }; return success()
+                check(accepted) { moe.n4tsu.dextop.localText("uiAndroidRejectedBluetoothPowerChange") }; return success()
             }
             "startDiscovery" -> {
                 val classic = adapter.isDiscovering || adapter.startDiscovery().also { classicOwned = it }
                 var lowEnergy = leScanning
                 if (!leScanning) runCatching {
-                    val scanner = adapter.bluetoothLeScanner ?: error("Bluetooth LE scanner unavailable")
+                    val scanner = adapter.bluetoothLeScanner ?: error(moe.n4tsu.dextop.localText("uiBluetoothLEScannerUnavailable"))
                     leScanning = true
                     scanner.startScan(null, ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(), leCallback)
                     lowEnergy = true
                 }.onFailure { leScanning = false; Log.w("LinuxBluetooth", "Cannot start BLE discovery", it) }
-                check(classic || lowEnergy) { "Android could not start discovery" }
+                check(classic || lowEnergy) { moe.n4tsu.dextop.localText("uiAndroidCouldNotStartDiscovery") }
                 return success()
             }
             "stopDiscovery" -> { stopDiscovery(); return success() }
-            "adapterAlias" -> { check(adapter.setName(request.getString("value").take(80))) { "Android rejected adapter name" }; return success() }
+            "adapterAlias" -> { check(adapter.setName(request.getString("value").take(80))) { moe.n4tsu.dextop.localText("uiAndroidRejectedAdapterName") }; return success() }
             else -> {
                 val address = request.getString("address").uppercase()
-                require(BluetoothAdapter.checkBluetoothAddress(address)) { "Invalid Bluetooth address" }
+                require(BluetoothAdapter.checkBluetoothAddress(address)) { moe.n4tsu.dextop.localText("uiInvalidBluetoothAddress") }
                 val device = discovered[address] ?: adapter.getRemoteDevice(address)
                 discovered[address] = device
                 when (action) {
@@ -260,22 +302,22 @@ private class AndroidBluetooth {
                         if (device.bondState == BluetoothDevice.BOND_BONDED) return success()
                         errors.remove(address); ownedPairs.add(address)
                         if (request.optBoolean("agent")) agentPairs.add(address)
-                        if (!device.createBond()) { ownedPairs.remove(address); agentPairs.remove(address); error("Android rejected pairing") }
+                        if (!device.createBond()) { ownedPairs.remove(address); agentPairs.remove(address); error(moe.n4tsu.dextop.localText("uiAndroidRejectedPairing")) }
                         return success("paired")
                     }
                     "connect", "disconnect" -> {
                         val status = device.javaClass.getMethod(action).invoke(device)
-                        check(status !is Int || status == 0) { "Android Bluetooth $action failed ($status)" }
+                        check(status !is Int || status == 0) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiAndroidBluetooth0Failed1"), action, status) }
                         return success(if (action == "connect") "connected" else "disconnected")
                     }
-                    "remove" -> { check(device.javaClass.getMethod("removeBond").invoke(device) == true) { "Android rejected removing the bond" }; return success("unpaired") }
+                    "remove" -> { check(device.javaClass.getMethod("removeBond").invoke(device) == true) { moe.n4tsu.dextop.localText("uiAndroidRejectedRemovingTheBond") }; return success("unpaired") }
                     "cancelPairing" -> { device.javaClass.getMethod("cancelBondProcess").invoke(device); return success() }
                     "confirm" -> { check(device.javaClass.getMethod("setPairingConfirmation", Boolean::class.javaPrimitiveType).invoke(device, request.getBoolean("value")) == true); return success() }
                     "pin" -> { check(device.javaClass.getMethod("setPin", ByteArray::class.java).invoke(device, request.getString("value").toByteArray(Charsets.UTF_8)) == true); return success() }
                     "passkey" -> { check(device.javaClass.getMethod("setPasskey", Int::class.javaPrimitiveType).invoke(device, request.getInt("value")) == true); return success() }
-                    "trust" -> { check(request.getBoolean("value") && device.bondState == BluetoothDevice.BOND_BONDED) { "Android trusts bonded devices; unpair to revoke trust" }; return success() }
+                    "trust" -> { check(request.getBoolean("value") && device.bondState == BluetoothDevice.BOND_BONDED) { moe.n4tsu.dextop.localText("uiAndroidTrustsBondedDevicesUnpairToRevokeTrust") }; return success() }
                     "alias" -> { val result = device.javaClass.getMethod("setAlias", String::class.java).invoke(device, request.getString("value").take(80)); check(result !is Int || result == 0); return success() }
-                    else -> error("Unsupported Bluetooth action: $action")
+                    else -> error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnsupportedBluetoothAction0"), action))
                 }
             }
         }

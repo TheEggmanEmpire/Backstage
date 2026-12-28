@@ -23,19 +23,38 @@ class DeviceMatchTest {
             assertTrue(profile.directPlasmaDisplay)
             assertTrue(profile.untrustedMirrorDisplay)
             assertTrue(profile.fullscreenApplicationDisplays)
-            assertTrue(profile.privateApplicationDisplays)
+            assertFalse(profile.privateApplicationDisplays) // Public displays allow Gboard candidate windows.
             assertTrue(profile.passivePlasmaShellFocus)
-            assertEquals("dextop_plasma_v2", profile.defaultWindowManager)
+            assertEquals("dextop_book", profile.defaultWindowManager)
         }
     }
 
-    @Test fun xperiaStartsOnTheDextopWindowManagerAndOthersKeepTheSystemOne() {
+    @Test fun galaxyStartsOnDeX() {
+        val galaxy = DeviceIdentity("samsung", "samsung", "SM-S942Z", "m1q", "m1q", "samsung/m1q/build", 37)
+        assertEquals("system", DesktopEnvironmentRegistry.resolve(galaxy).defaultWindowManager)
+    }
+
+    @Test fun bookIsTheDefaultOnXperiaAndOtherDevices() {
         val xperia = DeviceIdentity("Sony", "Sony", "A401SO", "A401SO", "A401SO", "Sony/A401SO/build", 36)
-        assertEquals("dextop_plasma_v2", DesktopEnvironmentRegistry.resolve(xperia).defaultWindowManager)
-        assertEquals("system", DesktopEnvironmentRegistry.resolve(pixel).defaultWindowManager)
+        assertEquals("dextop_book", DesktopEnvironmentRegistry.resolve(xperia).defaultWindowManager)
+        assertEquals("dextop_book", DesktopEnvironmentRegistry.resolve(pixel).defaultWindowManager)
     }
 
     private val pixel = DeviceIdentity("Google", "google", "Pixel 9", "tokay", "tokay", "google/tokay/build", 35)
+
+    @Test fun xperiaKeepsHotpluggedMiceOnDesktopAndAllowsGboardWindows() {
+        for (sdk in listOf(35, 36)) {
+            val identity = DeviceIdentity("Sony", "Sony", "A401SO", "A401SO", "A401SO", "Sony/A401SO/build", sdk)
+            val profile = DesktopEnvironmentRegistry.resolve(identity)
+            assertTrue(profile.pinPhysicalMouseToDesktop)
+            assertFalse(profile.privateApplicationDisplays)
+            assertTrue(profile.passivePlasmaShellFocus)
+            assertTrue(profile.untrustedMirrorDisplay)
+            assertTrue(profile.fullscreenApplicationDisplays)
+        }
+        assertFalse(DesktopEnvironmentRegistry.resolve(pixel).pinPhysicalMouseToDesktop)
+        assertFalse(DesktopEnvironmentRegistry.resolve(xiaomiAurora).pinPhysicalMouseToDesktop)
+    }
 
     @Test fun normalizesAndMatchesAllSpecifiedFields() {
         val match = DeviceMatch(

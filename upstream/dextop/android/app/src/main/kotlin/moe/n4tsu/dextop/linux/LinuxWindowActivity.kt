@@ -27,7 +27,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -95,6 +94,15 @@ internal open class LinuxWindowActivity : Activity() {
     private var kept: android.util.Size? = null
     /** When this window was last resized (by the user or Android), so a client request does not undo it. */
     private var resizedAt = 0L
+    /**
+     * A floating window the user resized: its application is offered that size once, and the
+     * window then follows whatever size the application takes (see [fitTaskToClient]).
+     */
+    private var userSized = false
+    private var lastSizedLog = ""
+    /** The task's size at the last layout, and the size Dextop last asked Android for. */
+    private var lastTaskSize: android.util.Size? = null
+    private var taskTarget: android.util.Size? = null
     private var taskRequest: android.util.Size? = null
     /** The X window this activity shows, with its size as the application last reported it. */
     private var bound: LinuxAndroidWindows.Info? = null
@@ -203,35 +211,39 @@ internal open class LinuxWindowActivity : Activity() {
                 setTextColor(Color.rgb(0x9c, 0xca, 0xff))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                 setPadding(dp(16), dp(10), dp(16), dp(10))
-                text = text("キャンセル", "Cancel")
+                text = text("uiCancel")
                 setOnClickListener { finishAndRemoveTask() }
             }
             addView(statusAction, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(16) })
         }
         root.addView(status, FrameLayout.LayoutParams(-1, -1))
-        root.addView(ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_edit)
-            alpha = .55f
-            setBackgroundColor(0x66000000)
-            contentDescription = text("キーボード", "Keyboard")
-            setOnClickListener { toggleKeyboard() }
-        }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, dp(12), dp(12))
-        })
+        LinuxKeyboardButton(root) { toggleKeyboard() }
         setContentView(root)
         // Android draws apps edge to edge; the X window stays clear of the bars, the cutout and the keyboard.
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
                 android.view.WindowInsets.Type.displayCutout() or android.view.WindowInsets.Type.ime())
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // A keyboard that opened by itself closes again; one closed by the user needs ✏️ to return.
+            val ime = insets.isVisible(android.view.WindowInsets.Type.ime())
+            if (imeVisible && !ime) keyboardWanted = false
+            if (!imeVisible && ime && !keyboardWanted) hideUnwantedKeyboard()
+            imeVisible = ime
             insets
         }
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            // Only a change of the task itself is a resize. The view also changes while Android lays
+            // out the window's caption, and counting that as the user's resize kept windows from
+            // fitting their applications (LibreOffice stayed scaled down with margins).
+            val task = windowManager.currentWindowMetrics.bounds.let { android.util.Size(it.width(), it.height()) }
+            val userResized = lastTaskSize != null && task != lastTaskSize && task != taskTarget
+            lastTaskSize = task
             // A resized window first offers the application all of its room again.
             if (floating) {
+                if (userResized && bound?.fixedSize != true) userSized = true
                 bound?.bounds?.let { windowSized(it.width(), it.height()) }
             } else if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                resizedAt = android.os.SystemClock.uptimeMillis()
+                if (userResized) resizedAt = android.os.SystemClock.uptimeMillis()
                 unscale()
             }
             place()
@@ -242,7 +254,7 @@ internal open class LinuxWindowActivity : Activity() {
         launchIcon = intent.getByteArrayExtra(EXTRA_ICON)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
         statusTitle.text = launchLabel.orEmpty()
         launchIcon?.let { statusIcon.setImageBitmap(it); statusIcon.visibility = View.VISIBLE }
-        setPhase(text("準備しています", "Preparing"))
+        setPhase(text("uiPreparingb266c1c6"))
         // The task is the application from the start: its name and icon, not Dextop's.
         launchLabel?.let {
             @Suppress("DEPRECATION")
@@ -299,11 +311,14 @@ internal open class LinuxWindowActivity : Activity() {
         intent.putExtra(EXTRA_XID, xid)
         LinuxAndroidWindows.attached(this, container, xid)
         describe(info)
-        setPhase(text("ウィンドウを接続しています", "Connecting the window"))
+        setPhase(text("uiConnectingTheWindow"))
         if (floating) {
             // Android may impose minimum freeform task bounds. The viewport must still
             // retain the client's size instead of magnifying a non-resizable GTK dialog.
             windowSized(info.bounds.width(), info.bounds.height())
+            // The window itself takes the application's size: no margin around it, apart from
+            // what Android's minimum window size leaves.
+            root.post { fitTaskToClient(info.bounds.width(), info.bounds.height()) }
         }
         content.surfaceReady()?.let { attach(it, xid) }
         place()
@@ -323,6 +338,12 @@ internal open class LinuxWindowActivity : Activity() {
         val availableWidth = root.width - root.paddingLeft - root.paddingRight
         val availableHeight = root.height - root.paddingTop - root.paddingBottom
         if (availableWidth <= 0 || availableHeight <= 0) return
+        if (lastSizedLog != "$width $height $availableWidth $availableHeight") {
+            lastSizedLog = "$width $height $availableWidth $availableHeight"
+            android.util.Log.i("DextopLinuxWindow", "floating 0x${xid.toString(16)}: client=${width}x$height " +
+                "area=${availableWidth}x$availableHeight task=${windowManager.currentWindowMetrics.bounds} " +
+                "padding=${root.paddingLeft},${root.paddingTop},${root.paddingRight},${root.paddingBottom}")
+        }
         // The surface keeps the application's pixels; SurfaceFlinger scales them to the view,
         // which has the same aspect ratio, so the picture fills the window without distortion.
         content.holder.setFixedSize(width, height)
@@ -355,7 +376,7 @@ internal open class LinuxWindowActivity : Activity() {
      * is resized so its content area is exactly that, once per size and never right after the
      * user resized the window. Android-mode Linux cannot resize tasks and keeps the window.
      */
-    private fun requestTaskSize(width: Int, height: Int) {
+    private fun requestTaskSize(width: Int, height: Int, retries: Int = 0) {
         if (!isInMultiWindowMode || !LinuxExecutionMode.privilegeAllowed(this)) return
         if (android.os.SystemClock.uptimeMillis() - resizedAt < 1000) return
         val wanted = android.util.Size(width, height)
@@ -363,19 +384,43 @@ internal open class LinuxWindowActivity : Activity() {
         val availableWidth = root.width - root.paddingLeft - root.paddingRight
         val availableHeight = root.height - root.paddingTop - root.paddingBottom
         if (availableWidth <= 0 || availableHeight <= 0 || (availableWidth == width && availableHeight == height)) return
-        taskRequest = wanted
         val task = windowManager.currentWindowMetrics.bounds
+        // The caption is not laid out yet (the view still fills the whole task): measured now, the
+        // window would lose the caption's height. Asked again once the layout has settled.
+        if ((root.isLayoutRequested || (availableHeight >= task.height() && task.height() > 0)) && retries < 10) {
+            root.postDelayed({ requestTaskSize(width, height, retries + 1) }, 120)
+            return
+        }
+        taskRequest = wanted
         val screen = windowManager.maximumWindowMetrics.bounds
         val target = Rect(task.left, task.top, task.right + width - availableWidth, task.bottom + height - availableHeight)
         if (target.width() > screen.width() || target.height() > screen.height()) return
+        taskTarget = android.util.Size(target.width(), target.height())
         target.offset(minOf(0, screen.right - target.right), minOf(0, screen.bottom - target.bottom))
         val id = taskId
         Thread({
             runCatching {
-                moe.n4tsu.dextop.PrivilegedAccess("DextopLinuxWindow").execute("/system/bin/am", "task", "resize",
+                val result = moe.n4tsu.dextop.PrivilegedAccess("DextopLinuxWindow").execute("/system/bin/am", "task", "resize",
                     id.toString(), target.left.toString(), target.top.toString(), target.right.toString(), target.bottom.toString())
+                android.util.Log.i("DextopLinuxWindow", "task $id ${task.width()}x${task.height()} -> $target for ${width}x$height: ${result.succeeded}")
             }
         }, "DextopLinuxTaskResize").start()
+    }
+
+    /**
+     * A floating window's task takes its application's [width] x [height] (plus the frame), so
+     * no margin is left around it; Android's own minimum window size is the only exception.
+     * After a resize by the user, the application answered with the size it takes; the window
+     * follows it, and keeps the application's size again from then on.
+     */
+    private fun fitTaskToClient(width: Int, height: Int) {
+        if (!floating || width <= 0 || height <= 0) return
+        userSized = false
+        // The user's resize is never a stale request to undo: the size is the application's answer.
+        resizedAt = 0L
+        // Asked again even when it is the size asked for before: the user may have changed it since.
+        taskRequest = null
+        requestTaskSize(width, height)
     }
 
     private val reconcileSize = Runnable {
@@ -391,6 +436,7 @@ internal open class LinuxWindowActivity : Activity() {
         if (width <= 0 || height <= 0) return
         if (floating) {
             windowSized(width, height)
+            fitTaskToClient(width, height)
             return
         }
         requestTaskSize(width, height)
@@ -453,7 +499,7 @@ internal open class LinuxWindowActivity : Activity() {
         true
     }.getOrDefault(false)
 
-    private fun text(ja: String, en: String) = moe.n4tsu.dextop.localText(ja, en)
+    private fun text(key: String) = moe.n4tsu.dextop.localText(key)
 
     /** The launch's current step ("Starting the container"…), timed while it lasts. */
     fun setPhase(value: String) {
@@ -477,7 +523,7 @@ internal open class LinuxWindowActivity : Activity() {
         statusText.text = message.lineSequence().firstOrNull().orEmpty()
         statusDetail.maxLines = 12
         statusDetail.text = message.lineSequence().drop(1).filter { it.isNotBlank() }.toList().takeLast(12).joinToString("\n")
-        statusAction.text = text("閉じる", "Close")
+        statusAction.text = text("uiClose")
     }
 
     fun closedByLinux() {
@@ -486,6 +532,21 @@ internal open class LinuxWindowActivity : Activity() {
     }
 
     /** Where this window's content is on the screen, in X screen coordinates. */
+    /**
+     * The window's own frame on screen around its content area (title bar, borders): the task
+     * bounds minus android.R.id.content, not minus the X window's view, which can be smaller
+     * than the window (a fixed-size or letterboxed X window) and would count its margin too.
+     */
+    fun decoration(): Rect {
+        val frame = windowManager.currentWindowMetrics.bounds
+        val area = findViewById<View>(android.R.id.content) ?: return Rect()
+        val location = IntArray(2)
+        area.getLocationOnScreen(location)
+        if (area.width <= 0 || area.height <= 0) return Rect()
+        return Rect((location[0] - frame.left).coerceAtLeast(0), (location[1] - frame.top).coerceAtLeast(0),
+            (frame.right - location[0] - area.width).coerceAtLeast(0), (frame.bottom - location[1] - area.height).coerceAtLeast(0))
+    }
+
     fun screenBounds(): Rect {
         val location = IntArray(2)
         content.getLocationOnScreen(location)
@@ -509,8 +570,11 @@ internal open class LinuxWindowActivity : Activity() {
         lastPlace.set(bounds)
         LinuxContainerClient.service()?.runCatching {
             val client = bound?.bounds
-            val width = if (floating) client?.width()?.coerceAtLeast(1) ?: bounds.width() else bounds.width()
-            val height = if (floating) client?.height()?.coerceAtLeast(1) ?: bounds.height() else bounds.height()
+            // A floating window keeps its application's size, except once the user resized it:
+            // then the application is offered the new size and the window follows its answer.
+            val own = floating && !userSized
+            val width = if (own) client?.width()?.coerceAtLeast(1) ?: bounds.width() else bounds.width()
+            val height = if (own) client?.height()?.coerceAtLeast(1) ?: bounds.height() else bounds.height()
             configureWindow(container, xid, bounds.left, bounds.top, width, height)
         }
         // Slow clients may still be committing the previous size. Never infer a fixed-size
@@ -531,7 +595,7 @@ internal open class LinuxWindowActivity : Activity() {
                 if (request.attempts < 6) root.postDelayed({ attempt() }, (100L shl (request.attempts - 1)))
                 else {
                     android.util.Log.e("DextopLinuxWindow", "Attach failed container=$container xid=$target: $message")
-                    if (target == xid) showError(text("ウィンドウを表示できませんでした", "Unable to display the window") + "\n$message")
+                    if (target == xid) showError(text("uiUnableToDisplayTheWindow") + "\n$message")
                 }
             }
             LinuxContainerClient.call(this, {
@@ -734,6 +798,7 @@ internal open class LinuxWindowActivity : Activity() {
         LinuxAndroidWindows.focused(this)
         LinuxContainerClient.service()?.runCatching { activateWindow(container, xid) }
         content.requestFocus()
+        hideUnwantedKeyboard()
         root.removeCallbacks(capturePoll)
         root.post(capturePoll)
         captureMetaKey()
@@ -805,12 +870,29 @@ internal open class LinuxWindowActivity : Activity() {
     }
 
     override fun onBackPressed() {
-        // Back leaves the window open, like any other application in the background.
+        // Only reached while no X window is shown yet: leave it open in the background.
         moveTaskToBack(true)
     }
 
+    /**
+     * Back and forward belong to the Linux application, as on a Linux desktop: a browser
+     * goes back a page instead of the window disappearing. A dialog takes Back as Escape.
+     */
+    private fun forwardNavigation(event: KeyEvent): Boolean {
+        val code = LinuxNavigation.evdev(event, floating) ?: return false
+        if (xid == 0) return event.keyCode != KeyEvent.KEYCODE_BACK
+        // A mouse's side buttons already reached Linux as buttons 8 and 9; Android repeats
+        // them as these keys.
+        if (code == LinuxNavigation.FROM_MOUSE) return true
+        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return true
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+        LinuxContainerClient.service()?.runCatching { key(input, code, event.action == KeyEvent.ACTION_DOWN) }
+        return true
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        LinuxAndroidPads.dispatch(this, container, event) || forwardKey(event) || super.dispatchKeyEvent(event)
+        LinuxAndroidPads.dispatch(this, container, event) || forwardNavigation(event) || forwardKey(event) ||
+            super.dispatchKeyEvent(event)
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean =
         LinuxAndroidPads.dispatch(this, container, event) || super.dispatchGenericMotionEvent(event)
@@ -823,9 +905,30 @@ internal open class LinuxWindowActivity : Activity() {
         super.onPause()
     }
 
+    /** The on-screen keyboard was opened with ✏️; nothing else opens it. */
+    private var keyboardWanted = false
+    private var imeVisible = false
+
+    private fun keyboardShown() = root.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+
+    /** ✏️: opens the on-screen keyboard, or closes it when it is open. */
     private fun toggleKeyboard() {
         content.requestFocus()
-        getSystemService(InputMethodManager::class.java)?.toggleSoftInput(0, 0)
+        val controller = window.insetsController
+        if (keyboardShown()) {
+            keyboardWanted = false
+            controller?.hide(android.view.WindowInsets.Type.ime())
+        } else {
+            keyboardWanted = true
+            getSystemService(InputMethodManager::class.java)?.showSoftInput(content, InputMethodManager.SHOW_IMPLICIT)
+            controller?.show(android.view.WindowInsets.Type.ime())
+        }
+    }
+
+    /** Closes an on-screen keyboard Android opened by itself (on focus or a tap), not one opened with ✏️. */
+    private fun hideUnwantedKeyboard() {
+        if (keyboardWanted) return
+        root.post { if (!keyboardWanted && keyboardShown()) window.insetsController?.hide(android.view.WindowInsets.Type.ime()) }
     }
 
     override fun onDestroy() {
@@ -886,7 +989,8 @@ internal open class LinuxWindowActivity : Activity() {
             LinuxPointerForwarder.forward(event, lastPointerX, lastPointerY, state,
                 resources.displayMetrics.density,
                 send = { action, x, y, button -> linux.windowPointer(container, id, action, x, y, button) },
-                scroll = { dx, dy -> linux.scroll(input, dx, dy) },
+                // The window under the pointer scrolls, focused or not.
+                scroll = { dx, dy -> linux.windowScroll(container, id, lastPointerX, lastPointerY, dx, dy) },
                 key = { code, down -> linux.key(input, code, down) },
             )
         }

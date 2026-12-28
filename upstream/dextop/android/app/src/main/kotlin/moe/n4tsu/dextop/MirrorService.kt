@@ -13,10 +13,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.BroadcastReceiver
 import android.content.pm.PackageManager
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.Path
+import android.graphics.Point
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
@@ -24,13 +23,10 @@ import android.graphics.Typeface
 import android.graphics.BitmapFactory
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.ColorDrawable
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.input.InputManager
@@ -108,11 +104,9 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.Locale
 import moe.n4tsu.dextop.input.PrivilegedInputClient
 import moe.n4tsu.dextop.input.PrivilegedInputProtocol
-import moe.n4tsu.dextop.GamepadStickView
 import moe.n4tsu.dextop.GamepadTriggerView
 import moe.n4tsu.dextop.input.LaptopSwipeDecoder
 import moe.n4tsu.dextop.input.SwipeObservingKeyboardLayout
-import moe.n4tsu.dextop.input.DextopSwipeInputMethodService
 import moe.n4tsu.dextop.input.LaptopSwipeImeCoordinator
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -152,7 +146,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     companion object {
+        private const val FLOATING_MENU_PREFS = "dextop_floating_menu"
+        private const val FLOATING_MENU_HIDE_MS = 4_000L
         private const val PREFS = "freedextop_input"
+        /** Backoff for re-binding the native pointer after the privileged server dies (about 3 minutes in total). */
+        private val PRIVILEGED_INPUT_RECOVERY_DELAYS_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000, 30_000, 30_000)
         private const val KEY_DIRECT_TOUCH = "direct_touch"
         private const val KEY_ROUTE_MOUSE = "route_physical_mouse"
         private const val KEY_ROUTE_KEYBOARD = "route_physical_keyboard"
@@ -168,9 +166,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         private const val KEY_BLACKBERRY_HEIGHT_PERCENT = "blackberry_height_percent"
         private const val VIRTUAL_MOUSE_NAME = "Dextop Virtual Mouse"
         private const val VIRTUAL_TOUCHPAD_NAME = "Dextop Virtual Touchpad"
-        private const val LAPTOP_KEYBOARD_NAME = "Dextop Laptop Keyboard"
-        private const val LAPTOP_KEYBOARD_VENDOR_ID = 6353
-        private const val LAPTOP_KEYBOARD_PRODUCT_ID = 5417
         private const val VIRTUAL_TOUCHPAD_MAX_SLOTS = 5
         private const val VIRTUAL_TOUCHPAD_MAX_X = 1839
         private const val VIRTUAL_TOUCHPAD_MAX_Y = 1199
@@ -186,6 +181,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         private const val CAR_TAP_DRAG_MS = 1_500L
         /** HyperOS / MIUI device profile, see DeviceProfiles. */
         private const val XIAOMI_PROFILE = "xiaomi_hyperos"
+        /** Scales a screen of the extended desktop can take (percent; 100 is the recommended size). */
+        private val EXTENDED_SCALES = listOf(75, 100, 125, 150, 175, 200)
         /** Without new scroll deltas for this long, a car swipe is treated as lifted. */
         private const val CAR_SWIPE_IDLE_MS = 700L
         private const val NOTIFICATION_ROUTE_RETRY_DELAY_MS = 140L
@@ -208,13 +205,25 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         private const val PHONE_NAVIGATION_DISABLE_FLAGS =
             0x00200000 or 0x00400000 or 0x01000000
         private var instance: MirrorService? = null
+        private var carCompanionInputActive = false
+
+        /** Samsung's accessibility input filter cancels alternating phone/virtual touch streams. */
+        internal fun setCarCompanionInputActive(value: Boolean) {
+            carCompanionInputActive = value
+            Handler(Looper.getMainLooper()).post { instance?.applyCarCompanionKeyFilter() }
+        }
         private var pending: Config? = null
         private var pendingAutoSurface: Surface? = null
         private var pendingStartResult: ((Result<Map<String, Any>>) -> Unit)? = null
         private var pendingDemo = false
+        /** The service was turned on only to show a demo; turn it off again after. */
+        private var enabledForDemo = false
         private var pendingLaptopDemo = false
         private var pendingLaptopPreviewThemeId: String? = null
         private var active = false
+        /** Why the native pointer is unavailable for the running session; null while it is healthy. */
+        @Volatile
+        private var inputDegradedReason: String? = null
 
         fun launch(
             context: Context,
@@ -230,7 +239,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         ) {
             val running = instance
             if (running?.stopping == true) {
-                completion(Result.failure(IllegalStateException("Dextop is still finishing its previous session")))
+                completion(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopIsStillFinishingItsPreviousSession"))))
                 return
             }
             // Dextop Auto's display never has system decorations (createDirectAutoDisplay), so a
@@ -248,7 +257,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 val requested = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
                 Handler(Looper.getMainLooper()).post {
                     runCatching {
-                        check(instance === running && !running.serviceDestroyed) { "Dextop service changed before the display could be updated" }
+                        check(instance === running && !running.serviceDestroyed) { moe.n4tsu.dextop.localText("uiDextopServiceChangedBeforeTheDisplayCouldBeUpdated") }
                         if (autoOnly) running.replaceAutoDestinationSurface(autoSurface)
                         val next = running.effectiveConfig(requested)
                         running.resizeActiveDisplay(next, "resolution changed from Android UI")
@@ -274,7 +283,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 ComponentName.unflattenFromString(it)?.flattenToString() == component
             }
             if (BuildConfig.DISTRIBUTION_CHANNEL == "github") {
-                pendingStartResult?.invoke(Result.failure(IllegalStateException("A Dextop start is already in progress")))
+                pendingStartResult?.invoke(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"))))
                 pendingStartResult = completion
                 pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
                 pendingAutoSurface = autoSurface?.takeIf { autoOnly }
@@ -315,18 +324,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             if (!enabled) {
                 completion(Result.failure(IllegalStateException(
-                    "Enable Dextop in Android Accessibility settings before starting"
+                    moe.n4tsu.dextop.localText("uiEnableDextopInAndroidAccessibilitySettingsBeforeStarting")
                 )))
                 return
             }
             val connected = instance
             if (connected == null) {
                 completion(Result.failure(IllegalStateException(
-                    "Dextop Accessibility is enabled but not connected. Open Accessibility settings and reconnect Dextop"
+                    moe.n4tsu.dextop.localText("uiDextopAccessibilityIsEnabledButNotConnectedOpenAccessibilitySettingsAndReconnectDextop")
                 )))
                 return
             }
-            pendingStartResult?.invoke(Result.failure(IllegalStateException("A Dextop start is already in progress")))
+            pendingStartResult?.invoke(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"))))
             pendingStartResult = completion
             pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
             pendingAutoSurface = autoSurface?.takeIf { autoOnly }
@@ -340,6 +349,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
 
         fun isActive(): Boolean = active
+
+        /** True while a session runs on the software cursor because the privileged pointer was lost. */
+        fun isInputDegraded(): Boolean = active && inputDegradedReason != null
 
         /** True only when the active accessibility session is owned by Car Companion. */
         fun isAutoOnlySessionActive(): Boolean = active && instance?.autoOnlySession == true
@@ -503,7 +515,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         fun showLaptopDemo(context: Context) {
             pendingDemo = true
             pendingLaptopDemo = true
-            instance?.showDemoWindow()
+            instance?.showDemoWindow() ?: enableForDemo(context)
         }
 
         fun setPendingLaptopPreviewTheme(themeId: String?) {
@@ -513,6 +525,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
         fun hideLaptopDemo() {
             instance?.hideDemoWindow()
+            releaseDemoService()
             instance?.laptopPreviewThemeId = null
             pendingDemo = false
             pendingLaptopDemo = false
@@ -551,6 +564,21 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 .firstOrNull { it.flags and Display.FLAG_PRESENTATION != 0 }
         }
 
+        /** The extended desktop's screens for the arrangement editor, or null when not extended. */
+        fun extendedDisplayArrangement(): Map<String, Any>? = instance?.extendedArrangement()
+
+        /** Applies the arrangement editor's positions to the extended desktop. */
+        fun arrangeExtendedDisplays(positions: Map<*, *>, done: (Boolean) -> Unit) {
+            val service = instance ?: return done(false)
+            Handler(Looper.getMainLooper()).post { done(runCatching { service.arrangeExtendedFromEditor(positions) }.getOrDefault(false)) }
+        }
+
+        /** Sets one screen's scale on the extended desktop. */
+        fun setExtendedDisplayScale(displayId: Int, percent: Int, done: (Boolean) -> Unit) {
+            val service = instance ?: return done(false)
+            Handler(Looper.getMainLooper()).post { done(runCatching { service.setExtendedScale(displayId, percent) }.getOrDefault(false)) }
+        }
+
         fun externalDisplayState(context: Context): Map<String, Any?> {
             val service = instance
             val display = externalOutputDisplay(context)
@@ -558,7 +586,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 "connected" to (display != null),
                 "name" to display?.name,
                 "running" to (active && service != null),
-                "mode" to (service?.externalOutput?.mode ?: "off"),
+                "mode" to (service?.externalOutput?.mode ?:
+                    context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+                        .getString("flutter.external_display_mode", "off")),
             )
         }
 
@@ -692,8 +722,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          * Opens a Linux application in the running Plasma v2 desktop; false when no Plasma
          * desktop runs, so the caller shows it as Android windows instead.
          */
+        /** The composited desktop (Plasma v2 or Book) Linux applications open in, if one runs. */
+        private val compositedDesktop: moe.n4tsu.dextop.plasma.CompositedWindowShell?
+            get() = (instance?.plasmaShell as? moe.n4tsu.dextop.plasma.CompositedWindowShell)
+                ?.takeIf { it !is moe.n4tsu.dextop.plasma.DextopAutoShell }
+
+        /** Book's display scale changed: the external desktop takes it now. */
+        fun displayScaleChanged() {
+            instance?.let { service -> Handler(Looper.getMainLooper()).post { service.reapplyExternalScale() } }
+        }
+
         fun launchLinuxAppInPlasma(containerId: String, desktopId: String): Boolean {
-            val shell = instance?.plasmaShell as? moe.n4tsu.dextop.plasma.PlasmaV2Shell ?: return false
+            val shell = compositedDesktop ?: return false
             Handler(Looper.getMainLooper()).post {
                 shell.launch("${moe.n4tsu.dextop.plasma.LINUX_APP_PREFIX}$containerId:$desktopId")
             }
@@ -701,10 +741,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
 
         val plasmaDesktopRunning: Boolean
-            get() = instance?.plasmaShell is moe.n4tsu.dextop.plasma.PlasmaV2Shell
+            get() = compositedDesktop != null
 
         fun openLinuxDesktop(containerId: String, name: String): Boolean {
-            val shell = instance?.plasmaShell as? moe.n4tsu.dextop.plasma.PlasmaV2Shell ?: return false
+            val shell = compositedDesktop ?: return false
             shell.openLinuxDesktop(containerId, name)
             return true
         }
@@ -953,12 +993,53 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
         fun showOverlayDemo(context: Context) {
             pendingDemo = true
-            instance?.showDemoWindow()
+            instance?.showDemoWindow() ?: enableForDemo(context)
+        }
+
+        /**
+         * GitHub builds turn the service on themselves. A reinstall or Android
+         * can leave it off, and the demo then showed nothing; enabling it here
+         * makes onServiceConnected show the pending demo.
+         */
+        private fun enableForDemo(context: Context) {
+            if (BuildConfig.DISTRIBUTION_CHANNEL != "github") return
+            if (context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) return
+            val component = ComponentName(context, MirrorService::class.java).flattenToString()
+            val services = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty().split(':').filter { it.isNotBlank() }.toMutableSet()
+            runCatching {
+                enabledForDemo = true
+                if (services.add(component)) {
+                    Settings.Secure.putString(
+                        context.contentResolver,
+                        Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                        services.joinToString(":")
+                    )
+                }
+                Settings.Secure.putInt(
+                    context.contentResolver,
+                    Settings.Secure.ACCESSIBILITY_ENABLED,
+                    1
+                )
+            }.onFailure { Log.w("DextopMirror", "enabling accessibility for the demo failed", it) }
         }
 
         fun hideOverlayDemo() {
             instance?.hideDemoWindow()
+            releaseDemoService()
             pendingDemo = false
+        }
+
+        /** Like a stopped session, leave nothing enabled that only the demo needed. */
+        private fun releaseDemoService() {
+            if (!enabledForDemo) return
+            enabledForDemo = false
+            val service = instance ?: return
+            if (!active && !service.stopping) service.disableSelf()
         }
 
         fun setSoftwareCursorFallbackEnabled(enabled: Boolean) {
@@ -1024,10 +1105,35 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
     private var windowManager: WindowManager? = null
     private var root: TouchRoutingFrame? = null
+    private var floatingMenuButton: FloatingMenuButton? = null
+    /** The button's own window is on screen. */
+    private var floatingMenuShown = false
+    /**
+     * The button's window, in the same coordinates as the desktop's window. It is not a child
+     * of that window: there HyperOS drew it only when the desktop image changed.
+     */
+    private val floatingMenuParams by lazy {
+        WindowManager.LayoutParams(
+            dp(48), dp(48),
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            fitInsetsTypes = 0
+            title = "Dextop Menu Button"
+        }
+    }
+    private val hideFloatingMenuButton = Runnable { setFloatingMenuButtonShown(false) }
     private var rootWindowParams: WindowManager.LayoutParams? = null
     private var surfaceView: SurfaceView? = null
     /** Dextop's own window manager; null while the platform desktop owns the display. */
     private var plasmaShell: moe.n4tsu.dextop.plasma.DesktopShell? = null
+    private var systemFreeform: moe.n4tsu.dextop.plasma.SystemFreeformEnforcer? = null
     private var serviceDestroyed = false
     private var cursorView: CursorView? = null
     private var carCompanionCursorView: CursorView? = null
@@ -1090,6 +1196,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private val laptopInputExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Dextop-laptop-input").apply { isDaemon = true }
     }
+    private val laptopKeyExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Dextop-laptop-keys").apply { isDaemon = true }
+    }
     private val laptopSwipeHandler = Handler(Looper.getMainLooper())
     private var laptopSwipeGeneration = 0L
     private val laptopSwipeImeCoordinator by lazy(LazyThreadSafetyMode.NONE) {
@@ -1135,17 +1244,23 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private var laptopBaseConfig: Config? = null
     /** Full-height host Surface measured in physical view pixels before the deck is added. */
     private var laptopFullHostHeightPx = 0
-    private var laptopKeyboardRequested = false
-    private var laptopKeyboardReady = false
-    private var laptopKeyboardAssociationPending = false
-    private var laptopKeyboardDeviceId = -1
-    private var laptopKeyboardDisplayId = -1
-    private var laptopKeyboardDisplayUniqueId: String? = null
-    private var laptopKeyboardDescriptor: String? = null
-    private var laptopKeyboardGeneration = 0L
+    private val laptopKeyboard by lazy {
+        LaptopKeyboardDevice(
+            context = this,
+            client = { privilegedInputClient },
+            router = { physicalInputRouter },
+            targetDisplayId = { targetDisplayId },
+            sessionActive = { active },
+            onDeviceLost = ::finishAllLaptopKeyPresses,
+            logTag = logTag,
+        )
+    }
     private var privilegedInputStarting = false
     private var privilegedPointerFallbackInProgress = false
     private var privilegedPointerFallbackActive = false
+    private val privilegedInputRecoveryHandler = Handler(Looper.getMainLooper())
+    private var privilegedInputRecoveryAttempt = 0
+    private var privilegedInputRecoveryScheduled = false
     private var privilegedInputConfigGeneration = 0
     private var lastPrivilegedInputSemanticConfig: IntArray? = null
     @Volatile
@@ -1317,7 +1432,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      * windows itself, so physical mice stay on the desktop display.
      */
     private val routePhysicalMice: Boolean
-        get() = routePhysicalMouseToDextop || (phoneOwnedDisplay != null && !autoOnlySession)
+        get() = routePhysicalMouseToDextop ||
+            ((phoneOwnedDisplay != null || desktopEnvironment.pinPhysicalMouseToDesktop) && !autoOnlySession)
     @Volatile
     private var touchscreenReaderRunning = false
     @Volatile
@@ -1342,6 +1458,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     "uinput_created" -> {
                         privilegedInputClient.acknowledgeEngineStarted()
                         privilegedInputStarting = false
+                        onPrivilegedInputRecovered()
                         val generation = virtualMouseGeneration
                         val profile = virtualPointerRegisteredProfile
                         if (profile.isNotBlank()) {
@@ -1378,13 +1495,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                         touchscreenReaderCandidateCount = 0
                     }
 
-                    "keyboard_created" -> {
-                        scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-                    }
+                    "keyboard_created" -> laptopKeyboard.onNativeCreated()
 
                     "gamepad_created" -> replayVirtualGamepadState()
 
-                    "keyboard_destroyed" -> clearLaptopKeyboardPublication("native_destroyed")
+                    "keyboard_destroyed" -> laptopKeyboard.onNativeDestroyed()
 
                     "stopped" -> {
                         if (!privilegedInputClient.isEngineRunning()) {
@@ -1407,6 +1522,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                         touchscreenReaderReady = false
                         touchscreenReaderCandidateCount = 0
                         fallbackToSoftwarePointer("$category:$message")
+                        // The privileged server dies with adbd (USB debugging
+                        // toggled, wireless debugging reconnected). It is
+                        // usually restarted moments later, so keep trying to
+                        // bring the native pointer back for this session.
+                        onPrivilegedInputLost("$category:$message")
                     }
 
                     "uinput_destroyed" -> {
@@ -1423,6 +1543,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                                         !message.contains("keyboard", ignoreCase = true))
                         if (pointerOutputFailed) {
                             fallbackToSoftwarePointer("$category:$message")
+                            onPrivilegedInputLost("$category:$message")
                         }
                         OperationLog.w(
                             this@MirrorService,
@@ -1710,30 +1831,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         override fun onInputDeviceAdded(deviceId: Int) {
             refreshPhysicalInputState()
             scheduleRawTouchscreenTopologyRefresh("input_device_added_$deviceId", force = true)
-            if (laptopKeyboardRequested) {
-                scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-            }
+            laptopKeyboard.refresh("input_device_added")
         }
 
         override fun onInputDeviceRemoved(deviceId: Int) {
             refreshPhysicalInputState()
                 scheduleRawTouchscreenTopologyRefresh("input_device_removed_$deviceId", force = true)
-            if (deviceId == laptopKeyboardDeviceId) {
-                finishAllLaptopKeyPresses()
-                clearLaptopKeyboardPublication("input_device_removed")
-                if (laptopKeyboardRequested) {
-                    scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-                }
-            }
+            laptopKeyboard.onInputDeviceRemoved(deviceId)
         }
 
         override fun onInputDeviceChanged(deviceId: Int) {
             refreshPhysicalInputState()
             scheduleRawTouchscreenTopologyRefresh("input_device_changed_$deviceId", force = true)
-            if (laptopKeyboardRequested &&
-                (deviceId == laptopKeyboardDeviceId || laptopKeyboardDeviceId < 0)
-            ) {
-                scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
+            if (deviceId == laptopKeyboard.deviceId || laptopKeyboard.deviceId < 0) {
+                laptopKeyboard.refresh("input_device_changed")
             }
         }
     }
@@ -1751,9 +1862,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             scheduleInternal120HzReapply(requireExternalDisplay = true)
             scheduleTopologyReapplyAfterReconnect()
             scheduleLaptopModeReevaluation("display_added")
-            if (laptopKeyboardRequested) {
-                scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-            }
+            laptopKeyboard.refresh("display_added")
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleHostDisplayReconfiguration("default display added")
             }
@@ -1775,10 +1884,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             scheduleInternal120HzReapply(requireExternalDisplay = false)
             scheduleLaptopModeReevaluation("display_removed")
-            if (displayId == laptopKeyboardDisplayId) {
-                finishAllLaptopKeyPresses()
-                clearLaptopKeyboardPublication("associated_display_removed")
-            }
+            laptopKeyboard.onDisplayRemoved(displayId)
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleHostDisplayReconfiguration("default display removed")
             }
@@ -1797,9 +1903,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             refreshExternalDisplayState()
             scheduleInternal120HzReapply(requireExternalDisplay = true)
             scheduleLaptopModeReevaluation("display_changed")
-            if (laptopKeyboardRequested && displayId == targetDisplayId) {
-                scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-            }
+            if (displayId == targetDisplayId) laptopKeyboard.refresh("display_changed")
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleRawTouchscreenTopologyRefresh("default_display_changed")
                 leaveLaptopModeOnCoverDisplay()
@@ -1964,7 +2068,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // unlock, recreated the session as a phone desktop that opened on the phone.
             if (autoOnlySession) return
             when (intent?.action) {
-                Intent.ACTION_SCREEN_OFF -> suspendForLockScreen()
+                Intent.ACTION_SCREEN_OFF -> if (externalOutput?.mode == "external") {
+                    OperationLog.i(this@MirrorService, "ExternalOutput", "phone screen off; the external desktop stays")
+                } else suspendForLockScreen()
                 Intent.ACTION_SCREEN_ON -> waitForConfirmedUnlock(screenLifecycleGeneration)
                 Intent.ACTION_USER_PRESENT -> resumeAfterUnlock("user_present")
             }
@@ -2063,6 +2169,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         runCatching { physicalInputRouter.restore() }
         experimentalMultiTouch = true
         instance = this
+        applyCarCompanionKeyFilter()
         windowManager = getSystemService(WindowManager::class.java)
         inputManager = getSystemService(InputManager::class.java).also {
             it.registerInputDeviceListener(inputDeviceListener, null)
@@ -2202,7 +2309,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 arrayOf(Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
                     Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType)
             )
-        } ?: error("IActivityTaskManager.getTasks(int,boolean,boolean,int) unavailable")
+        } ?: error(moe.n4tsu.dextop.localText("uiIActivityTaskManagerGetTasksIntBooleanBooleanIntUnavailable"))
         val tasks = getTasks.invoke(service, 64, true, false, displayId)
             as? List<*> ?: return@runCatching false
         val recents = tasks.firstOrNull { task ->
@@ -2212,7 +2319,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (current == wanted) return@runCatching true
         val resizeTask = taskManagerInterface.methods.firstOrNull {
             it.name == "resizeTask" && it.parameterTypes.size == 3
-        } ?: error("IActivityTaskManager.resizeTask unavailable")
+        } ?: error(moe.n4tsu.dextop.localText("uiIActivityTaskManagerResizeTaskUnavailable"))
         val taskId = intField(recents, "taskId")
         resizeTask.invoke(service, taskId, Rect(wanted), 0)
         OperationLog.i(
@@ -2231,7 +2338,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     private fun taskConfiguration(task: Any): Any =
         task.javaClass.getField("configuration").get(task)
-            ?: error("RunningTaskInfo.configuration unavailable")
+            ?: error(moe.n4tsu.dextop.localText("uiRunningTaskInfoConfigurationUnavailable"))
 
     private fun activityTypeOf(task: Any): Int {
         val configuration = taskConfiguration(task)
@@ -2503,22 +2610,27 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         val handler = Handler(mainLooper)
         val autoTasks = mutableMapOf<Int, moe.n4tsu.dextop.plasma.TaskSnapshot>()
         var lastSplitSnapshot = ""
+        // One bridge for the whole session: making one looks up the task service each time.
+        val bridge by lazy {
+            moe.n4tsu.dextop.plasma.TaskBridge({ name, type -> privilegedAccess.service(name, type) }, logTag)
+        }
         val check = object : Runnable {
             override fun run() {
                 if (!active || !autoOnlySession || targetDisplayId != displayId ||
                     generation != autoOverlapCorrectionGeneration) return
+                val prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                val splitCorrection = prefs.getBoolean("flutter.android_auto_correct_split_transfer", false)
+                val overlapCorrection = prefs.getBoolean("flutter.android_auto_correct_fullscreen_overlap", false)
                 if (forceFreeformSession) {
                     recentsExecutor.execute {
                         runCatching {
                             if (!active || targetDisplayId != displayId ||
                                 generation != autoOverlapCorrectionGeneration) return@runCatching
-                            val bridge = moe.n4tsu.dextop.plasma.TaskBridge(
-                                { name, type -> privilegedAccess.service(name, type) }, logTag)
                             val current = bridge.tasks(displayId).filter { it.activityType == 1 }
                             current.forEach { autoTasks[it.taskId] = it }
-                            val phoneTasks = bridge.tasks(0)
-                            val enabled = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-                                .getBoolean("flutter.android_auto_correct_split_transfer", false)
+                            val enabled = splitCorrection
+                            // The phone's tasks matter only to the correction.
+                            val phoneTasks = if (enabled) bridge.tasks(0) else emptyList()
                             val snapshot = "enabled=$enabled display=$displayId auto=${current.map { it.taskId }} known=${autoTasks.keys} phoneSplit=${phoneTasks.filter { it.windowingMode == 6 }.map { it.taskId }}"
                             if (snapshot != lastSplitSnapshot) {
                                 lastSplitSnapshot = snapshot
@@ -2541,8 +2653,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                         }.onFailure { Log.w(logTag, "Auto split transfer correction failed", it) }
                     }
                 }
-                if (getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-                        .getBoolean("flutter.android_auto_correct_fullscreen_overlap", false)) {
+                if (overlapCorrection) {
                     val full = Rect(0, 0, targetWidth, targetHeight)
                     val usable = runCatching {
                         workspaceLayoutEngine.usableArea(displayId, targetWidth, targetHeight)
@@ -2552,8 +2663,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                             runCatching {
                                 if (!active || targetDisplayId != displayId ||
                                     generation != autoOverlapCorrectionGeneration) return@runCatching
-                                val bridge = moe.n4tsu.dextop.plasma.TaskBridge(
-                                    { name, type -> privilegedAccess.service(name, type) }, logTag)
                                 for (task in bridge.tasks(displayId)) {
                                     if (task.displayId != displayId || task.activityType != 1 || !task.visible) continue
                                     val bounds = task.bounds
@@ -2561,8 +2670,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                                     if (bounds.width() < usable.width() - 2 || bounds.height() < usable.height() - 2 ||
                                         usable.contains(bounds)) continue
                                     val id = task.taskId
-                                    check(bridge.setWindowingMode(task, 5)) { "Unable to change task windowing mode task=$id" }
-                                    check(bridge.setBounds(task, Rect(usable))) { "Unable to resize task=$id" }
+                                    check(bridge.setWindowingMode(task, 5)) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnableToChangeTaskWindowingModeTask0"), id) }
+                                    check(bridge.setBounds(task, Rect(usable))) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnableToResizeTask0"), id) }
                                     OperationLog.i(this@MirrorService, "CarCompanion",
                                         "fullscreen overlap corrected task=$id display=$displayId from=$bounds to=$usable")
                                 }
@@ -2570,7 +2679,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                         }
                     }
                 }
-                handler.postDelayed(this, 300L)
+                // Corrections must follow a transfer at once; with both off this only tracks the car's tasks.
+                handler.postDelayed(this, if (splitCorrection || overlapCorrection) 300L else 1_000L)
             }
         }
         handler.postDelayed(check, 1000L)
@@ -2696,6 +2806,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         return plasmaShell?.handleKey(event) == true || forwardKeyEvent(event)
     }
 
+    private fun applyCarCompanionKeyFilter() {
+        val info = serviceInfo ?: return
+        val filter = android.accessibilityservice.AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        val next = if (carCompanionInputActive) info.flags and filter.inv() else info.flags or filter
+        if (next == info.flags) return
+        info.flags = next
+        serviceInfo = info
+        Log.i(logTag, "Car Companion keyboard filter enabled=${!carCompanionInputActive}")
+    }
+
     override fun onMotionEvent(event: MotionEvent) {
         // Events emitted by our uinput device already travel through
         // InputReader/InputDispatcher (and therefore display topology). Do
@@ -2745,9 +2865,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         serviceDestroyed = true
+        clearPrivilegedInputRecovery()
         stopPlasmaShell(restoreWindows = false)
         runCatching { autoOwnedDisplay?.attachment?.release() }
         autoOwnedDisplay = null
+        AutoVirtualDevice.close()
         if (instance === this) instance = null
         endCastSession("service_destroyed")
         if (coverDisplayController.state().backButtonsActive) {
@@ -2769,6 +2891,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         laptopSwipeImeCoordinator.close()
         laptopSwipeExecutor.shutdownNow()
         laptopInputExecutor.shutdownNow()
+        laptopKeyExecutor.shutdownNow()
         desktopWallpaperController.cancel()
         if (privilegedInputClientDelegate.isInitialized()) {
             privilegedInputClient.release("service_destroyed")
@@ -2821,6 +2944,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         virtualPointerRuntimeProfile = null
         privilegedPointerFallbackInProgress = false
         privilegedPointerFallbackActive = false
+        clearPrivilegedInputRecovery()
         laptopModeActive = false
         laptopBaseConfig = null
         laptopFullHostHeightPx = 0
@@ -3067,8 +3191,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (!active || (autoOnlySession && !carShell) || targetDisplayId < 0) return false
         val selection = moe.n4tsu.dextop.plasma.WindowManagerSelection.current(this)
         val wantPlasma = carShell || selection != moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM
-        val wantBook = !carShell && selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_BOOK
-        val wantV2 = carShell || wantBook || selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_PLASMA_V2
+        val wantBook = !carShell
+        val wantV2 = true
         val existing = plasmaShell
         if (!wantPlasma) {
             if (existing != null) {
@@ -3076,8 +3200,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 launchHome()
                 OperationLog.i(this, "PlasmaShell", "switched to system window manager reason=$reason")
             }
+            startSystemFreeform()
             return true
         }
+        stopSystemFreeform()
         val existingIsV2 = existing is moe.n4tsu.dextop.plasma.CompositedWindowShell
         val existingIsAuto = existing is moe.n4tsu.dextop.plasma.DextopAutoShell
         val existingIsBook = existing is moe.n4tsu.dextop.plasma.BookShell
@@ -3095,7 +3221,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
                 )
-            } else if (wantBook) {
+            } else {
                 moe.n4tsu.dextop.plasma.BookShell(
                     this, targetDisplayId, targetWidth, targetHeight, density, plasmaHost,
                     fullscreenAppDisplays = desktopEnvironment.fullscreenApplicationDisplays,
@@ -3104,17 +3230,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
                 )
-            } else if (wantV2) {
-                moe.n4tsu.dextop.plasma.PlasmaV2Shell(
-                    this, targetDisplayId, targetWidth, targetHeight, density, plasmaHost,
-                    fullscreenAppDisplays = carShell || desktopEnvironment.fullscreenApplicationDisplays,
-                    passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
-                    maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
-                    applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
-                    privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
-                )
-            } else {
-                moe.n4tsu.dextop.plasma.PlasmaShell(this, targetDisplayId, targetWidth, targetHeight, plasmaHost)
             }).also {
                     plasmaShell = it
                     it.start()
@@ -3158,8 +3273,63 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         return if (plasmaSelected) {
             applyWindowManagerSelection(reason)
         } else {
-            launchHome()
+            launchHome().also {
+                startSystemFreeform()
+                if (it) scheduleWindowingModeSnapshot(reason)
+            }
         }
+    }
+
+    /**
+     * Records which windowing mode the system gave the Dextop display and the tasks on it once
+     * HOME is up. Whether apps open in windows there differs between variants of one model (#21).
+     */
+    private fun scheduleWindowingModeSnapshot(reason: String) {
+        val displayId = targetDisplayId
+        if (displayId < 0) return
+        postMainDelayed(1_500L) {
+            if (!active || targetDisplayId != displayId) return@postMainDelayed
+            windowDiagnosticExecutor.execute {
+                val displayMode = runCatching {
+                    Class.forName("android.view.IWindowManager")
+                        .getMethod("getWindowingMode", Int::class.javaPrimitiveType)
+                        .invoke(systemService("window", "android.view.IWindowManager"), displayId)
+                }.getOrElse { "unavailable(${(it.cause ?: it).javaClass.simpleName})" }
+                val tasks = runCatching {
+                    moe.n4tsu.dextop.plasma.TaskBridge({ name, type -> privilegedAccess.service(name, type) }, logTag)
+                        .tasks(displayId)
+                        .joinToString(prefix = "[", postfix = "]") {
+                            "${it.packageName}:type=${it.activityType}:mode=${it.windowingMode}"
+                        }
+                }.getOrElse { "unavailable(${(it.cause ?: it).javaClass.simpleName})" }
+                OperationLog.i(
+                    this,
+                    "WindowingMode",
+                    "reason=$reason display=$displayId salesCode=${deviceSalesCode() ?: "unknown"} " +
+                        "displayMode=$displayMode tasks=$tasks"
+                )
+            }
+        }
+    }
+
+    /**
+     * Samsung DeX does not manage Dextop's display, so with the system window manager
+     * its launcher opens every app fullscreen there (#21). Moves them into windows.
+     */
+    private fun startSystemFreeform() {
+        if (desktopEnvironment.id != "samsung_dex" || targetDisplayId < 0) return
+        val current = systemFreeform
+        if (current != null && current.displayId == targetDisplayId) return
+        current?.stop()
+        systemFreeform = moe.n4tsu.dextop.plasma.SystemFreeformEnforcer(
+            moe.n4tsu.dextop.plasma.TaskBridge({ name, type -> privilegedAccess.service(name, type) }, logTag),
+            targetDisplayId, targetWidth, targetHeight,
+        ) { OperationLog.i(this, "SystemFreeform", it) }.also { it.start() }
+    }
+
+    private fun stopSystemFreeform() {
+        systemFreeform?.stop()
+        systemFreeform = null
     }
 
     private fun stopPlasmaShell(restoreWindows: Boolean) {
@@ -3251,6 +3421,35 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         )
         surface.post { surface.requestFocus() }
         controls.bringToFront()
+        val menuButton = FloatingMenuButton(
+            this,
+            onTap = {
+                setFloatingMenuButtonShown(false)
+                cancelDesktopTouchStream()
+                toggleMenu()
+            },
+            onTouchStarted = {
+                frame.removeCallbacks(hideFloatingMenuButton)
+                cancelDesktopTouchStream()
+            },
+            onMoved = { fx, fy ->
+                getSharedPreferences(FLOATING_MENU_PREFS, MODE_PRIVATE).edit()
+                    .putFloat("x", fx).putFloat("y", fy).apply()
+                refreshPrivilegedInputConfig("floating_menu_moved")
+                frame.removeCallbacks(hideFloatingMenuButton)
+                frame.postDelayed(hideFloatingMenuButton, FLOATING_MENU_HIDE_MS)
+            },
+            area = { Point(frame.width, frame.height) },
+            position = { Point(floatingMenuParams.x, floatingMenuParams.y) },
+            moveTo = { x, y ->
+                floatingMenuParams.x = x
+                floatingMenuParams.y = y
+                if (floatingMenuShown) {
+                    floatingMenuButton?.let { runCatching { windowManager?.updateViewLayout(it, floatingMenuParams) } }
+                }
+            },
+        )
+        floatingMenuButton = menuButton
         val params = WindowManager.LayoutParams(
             -1,
             -1,
@@ -3271,6 +3470,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             ) {
                 flags = flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
             }
+        }
+        // Started for an external screen only: the desktop never appears on the phone first.
+        externalStartPending = !autoOnlySession &&
+            externalDisplayPreference("external_display_mode", "off") == "external" &&
+            externalOutputDisplay() != null
+        if (externalStartPending) {
+            params.alpha = 0f
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            frame.postDelayed({ revealPhoneWindow() }, 6_000L)
         }
         root = frame
         rootWindowParams = params
@@ -3593,7 +3801,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // lower-corner positions and prevents the EventHub bridge from
             // treating their taps as pointer gestures.
             addView(TextView(this@MirrorService).apply {
-                text = "FN"
+                text = localText("uiKeyFn")
                 typeface = laptopTypeface
                 textSize = 10f
                 gravity = Gravity.CENTER
@@ -3625,7 +3833,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 bottomMargin = dp(10)
             })
             addView(TextView(this@MirrorService).apply {
-                text = "MENU"
+                text = localText("uiKeyMenu")
                 typeface = laptopTypeface
                 textSize = 10f
                 gravity = Gravity.CENTER
@@ -4035,7 +4243,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             return
         }
-        if (enabled && !demoMode && requestedStyle == KeyboardDeckStyle.LAPTOP &&
+        if (enabled && !demoMode && !externalInputDeck && requestedStyle == KeyboardDeckStyle.LAPTOP &&
             !isLaptopCapableDevice()
         ) {
             OperationLog.i(
@@ -4052,7 +4260,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         // Keep the full-screen logical profile so leaving laptop mode restores
         // the user's original resolution instead of the half-height pane.
         val restoreConfig = if (!enabled) laptopBaseConfig else null
-        if (enabled && laptopBaseConfig == null) {
+        if (enabled && laptopBaseConfig == null && !externalInputDeck) {
             laptopBaseConfig = Config(
                 targetWidth,
                 targetHeight,
@@ -4159,7 +4367,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
         surface.requestLayout()
         frame.requestLayout()
-        applyLaptopGeometryWhenLaidOut(enabled, baseOverride = restoreConfig)
+        // The external screen keeps its own size; only a foldable's desktop shrinks to the upper half.
+        if (!externalInputDeck) applyLaptopGeometryWhenLaidOut(enabled, baseOverride = restoreConfig)
         if (!enabled) {
             laptopBaseConfig = null
             laptopFullHostHeightPx = 0
@@ -4240,125 +4449,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      * display before key output is enabled, so native uinput events follow the
      * physical-keyboard IME path without relying on global keyboard focus.
      */
-    private fun startLaptopHardwareKeyboard() {
-        if (!laptopKeyboardRequested) {
-            laptopKeyboardRequested = true
-            laptopKeyboardGeneration += 1
-        }
-        privilegedInputClient.setKeyboardVisible(true)
-        scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-        OperationLog.i(
-            this,
-            "LaptopMode",
-            "requested native external keyboard; waiting for InputReader publication"
-        )
-    }
-
-    private fun scheduleLaptopKeyboardReadyCheck(generation: Long, attempt: Int) {
-        val check = Runnable {
-            if (generation != laptopKeyboardGeneration || !laptopKeyboardRequested || !active) {
-                return@Runnable
-            }
-            val displayId = targetDisplayId
-            val display = if (displayId >= 0) {
-                getSystemService(DisplayManager::class.java).getDisplay(displayId)
-            } else {
-                null
-            }
-            val device = findLaptopKeyboardDevice()
-            if (device != null && display != null) {
-                val displayUniqueId = runCatching {
-                    Display::class.java.getMethod("getUniqueId").invoke(display) as String
-                }.getOrNull()
-                if (laptopKeyboardReady && laptopKeyboardDeviceId == device.id &&
-                    laptopKeyboardDisplayId == displayId &&
-                    laptopKeyboardDisplayUniqueId == displayUniqueId &&
-                    physicalInputRouter.isDeviceRouted(device, display)
-                ) {
-                    return@Runnable
-                }
-                if (physicalInputRouter.isDeviceRouted(device, display)) {
-                    laptopKeyboardReady = true
-                    laptopKeyboardAssociationPending = false
-                    laptopKeyboardDeviceId = device.id
-                    laptopKeyboardDisplayId = displayId
-                    laptopKeyboardDisplayUniqueId = displayUniqueId
-                    laptopKeyboardDescriptor = device.descriptor
-                    val message = "native keyboard ready deviceId=${device.id} displayId=$displayId " +
-                            "vendor=${device.vendorId} product=${device.productId} " +
-                            "sources=0x${device.sources.toString(16)}"
-                    Log.i(logTag, "$message descriptor=${device.descriptor}")
-                    OperationLog.i(this, "LaptopKeyboard", message)
-                    return@Runnable
-                }
-                laptopKeyboardReady = false
-                if (!laptopKeyboardAssociationPending) {
-                    laptopKeyboardAssociationPending = physicalInputRouter.routeDevice(device, display)
-                }
-            }
-            if (attempt == 0 || attempt == 5 || attempt == 10 || attempt == 20) {
-                Log.i(
-                    logTag,
-                    "waiting for native laptop keyboard attempt=$attempt/20 " +
-                            "displayId=$displayId candidates=${laptopKeyboardPublicationCandidates()}"
-                )
-            }
-            if (attempt < 20) {
-                scheduleLaptopKeyboardReadyCheck(generation, attempt + 1)
-            } else {
-                OperationLog.w(
-                    this,
-                    "LaptopKeyboard",
-                    "native keyboard was not associated with display=$displayId after ${attempt + 1} probes"
-                )
-            }
-        }
-        root?.postDelayed(check, if (attempt == 0) 40L else 100L)
-            ?: Handler(mainLooper).postDelayed(check, if (attempt == 0) 40L else 100L)
-    }
-
-    private fun findLaptopKeyboardDevice(): InputDevice? = InputDevice.getDeviceIds()
-        .asSequence()
-        .mapNotNull(InputDevice::getDevice)
-        .firstOrNull { device ->
-            device.name == LAPTOP_KEYBOARD_NAME &&
-                    device.vendorId == LAPTOP_KEYBOARD_VENDOR_ID &&
-                    device.productId == LAPTOP_KEYBOARD_PRODUCT_ID &&
-                    device.sources and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD
-        }
-
-    private fun laptopKeyboardPublicationCandidates(): String {
-        val candidates = InputDevice.getDeviceIds().asSequence()
-            .mapNotNull(InputDevice::getDevice)
-            .filter { it.name == LAPTOP_KEYBOARD_NAME || it.name.startsWith("Dextop Laptop") }
-            .toList()
-        return if (candidates.isEmpty()) {
-            "none"
-        } else {
-            candidates.joinToString(prefix = "[", postfix = "]") { device ->
-                "id=${device.id},name=${device.name},vendor=${device.vendorId}," +
-                        "product=${device.productId},sources=0x${device.sources.toString(16)}"
-            }
-        }
-    }
-
-    private fun clearLaptopKeyboardPublication(reason: String) {
-        val descriptor = laptopKeyboardDescriptor
-        if (descriptor != null) physicalInputRouter.restoreDeviceDescriptor(descriptor)
-        if (laptopKeyboardDeviceId >= 0 || laptopKeyboardReady) {
-            Log.i(
-                logTag,
-                "native laptop keyboard cleared reason=$reason deviceId=$laptopKeyboardDeviceId " +
-                        "displayId=$laptopKeyboardDisplayId"
-            )
-        }
-        laptopKeyboardReady = false
-        laptopKeyboardAssociationPending = false
-        laptopKeyboardDeviceId = -1
-        laptopKeyboardDisplayId = -1
-        laptopKeyboardDisplayUniqueId = null
-        laptopKeyboardDescriptor = null
-    }
+    private fun startLaptopHardwareKeyboard() = laptopKeyboard.start()
 
     private fun isMenuOverlayVisible(): Boolean {
         return menu?.visibility == View.VISIBLE && menuScrim?.isClickable == true
@@ -4441,7 +4532,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             naturalScroll = virtualMouseNaturalScroll(),
             mouseSensitivity = 1f,
             generation = 0,
-            imeTouch = imeTouchBoundsOnHost()
+            imeTouch = imeTouchBoundsOnHost(),
+            gestureFingers = gestureFingers(),
+            menuButton = if (floatingMenuShown) floatingMenuParams.let {
+                Rect(it.x, it.y, it.x + it.width, it.y + it.height)
+            } else null
         )
         val previous = lastPrivilegedInputSemanticConfig
         val changed = previous == null ||
@@ -4515,7 +4610,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             updateVirtualCursorVisibility()
             return
         }
-        if (virtualMouseProcessAlive() && laptopKeyboardRequested) {
+        if (virtualMouseProcessAlive() && laptopKeyboard.requested) {
             // The laptop keyboard and pointer are outputs of the same native
             // engine. Reconfigure the pointer in place after a phone-surface
             // tap instead of stopEngine(), which would remove the keyboard as
@@ -4651,6 +4746,91 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         } finally {
             privilegedPointerFallbackInProgress = false
         }
+    }
+
+    /**
+     * Marks the session's native pointer as lost, tells the user once, and
+     * starts retrying. Without this the session silently stayed on the
+     * software cursor until it was restarted, while the home screen kept
+     * reporting that Dextop was ready.
+     */
+    private fun onPrivilegedInputLost(reason: String) {
+        if (!active || directTouch && !laptopModeActive && !coverTrackpadActive) return
+        val firstLoss = inputDegradedReason == null
+        inputDegradedReason = reason
+        if (firstLoss) {
+            privilegedInputRecoveryAttempt = 0
+            Toast.makeText(
+                this,
+                NativeStrings.text("nativeVirtualPointerStoppedReconnecting"),
+                Toast.LENGTH_LONG
+            ).show()
+        }
+        schedulePrivilegedInputRecovery()
+    }
+
+    private fun schedulePrivilegedInputRecovery() {
+        if (privilegedInputRecoveryScheduled) return
+        if (privilegedInputRecoveryAttempt >= PRIVILEGED_INPUT_RECOVERY_DELAYS_MS.size) {
+            OperationLog.w(
+                this,
+                "InputRouting",
+                "native pointer recovery gave up after $privilegedInputRecoveryAttempt attempts reason=$inputDegradedReason"
+            )
+            return
+        }
+        val delay = PRIVILEGED_INPUT_RECOVERY_DELAYS_MS[privilegedInputRecoveryAttempt]
+        privilegedInputRecoveryAttempt += 1
+        privilegedInputRecoveryScheduled = true
+        privilegedInputRecoveryHandler.postDelayed({
+            privilegedInputRecoveryScheduled = false
+            attemptPrivilegedInputRecovery()
+        }, delay)
+    }
+
+    private fun attemptPrivilegedInputRecovery() {
+        if (!active || inputDegradedReason == null) return
+        if (virtualMouseProcessAlive() && virtualMouseReady) {
+            onPrivilegedInputRecovered()
+            return
+        }
+        if (!privilegedAccess.isAvailable()) {
+            schedulePrivilegedInputRecovery()
+            return
+        }
+        val message = "native pointer recovery attempt=$privilegedInputRecoveryAttempt reason=$inputDegradedReason"
+        OperationLog.i(this, "InputRouting", message)
+        Log.i(logTag, message)
+        // Lift the session-scoped software fallback so startVirtualMouse()
+        // binds the user's selected profile again.
+        privilegedPointerFallbackActive = false
+        virtualPointerRuntimeProfile = null
+        startVirtualMouse()
+        // uinput_created clears the state; otherwise try again later.
+        schedulePrivilegedInputRecovery()
+    }
+
+    private fun onPrivilegedInputRecovered() {
+        privilegedInputRecoveryHandler.removeCallbacksAndMessages(null)
+        privilegedInputRecoveryScheduled = false
+        privilegedInputRecoveryAttempt = 0
+        if (inputDegradedReason == null) return
+        inputDegradedReason = null
+        OperationLog.i(this, "InputRouting", "native pointer recovered")
+        if (active) {
+            Toast.makeText(
+                this,
+                NativeStrings.text("nativeVirtualPointerRecovered"),
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun clearPrivilegedInputRecovery() {
+        privilegedInputRecoveryHandler.removeCallbacksAndMessages(null)
+        privilegedInputRecoveryScheduled = false
+        privilegedInputRecoveryAttempt = 0
+        inputDegradedReason = null
     }
 
     private fun scheduleVirtualMouseReadyCheck(generation: Long, profile: String, attempt: Int) {
@@ -5341,13 +5521,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         )
     }
 
-    private fun stopLaptopHardwareKeyboard() {
-        finishAllLaptopKeyPresses()
-        laptopKeyboardRequested = false
-        laptopKeyboardGeneration += 1
-        clearLaptopKeyboardPublication("laptop_keyboard_stopped")
-        privilegedInputClient.setKeyboardVisible(false)
-    }
+    private fun stopLaptopHardwareKeyboard() = laptopKeyboard.stop()
 
     private fun leaveLaptopModeOnCoverDisplay(): Boolean {
         if (!laptopModeActive || isDebugLaptopModeForced()) return false
@@ -5463,6 +5637,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     private fun updateLaptopModeForHinge(angle: Float) {
         if (!active || root == null || suspendedForLockScreen) return
+        // The deck belongs to the external screen now; the hinge and the setting do not move it.
+        if (externalInputDeck) return
         if (!isLaptopAutoDetectionEnabled()) return
         // Hinge sensors on real devices are noisy around the flex posture
         // thresholds.  Filter small jumps and require the candidate state to
@@ -5496,6 +5672,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     private fun evaluateLaptopModeForPosture(laptopPosture: Boolean, source: String) {
+        if (externalInputDeck) return
         // A manual overlay disable is scoped to the current posture. Once the
         // hinge is flat again, the next flex transition may be auto-detected
         // normally. Clear this before computing shouldShow so the same sample
@@ -5567,6 +5744,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     private fun applyFlutterLaptopModeSetting(enabled: Boolean) {
+        // The deck belongs to the external screen now; the hinge and the setting do not move it.
+        if (externalInputDeck) return
         if (!enabled) {
             if (laptopAutoActivated && !laptopManualOverride) setLaptopMode(false)
             return
@@ -5782,7 +5961,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // context has no window token and an empty result there must not
             // be mistaken for a confirmed non-foldable device.
             val activity = MainActivity.currentActivity()
-                ?: throw IllegalStateException("no activity window for folding API")
+                ?: throw IllegalStateException(moe.n4tsu.dextop.localText("uiNoActivityWindowForFoldingAPI"))
             val info = WindowInfoTracker.getOrCreate(activity)
                 .getCurrentWindowLayoutInfo(activity)
             val features = info.displayFeatures.filterIsInstance<FoldingFeature>()
@@ -5905,16 +6084,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
 
     private val laptopShortcutLabels = mapOf(
-        KeyEvent.KEYCODE_C to "Copy",
-        KeyEvent.KEYCODE_V to "Paste",
-        KeyEvent.KEYCODE_X to "Cut",
-        KeyEvent.KEYCODE_A to "Sel all",
-        KeyEvent.KEYCODE_Z to "Undo",
-        KeyEvent.KEYCODE_S to "Save",
-        KeyEvent.KEYCODE_N to "New",
-        KeyEvent.KEYCODE_P to "Print",
-        KeyEvent.KEYCODE_F to "Find",
-        KeyEvent.KEYCODE_W to "Close"
+        KeyEvent.KEYCODE_C to localText("uiCopy"),
+        KeyEvent.KEYCODE_V to moe.n4tsu.dextop.localText("uiPaste"),
+        KeyEvent.KEYCODE_X to moe.n4tsu.dextop.localText("uiCut"),
+        KeyEvent.KEYCODE_A to localText("uiSelectAll"),
+        KeyEvent.KEYCODE_Z to moe.n4tsu.dextop.localText("uiUndo"),
+        KeyEvent.KEYCODE_S to localText("uiSave"),
+        KeyEvent.KEYCODE_N to moe.n4tsu.dextop.localText("uiNew"),
+        KeyEvent.KEYCODE_P to localText("uiPrint"),
+        KeyEvent.KEYCODE_F to moe.n4tsu.dextop.localText("uiFind"),
+        KeyEvent.KEYCODE_W to localText("uiClose")
     )
 
     private fun laptopKeyButton(key: LaptopKey): TextView = LaptopKeyTextView(
@@ -6101,6 +6280,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
     }
 
+    private val LAPTOP_SPECIAL_KEYS = setOf(
+        KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER,
+        KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP,
+        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT
+    )
+
     private fun laptopKeyBackground(selected: Boolean, keyCode: Int? = null) = GradientDrawable().apply {
         val palette = laptopPalette()
         val lockedShift = keyCode == LaptopKeyboardLayout.SHIFT && laptopShiftLocked
@@ -6110,11 +6295,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         val modifierKey = keyCode != null &&
                 (keyCode < 0 || keyCode == KeyEvent.KEYCODE_META_LEFT ||
                         keyCode == KeyEvent.KEYCODE_ALT_LEFT || keyCode == KeyEvent.KEYCODE_ALT_RIGHT)
-        val specialKey = keyCode in setOf(
-            KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER,
-            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP,
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT
-        )
+        val specialKey = keyCode in LAPTOP_SPECIAL_KEYS
         val fill = if (lockedShift) {
             palette.selected
         } else if (selected) {
@@ -6331,17 +6512,17 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     private fun laptopSwipeLanguageChoices(): List<Pair<LaptopSwipeDecoder.Language, String>> {
         val all = listOf(
-            LaptopSwipeDecoder.Language.EN to "English",
-            LaptopSwipeDecoder.Language.FR to "Français",
-            LaptopSwipeDecoder.Language.DE to "Deutsch",
-            LaptopSwipeDecoder.Language.ES to "Español",
-            LaptopSwipeDecoder.Language.IT to "Italiano",
-            LaptopSwipeDecoder.Language.PT to "Português",
-            LaptopSwipeDecoder.Language.RU to "Русский",
-            LaptopSwipeDecoder.Language.UK to "Українська",
-            LaptopSwipeDecoder.Language.KO to "한국어",
-            LaptopSwipeDecoder.Language.JA to "日本語",
-            LaptopSwipeDecoder.Language.ZH_PINYIN to "中文拼音",
+            LaptopSwipeDecoder.Language.EN to localText("uiLanguageEnglish"),
+            LaptopSwipeDecoder.Language.FR to localText("uiLanguageFrench"),
+            LaptopSwipeDecoder.Language.DE to localText("uiLanguageGerman"),
+            LaptopSwipeDecoder.Language.ES to localText("uiLanguageSpanish"),
+            LaptopSwipeDecoder.Language.IT to localText("uiLanguageItalian"),
+            LaptopSwipeDecoder.Language.PT to localText("uiLanguagePortuguese"),
+            LaptopSwipeDecoder.Language.RU to localText("uiLanguageRussian"),
+            LaptopSwipeDecoder.Language.UK to localText("uiLanguageUkrainian"),
+            LaptopSwipeDecoder.Language.KO to localText("uiLanguageKorean"),
+            LaptopSwipeDecoder.Language.JA to localText("uiLanguageJapanese"),
+            LaptopSwipeDecoder.Language.ZH_PINYIN to localText("uiLanguagePinyin"),
         )
         val raw = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
             .getString("flutter.laptop_swipe_languages_json", null)
@@ -6674,7 +6855,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         // Binder/input dispatch can block on some One UI builds. Never make a
         // key animation or the rest of the overlay wait for that IPC.
         laptopInputExecutor.execute {
-            if (laptopKeyboardReady &&
+            if (laptopKeyboard.ready &&
                 injectLaptopKeyboardEvent(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_DOWN, 0, 0)
             ) {
                 injectLaptopKeyboardEvent(KeyEvent.KEYCODE_BACK, KeyEvent.ACTION_UP, 0, 0)
@@ -7164,7 +7345,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     private fun pasteLaptopSwipeUnicode(value: String): Boolean {
-        if (!laptopKeyboardReady || value.isEmpty()) return false
+        if (!laptopKeyboard.ready || value.isEmpty()) return false
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         val previous = clipboard.primaryClip
         clipboard.setPrimaryClip(ClipData.newPlainText("Dextop swipe", value))
@@ -7360,7 +7541,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     private fun emitBlackBerryNavigationKey(keyCode: Int) {
-        if (laptopKeyboardReady &&
+        if (laptopKeyboard.ready &&
             injectLaptopKeyboardEvent(keyCode, KeyEvent.ACTION_DOWN, 0, 0)
         ) {
             injectLaptopKeyboardEvent(keyCode, KeyEvent.ACTION_UP, 0, 0)
@@ -8110,7 +8291,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     Int::class.javaPrimitiveType,
                 )
             )
-        } ?: error("IActivityTaskManager.getTasks(int,boolean,boolean,int) unavailable")
+        } ?: error(moe.n4tsu.dextop.localText("uiIActivityTaskManagerGetTasksIntBooleanBooleanIntUnavailable"))
         val tasks = getTasks.invoke(service, 128, true, false, displayId) as? List<*>
             ?: return@runCatching false
         val task = tasks.firstOrNull { candidate ->
@@ -8123,7 +8304,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }?.invoke(service, taskId, 5, false)
         val resizeTask = taskManagerInterface.methods.firstOrNull {
             it.name == "resizeTask" && it.parameterTypes.size == 3
-        } ?: error("IActivityTaskManager.resizeTask unavailable")
+        } ?: error(moe.n4tsu.dextop.localText("uiIActivityTaskManagerResizeTaskUnavailable"))
         resizeTask.invoke(service, taskId, Rect(wanted), 0)
         OperationLog.i(
             this,
@@ -9239,7 +9420,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                         .setAutoplay(true)
                         .build()
                     session.remoteMediaClient?.load(request)
-                        ?: error("Default Media Receiver media client is unavailable")
+                        ?: error(moe.n4tsu.dextop.localText("uiDefaultMediaReceiverMediaClientIsUnavailable"))
                     OperationLog.i(this, "Cast", "compatibility video load requested url=$streamUrl")
                     // The accessibility control panel must not remain in the
                     // active render/input path while a second recording
@@ -9541,6 +9722,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     /** In "extend": the parts of the desktop the phone and the external screen show. */
     private var phoneRegion: Rect? = null
     private var externalRegion: Rect? = null
+    /** In "extend": the desktop's density, that of the main screen (see [arrangeExtended]). */
+    private var extendedDensity: Int? = null
     private var externalCursor: CursorView? = null
 
     /** The part of the desktop (in its own pixels) that [view] shows. */
@@ -9557,12 +9740,49 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     /** Desktop logical density for a screen's real one (as for a host Surface). */
     private fun desktopDensityFor(screenDpi: Int) = (160 + screenDpi / 160f * 24).toInt().coerceIn(160, 320)
 
+    /**
+     * The desktop density for an external screen: the scale chosen in Book's settings, else from
+     * the screen's physical size as a desktop OS does (96 dpi is 100 %, in 25 % steps), else from
+     * Android's density for it. Android reports a high density for most monitors (213 for a
+     * 31-inch 1440p one), which made every window too large.
+     */
+    private fun externalDensityFor(metrics: android.util.DisplayMetrics): Int {
+        val chosen = moe.n4tsu.dextop.plasma.BookStore.displayScale(this)
+        if (chosen > 0) return (160 * chosen / 100).coerceIn(120, 480)
+        val physical = (metrics.xdpi + metrics.ydpi) / 2f
+        if (physical in 50f..400f) {
+            val scale = ((physical / 96f) * 4).roundToInt().coerceAtLeast(4) / 4f
+            return (160 * scale).roundToInt()
+        }
+        return desktopDensityFor(metrics.densityDpi)
+    }
+
+    /** Applies a changed display scale to the desktop on the external screen. */
+    private fun reapplyExternalScale() {
+        val output = externalOutput?.takeIf { it.mode == "external" } ?: return
+        val display = getSystemService(DisplayManager::class.java).getDisplay(output.displayId) ?: return
+        val metrics = android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") display.getRealMetrics(it)
+        }
+        runCatching {
+            resizeActiveDisplay(Config(metrics.widthPixels and -2, metrics.heightPixels and -2,
+                externalDensityFor(metrics), secureDisplay, showSystemDecorations), "display scale")
+        }.onFailure { OperationLog.e(this, "ExternalOutput", "display scale change failed", it) }
+    }
+
     /** The user's choice from the app: "off", "external", "mirror" or "extend". */
     fun setExternalDisplay(mode: String): String {
         require(mode in setOf("off", "external", "mirror", "extend"))
         if (!active || autoOnlySession || targetDisplayId < 0 || surfaceView == null) return "no_session"
+        // The next session (or the next time the screen is plugged in) starts the same way.
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).edit()
+            .putString("flutter.external_display_mode", mode).apply()
         if (mode == "extend" && externalOutput?.mode == "extend") {
             rearrangeExtended()
+            return "ok"
+        }
+        if (mode == "external" && externalOutput?.mode == "external") {
+            externalOutput?.let(::applyExternalPhoneRole)
             return "ok"
         }
         externalOutput?.let { hideExternalOutput("user") }
@@ -9616,28 +9836,26 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 surface.holder.addCallback(output)
             }
             if (mode == "extend") {
-                // The external screen's part, at the phone desktop's height, beside the phone's.
-                val height = targetHeight
-                val externalWidth = (metrics.widthPixels.toFloat() * height / metrics.heightPixels).roundToInt() and -2
-                val left = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-                    .getString("flutter.external_display_position", "right") == "left"
-                arrangeExtended(targetWidth, externalWidth, height, left)
+                arrangeExtended(output, metrics)
                 externalCursor = CursorView(context).also { cursor ->
                     cursor.visibility = cursorView?.visibility ?: View.GONE
                     frame.addView(cursor, FrameLayout.LayoutParams(-1, -1))
                 }
             }
             manager.addView(frame, params)
+            updateCursorPosition()
             when (mode) {
                 // The desktop takes the external screen's size and pixel density.
-                "external" -> runCatching {
-                    resizeActiveDisplay(Config(metrics.widthPixels and -2, metrics.heightPixels and -2,
-                        desktopDensityFor(metrics.densityDpi), secureDisplay, showSystemDecorations), "external display")
-                }.onFailure { OperationLog.e(this, "ExternalOutput", "external resize failed", it) }
+                "external" -> {
+                    runCatching {
+                        resizeActiveDisplay(Config(metrics.widthPixels and -2, metrics.heightPixels and -2,
+                            externalDensityFor(metrics), secureDisplay, showSystemDecorations), "external display")
+                    }.onFailure { OperationLog.e(this, "ExternalOutput", "external resize failed", it) }
+                    applyExternalPhoneRole(output)
+                }
                 "extend" -> {
                     runCatching {
-                        resizeActiveDisplay(Config(phoneRegion!!.width() + externalRegion!!.width(), targetHeight,
-                            density, secureDisplay, showSystemDecorations), "extended desktop")
+                        resizeActiveDisplay(extendedDesktopConfig(), "extended desktop")
                     }.onFailure { OperationLog.e(this, "ExternalOutput", "extended resize failed", it) }
                     // The phone shows only its part now.
                     releaseMirror()
@@ -9667,24 +9885,176 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun externalDisplayPreference(key: String, fallback: String): String =
         getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).getString("flutter.$key", fallback) ?: fallback
 
-    /** Places the phone's and the external screen's parts side by side. */
-    private fun arrangeExtended(phoneWidth: Int, externalWidth: Int, height: Int, externalOnLeft: Boolean) {
-        phoneRegion = if (externalOnLeft) Rect(externalWidth, 0, externalWidth + phoneWidth, height) else Rect(0, 0, phoneWidth, height)
-        externalRegion = if (externalOnLeft) Rect(0, 0, externalWidth, height) else Rect(phoneWidth, 0, phoneWidth + externalWidth, height)
+    /** A screen's size in the desktop at its "scale" percentage (100 = [base] as is). */
+    private fun extendedScreenSize(base: Point, screen: Int): Point {
+        val percent = (externalDisplayPreference("external_display_scale_$screen", "100").toIntOrNull() ?: 100)
+            .coerceIn(EXTENDED_SCALES.first(), EXTENDED_SCALES.last())
+        return Point((base.x * 100f / percent).roundToInt() and -2, (base.y * 100f / percent).roundToInt() and -2)
     }
 
-    /** The arrangement or main display changed while extended: same size, so no resize. */
+    /**
+     * Places each screen's part of the desktop, as arranged in the app: the external screen
+     * touches one side of the phone's ("external_display_position": left/right/top/bottom),
+     * shifted along it by "external_display_along" desktop pixels. Each part is as large as
+     * its screen at its own scale, so both screens show the desktop at their own size; the
+     * desktop is the box around both (any corner outside them shows nothing).
+     */
+    private fun arrangeExtended(output: ExternalOutput, metrics: android.util.DisplayMetrics) {
+        // The desktop has one density: the main screen's, so that screen shows it pixel for
+        // pixel. With the phone's density on a lower-density external main screen, its part
+        // was drawn enlarged and shrunk to fit, and Linux apps (which do not scale their
+        // widgets with the density as Android apps do) came out tiny there.
+        val phoneDensity = output.phoneConfig.density
+        // At 100 % the external screen looks as it does when it shows the desktop alone.
+        val externalDensity = externalDensityFor(metrics)
+        val desktopDensity = if (externalDisplayPreference("external_display_main", "2") == "1") phoneDensity
+            else externalDensity
+        extendedDensity = desktopDensity
+        val phone = extendedScreenSize(Point(
+            (output.phoneConfig.width * desktopDensity / phoneDensity.toFloat()).roundToInt(),
+            (output.phoneConfig.height * desktopDensity / phoneDensity.toFloat()).roundToInt()), 1)
+        val external = extendedScreenSize(Point(
+            (metrics.widthPixels * desktopDensity / externalDensity.toFloat()).roundToInt(),
+            (metrics.heightPixels * desktopDensity / externalDensity.toFloat()).roundToInt()), 2)
+        val side = externalDisplayPreference("external_display_position", "right")
+        val vertical = side == "top" || side == "bottom"
+        // At least a quarter of the shorter shared edge stays in contact, so the pointer can cross.
+        val contact = if (vertical) minOf(phone.x, external.x) / 4 else minOf(phone.y, external.y) / 4
+        val along = (externalDisplayPreference("external_display_along", "0").toIntOrNull() ?: 0).coerceIn(
+            -(if (vertical) external.x else external.y) + contact,
+            (if (vertical) phone.x else phone.y) - contact)
+        val externalRect = when (side) {
+            "left" -> Rect(-external.x, along, 0, along + external.y)
+            "top" -> Rect(along, -external.y, along + external.x, 0)
+            "bottom" -> Rect(along, phone.y, along + external.x, phone.y + external.y)
+            else -> Rect(phone.x, along, phone.x + external.x, along + external.y)
+        }
+        val phoneRect = Rect(0, 0, phone.x, phone.y)
+        val dx = -minOf(0, externalRect.left)
+        val dy = -minOf(0, externalRect.top)
+        phoneRect.offset(dx, dy)
+        externalRect.offset(dx, dy)
+        phoneRegion = phoneRect
+        externalRegion = externalRect
+    }
+
+    /** The extended desktop: the box around both screens' parts. */
+    private fun extendedDesktopConfig(): Config {
+        val phone = phoneRegion ?: return Config(targetWidth, targetHeight, density, secureDisplay, showSystemDecorations)
+        val external = externalRegion ?: phone
+        val box = Rect(phone).apply { union(external) }
+        return Config(box.right and -2, box.bottom and -2,
+            extendedDensity ?: externalOutput?.phoneConfig?.density ?: density,
+            secureDisplay, showSystemDecorations)
+    }
+
+    /** The arrangement, a scale or the main display changed while extended. */
     private fun rearrangeExtended() {
-        val phone = phoneRegion ?: return
-        val external = externalRegion ?: return
-        val left = externalDisplayPreference("external_display_position", "right") == "left"
-        arrangeExtended(phone.width(), external.width(), phone.height(), left)
+        val output = externalOutput?.takeIf { it.mode == "extend" } ?: return
+        val display = getSystemService(DisplayManager::class.java).getDisplay(output.displayId) ?: return
+        val metrics = android.util.DisplayMetrics().also {
+            @Suppress("DEPRECATION") display.getRealMetrics(it)
+        }
+        arrangeExtended(output, metrics)
+        runCatching { resizeActiveDisplay(extendedDesktopConfig(), "extended desktop rearranged") }
+            .onFailure { OperationLog.e(this, "ExternalOutput", "extended rearrange resize failed", it) }
         releaseMirror()
         surfaceView?.takeIf { it.width > 0 }?.let { reattachExistingDisplay(it.width, it.height) }
         attachExternalMirror()
         applyDesktopOutputs()
         updateCursorPosition()
         OperationLog.i(this, "ExternalOutput", "extended desktop rearranged phone=$phoneRegion external=$externalRegion")
+    }
+
+    /**
+     * The extended desktop for the app's arrangement editor, in place of Android's topology
+     * (which these phones do not apply to the pointer): one entry per screen, in desktop pixels.
+     */
+    fun extendedArrangement(): Map<String, Any>? {
+        val output = externalOutput?.takeIf { it.mode == "extend" } ?: return null
+        val phone = phoneRegion ?: return null
+        val external = externalRegion ?: return null
+        val manager = getSystemService(DisplayManager::class.java)
+        val phoneMain = externalDisplayPreference("external_display_main", "2") == "1"
+        fun screen(screen: Int, displayId: Int, region: Rect, primary: Boolean): Map<String, Any> {
+            val display = manager.getDisplay(displayId)
+            val metrics = android.util.DisplayMetrics().also {
+                @Suppress("DEPRECATION") display?.getRealMetrics(it)
+            }
+            return linkedMapOf(
+                "id" to displayId,
+                "name" to (display?.name ?: moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiDisplay0"), displayId)),
+                "x" to region.left.toDouble(),
+                "y" to region.top.toDouble(),
+                "widthDp" to region.width().toDouble(),
+                "heightDp" to region.height().toDouble(),
+                "widthPx" to metrics.widthPixels,
+                "heightPx" to metrics.heightPixels,
+                "densityDpi" to metrics.densityDpi,
+                "activeModeId" to (display?.mode?.modeId ?: -1),
+                "refreshRate" to (display?.refreshRate?.toDouble() ?: 0.0),
+                // The phone's own resolution belongs to Dextop's resolution settings.
+                "supportedModes" to if (screen == 1) emptyList() else display?.supportedModes?.map { mode ->
+                    linkedMapOf<String, Any>("id" to mode.modeId, "width" to mode.physicalWidth,
+                        "height" to mode.physicalHeight, "refreshRate" to mode.refreshRate.toDouble())
+                }.orEmpty(),
+                "primary" to primary,
+                "dextopOverlay" to false,
+                "extendedScreen" to screen,
+                "scalePercent" to (externalDisplayPreference("external_display_scale_$screen", "100").toIntOrNull() ?: 100),
+                "scalePercents" to EXTENDED_SCALES,
+            )
+        }
+        return linkedMapOf(
+            "supported" to true,
+            "extended" to true,
+            "displays" to listOf(
+                screen(1, Display.DEFAULT_DISPLAY, phone, phoneMain),
+                screen(2, output.displayId, external, !phoneMain),
+            ),
+        )
+    }
+
+    /** Takes positions from the arrangement editor: where the external screen touches the phone's. */
+    fun arrangeExtendedFromEditor(positions: Map<*, *>): Boolean {
+        val output = externalOutput?.takeIf { it.mode == "extend" } ?: return false
+        val phone = phoneRegion ?: return false
+        val external = externalRegion ?: return false
+        fun position(id: Int): PointF? = (positions["$id"] as? Map<*, *>)?.let {
+            PointF((it["x"] as? Number)?.toFloat() ?: return null, (it["y"] as? Number)?.toFloat() ?: return null)
+        }
+        val p = position(Display.DEFAULT_DISPLAY) ?: return false
+        val e = position(output.displayId) ?: return false
+        val x = (e.x - p.x).roundToInt()
+        val y = (e.y - p.y).roundToInt()
+        val (side, along) = when {
+            x >= phone.width() - 1 -> "right" to y
+            x + external.width() <= 1 -> "left" to y
+            y >= phone.height() - 1 -> "bottom" to x
+            else -> "top" to x
+        }
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).edit()
+            .putString("flutter.external_display_position", side)
+            .putString("flutter.external_display_along", along.toString())
+            .apply()
+        rearrangeExtended()
+        return true
+    }
+
+    /** A screen's scale (percent, 100 = recommended) on the extended desktop. */
+    fun setExtendedScale(displayId: Int, percent: Int): Boolean {
+        val output = externalOutput?.takeIf { it.mode == "extend" } ?: return false
+        val screen = when (displayId) {
+            Display.DEFAULT_DISPLAY -> 1
+            output.displayId -> 2
+            else -> return false
+        }
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).edit()
+            .putString("flutter.external_display_scale_$screen",
+                percent.coerceIn(EXTENDED_SCALES.first(), EXTENDED_SCALES.last()).toString())
+            .apply()
+        rearrangeExtended()
+        return true
     }
 
     /** Tells Dextop's window manager where each screen is: the main one (its taskbar) first. */
@@ -9705,6 +10075,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
         runCatching { output.windowManager.removeView(output.frame) }
         externalCursor = null
+        if (output.mode == "external") releaseExternalPhoneRole(output)
         if (output.mode == "external") {
             if (surfaceView === output.surface) surfaceView = output.phoneSurface
             runCatching { resizeActiveDisplay(output.phoneConfig, "external display removed") }
@@ -9715,6 +10086,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (output.mode == "extend") {
             phoneRegion = null
             externalRegion = null
+            extendedDensity = null
             releaseMirror()
             runCatching { resizeActiveDisplay(output.phoneConfig, "extended desktop ended") }
                 .onFailure { OperationLog.e(this, "ExternalOutput", "extended desktop shrink failed", it) }
@@ -9728,10 +10100,108 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
     // endregion
 
+    /**
+     * "External display only": the phone either stays a phone (Dextop's window on it shrinks
+     * away, rotation and navigation return to Android) or becomes the desktop's trackpad and
+     * keyboard (the laptop deck over the whole phone screen), as chosen in the app
+     * ("external_display_phone": "phone" / "touchpad").
+     */
+    private var externalPhoneRole: String? = null
+    /** The laptop deck is shown for the external screen, not as a foldable's laptop half. */
+    private var externalInputDeck = false
+
+    private fun applyExternalPhoneRole(output: ExternalOutput) {
+        val role = externalDisplayPreference("external_display_phone", "phone")
+        if (role == externalPhoneRole) return
+        releaseExternalPhoneRole(output)
+        externalPhoneRole = role
+        output.phoneSurface.visibility = View.GONE
+        if (role == "phone") {
+            setPhoneFreeForExternalOutput(true)
+        } else {
+            externalInputDeck = true
+            setLaptopMode(true, KeyboardDeckStyle.LAPTOP)
+        }
+        OperationLog.i(this, "ExternalOutput", "phone role while external only: $role")
+    }
+
+    private fun releaseExternalPhoneRole(output: ExternalOutput) {
+        when (externalPhoneRole) {
+            "phone" -> setPhoneFreeForExternalOutput(false)
+            "touchpad" -> if (laptopModeActive) setLaptopMode(false)
+        }
+        externalInputDeck = false
+        externalPhoneRole = null
+        output.phoneSurface.visibility = View.VISIBLE
+    }
+
+    /** Shrinks Dextop's phone window to nothing and gives the phone back to Android, or undoes it. */
+    private fun setPhoneFreeForExternalOutput(free: Boolean) {
+        val frame = root ?: return
+        val params = rootWindowParams ?: return
+        val untouchable = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        if (free) {
+            params.width = 1
+            params.height = 1
+            params.flags = (params.flags or untouchable) and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON.inv()
+        } else {
+            params.width = -1
+            params.height = -1
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            if (getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                    .getBoolean("flutter.keep_awake_during_session", true)
+            ) params.flags = params.flags or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+        }
+        runCatching { windowManager?.updateViewLayout(frame, params) }
+            .onFailure { OperationLog.w(this, "ExternalOutput", "phone window update failed free=$free", it) }
+        setPhoneNavigationDisabled(!free)
+        if (free) {
+            releasePhoneRotation()
+            MainActivity.restoreOrientation()
+        } else {
+            applyHostDisplayOrientation(requestedPortrait)
+            forcePhoneRotation(requestedPortrait, force = true)
+        }
+    }
+
+    /** The external screen last chosen in the app, tried once per connected screen. */
+    private var externalAutoAttemptedFor = -1
+
+    /** Shows the desktop on a connected external screen as last chosen ("extend", "mirror", "external"). */
+    private fun restoreExternalDisplayMode(reason: String) {
+        if (!active || autoOnlySession || externalOutput != null || targetDisplayId < 0 || surfaceView == null) return
+        val display = externalOutputDisplay() ?: run { externalAutoAttemptedFor = -1; return }
+        if (display.displayId == externalAutoAttemptedFor) return
+        val mode = externalDisplayPreference("external_display_mode", "off")
+        if (mode !in setOf("extend", "mirror", "external")) return
+        externalAutoAttemptedFor = display.displayId
+        val shown = showExternalOutput(display, mode)
+        revealPhoneWindow()
+        OperationLog.i(this, "ExternalOutput", "restored $mode on display=${display.displayId} shown=$shown reason=$reason")
+    }
+
+    /** The phone window was hidden while the session started for an external screen only. */
+    private var externalStartPending = false
+
+    private fun revealPhoneWindow() {
+        if (!externalStartPending) return
+        externalStartPending = false
+        val frame = root ?: return
+        val params = rootWindowParams ?: return
+        params.alpha = 1f
+        // The phone role keeps the window untouchable (see setPhoneFreeForExternalOutput).
+        if (externalPhoneRole != "phone") params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+        runCatching { windowManager?.updateViewLayout(frame, params) }
+    }
+
     private fun refreshExternalDisplayState() {
         root?.post {
             externalOutput?.let { output ->
                 if (getSystemService(DisplayManager::class.java).getDisplay(output.displayId) == null) hideExternalOutput("unplugged")
+            }
+            if (externalOutput == null && active) {
+                if (externalOutputDisplay() == null) externalAutoAttemptedFor = -1
+                else root?.postDelayed({ restoreExternalDisplayMode("display_connected") }, 800)
             }
             val externalState = externalDisplayDetector.snapshot()
             knownPhysicalExternalDisplayIds = externalState.displayIds.toSet()
@@ -9855,8 +10325,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             cursor.alpha = if (nx in 0f..1f && ny in 0f..1f) 1f else 0f
             cursor.update(nx.coerceIn(0f, 1f), ny.coerceIn(0f, 1f))
         }
-        place(cursorView, regionFor(externalOutput?.phoneSurface ?: surfaceView))
-        externalOutput?.let { place(externalCursor, regionFor(it.surface)) }
+        // External only: the phone shows no desktop, and the system pointer is drawn on the external screen.
+        val output = externalOutput
+        if (output?.mode == "external") cursorView?.alpha = 0f
+        else place(cursorView, regionFor(output?.phoneSurface ?: surfaceView))
+        output?.let { place(externalCursor, regionFor(it.surface)) }
     }
 
     private fun toggleDisplayRotation180() {
@@ -10088,6 +10561,13 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         allowVirtualPointer: Boolean = false,
         hapticView: View? = null
     ): Boolean {
+        if (handlePenDirectInput(event, sourceView)) return true
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && sourceView === surfaceView &&
+            event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER &&
+            event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
+        ) {
+            showFloatingMenuButtonForTouch()
+        }
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             imeDirectTouchHeld = !forceCursorMode && !directTouch &&
                     sourceView === surfaceView &&
@@ -10167,7 +10647,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // gesture. End the two-contact stream before intercepting the
             // third finger so InputReader never retains a ghost contact.
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN &&
-                event.pointerCount >= 3
+                event.pointerCount >= gestureFingers()
             ) {
                 threeFinger = true
                 moved = true
@@ -10222,7 +10702,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     directTouchHeld = false
                 }
                 longPressRunnable?.let(inputGestureHandler::removeCallbacks)
-                if (event.pointerCount >= 3) {
+                if (event.pointerCount >= gestureFingers()) {
                     threeFinger = true
                     if (scrolling) injectTouch(MotionEvent.ACTION_UP, scrollX, scrollY)
                     scrolling = false
@@ -10303,7 +10783,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 } else if (scrolling && !useVirtualMouse) injectTouch(MotionEvent.ACTION_UP, scrollX, scrollY)
                 if (completedDirectTouch) {
                     Unit
-                } else if (threeFinger || maxPointers >= 3) {
+                } else if (threeFinger || maxPointers >= gestureFingers()) {
                     // A real touchpad profile has already bypassed the legacy
                     // edge recognizer above. Always retain Dextop's configured
                     // three-finger action as the emergency menu/exit path.
@@ -10422,11 +10902,82 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
     }
 
+    /**
+     * A finger on the phone screen shows the floating menu button for a few seconds (#22).
+     * Keyboards, mice and the S Pen never show it.
+     */
+    private fun showFloatingMenuButtonForTouch() {
+        if (!getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+                .getBoolean("flutter.floating_menu_button", floatingMenuButtonDefault())
+        ) return
+        if (menu?.visibility == View.VISIBLE) return
+        setFloatingMenuButtonShown(true)
+    }
+
+    private fun setFloatingMenuButtonShown(shown: Boolean) {
+        val button = floatingMenuButton ?: return
+        val frame = root ?: return
+        frame.removeCallbacks(hideFloatingMenuButton)
+        if (shown) {
+            if (!floatingMenuShown) {
+                val saved = getSharedPreferences(FLOATING_MENU_PREFS, MODE_PRIVATE)
+                button.place(saved.getFloat("x", 1f), saved.getFloat("y", .5f))
+                val added = runCatching { windowManager?.addView(button, floatingMenuParams) }
+                    .onFailure { Log.w(logTag, "floating menu button window failed", it) }
+                if (added.isFailure) return
+                floatingMenuShown = true
+                refreshPrivilegedInputConfig("floating_menu_shown")
+            }
+            frame.postDelayed(hideFloatingMenuButton, FLOATING_MENU_HIDE_MS)
+        } else if (floatingMenuShown) {
+            floatingMenuShown = false
+            // Not removeViewImmediate: a tap on the button hides it from its own touch dispatch.
+            runCatching { windowManager?.removeView(button) }
+            refreshPrivilegedInputConfig("floating_menu_hidden")
+        }
+    }
+
+    /** Whether a stylus stream on the fullscreen surface is being injected as direct input. */
+    private var penDirectHeld = false
+
+    /**
+     * An S Pen (or any stylus) draws and taps where it touches in every input mode, while
+     * fingers keep working as the touchpad (#33). The stylus is not a multitouch node, so
+     * the raw EventHub bridge never sees it and this is its only path.
+     */
+    private fun handlePenDirectInput(event: MotionEvent, sourceView: View): Boolean {
+        if (sourceView !== surfaceView) return false
+        val stylus = event.pointerCount == 1 && when (event.getToolType(0)) {
+            MotionEvent.TOOL_TYPE_STYLUS, MotionEvent.TOOL_TYPE_ERASER -> true
+            else -> false
+        }
+        if (!penDirectHeld) {
+            if (!stylus || event.actionMasked != MotionEvent.ACTION_DOWN || !penDirectInputEnabled()) return false
+            penDirectHeld = true
+        }
+        injectDirectTouch(event, preserveTool = true)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+            penDirectHeld = false
+        }
+        return true
+    }
+
+    private fun penDirectInputEnabled(): Boolean =
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+            .getBoolean("flutter.pen_direct_input", true)
+
+    /**
+     * Contacts that start Dextop's gesture: 3, or 4 on skins whose system owns the
+     * three-finger swipe (screenshots on OxygenOS, MIUI, ColorOS and others, #22).
+     */
+    private fun gestureFingers(): Int =
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
+            .getLong("flutter.gesture_finger_count", 3L).toInt().coerceIn(3, 4)
+
     private fun performConfiguredGesture() {
         when (getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
             .getString("flutter.gesture_three_finger", "menu")) {
             "home" -> launchHome()
-            "rotate" -> changeOrientation()
             "stop" -> stop()
             else -> toggleMenu()
         }
@@ -10444,7 +10995,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 edgeGestureLeadY = 0f
             }
 
-            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount >= 3) {
+            MotionEvent.ACTION_POINTER_DOWN -> if (event.pointerCount >= gestureFingers()) {
                 var minimumX = Float.MAX_VALUE
                 var minimumY = Float.MAX_VALUE
                 for (index in 0 until event.pointerCount) {
@@ -10479,7 +11030,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             MotionEvent.ACTION_MOVE -> if (threeFingerEdgeSwipe) {
                 // Keep consuming the intercepted stream, but never complete a
                 // three-finger gesture after one of the fingers has lifted.
-                if (event.pointerCount < 3) return true
+                if (event.pointerCount < gestureFingers()) return true
                 maybeTriggerEdgeMenu(event)
                 return true
             }
@@ -10599,7 +11150,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // boundary when the first phone-surface touch is received as
             // well, including a device that was attached by the laptop deck.
             cancelDesktopTouchStream()
-            if (laptopModeActive && laptopKeyboardRequested) {
+            if (laptopModeActive && laptopKeyboard.requested) {
                 suspendVirtualMouseForLaptopKeyboard()
             } else {
                 stopVirtualMouse()
@@ -10884,8 +11435,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         cursorView?.visibility = View.GONE
         setOverlayFocusable(true)
         surfaceView?.post {
-            surfaceView?.requestFocus()
-            surfaceView?.requestPointerCapture()
+            val shell = plasmaShell
+            val capture = if (shell is moe.n4tsu.dextop.plasma.CompositedWindowShell) shell.hostPointerCaptureRequested()
+                else moe.n4tsu.dextop.plasma.WindowManagerSelection.current(this) == moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM
+            surfaceView?.let { surface ->
+                if (capture && !overlayTextInputActive) {
+                    surface.requestFocus()
+                    if (!surface.hasPointerCapture()) surface.requestPointerCapture()
+                } else if (surface.hasPointerCapture()) surface.releasePointerCapture()
+            }
         }
         if (!wasActive) {
             OperationLog.i(
@@ -11190,6 +11748,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         menuScrim?.animate()?.cancel()
         if (panel.visibility != View.VISIBLE) {
             cancelDesktopTouchStream()
+            setFloatingMenuButtonShown(false)
             frame.routeTouchesToSurface = false
             menuScrim?.apply {
                 isClickable = true
@@ -11393,7 +11952,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         root?.postDelayed({
             runCatching {
                 if (!active || targetDisplayId < 0) {
-                    error("The active display is unavailable for orientation change")
+                    error(moe.n4tsu.dextop.localText("uiTheActiveDisplayIsUnavailableForOrientationChange"))
                 }
                 if (laptopModeActive) {
                     applyLaptopGeometryWhenLaidOut(
@@ -11424,57 +11983,46 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         injectLaptopKeyboardEvent(keyCode, KeyEvent.ACTION_UP, metaState, 0)
     }
 
-    private val laptopFallbackKeyDownTimes = ConcurrentHashMap<Int, Long>()
+    private val directDeckKeyDownTimes = ConcurrentHashMap<Int, Long>()
 
+    /**
+     * Sends an on-screen key through the native uinput keyboard. While that
+     * keyboard is not ready, or rejects the event, the key is dropped: there is
+     * no slower second route.
+     */
     private fun injectLaptopKeyboardEvent(
         keyCode: Int,
         action: Int,
         metaState: Int,
         repeatCount: Int
     ): Boolean {
-        // Once a key-down used the targeted path, keep repeats and key-up on
-        // that same virtual device even if uinput becomes ready mid-press.
-        if (laptopFallbackKeyDownTimes.containsKey(keyCode)) {
-            return injectLaptopKeyboardFallback(keyCode, action, metaState, repeatCount)
+        val directShell = if (desktopEnvironment.directDeckKeyboardToApp) {
+            plasmaShell as? moe.n4tsu.dextop.plasma.CompositedWindowShell
+        } else null
+        if (directShell != null) {
+            return injectDeckKeyDirectToApp(directShell, keyCode, action, metaState, repeatCount)
         }
-        if (!laptopKeyboardReady) {
-            Log.w(
-                logTag,
-                "native laptop keyboard unavailable; using targeted fallback " +
-                        "action=$action repeat=$repeatCount deviceId=$laptopKeyboardDeviceId"
-            )
-            scheduleLaptopKeyboardReadyCheck(laptopKeyboardGeneration, 0)
-            return injectLaptopKeyboardFallback(keyCode, action, metaState, repeatCount)
-        }
-        val injected = privilegedInputClient.injectKeyboard(keyCode, action, metaState, repeatCount)
-        if (!injected) {
-            Log.w(
-                logTag,
-                "native laptop keyboard injection failed; using targeted fallback " +
-                        "action=$action repeat=$repeatCount deviceId=$laptopKeyboardDeviceId"
-            )
-            return injectLaptopKeyboardFallback(keyCode, action, metaState, repeatCount)
-        }
-        return true
+        return laptopKeyboard.inject(keyCode, action, metaState, repeatCount)
     }
 
     /**
-     * Keeps the on-screen keyboard usable while a foldable panel hand-off is
-     * republishing or re-associating the uinput keyboard. The event is sent
-     * directly to Dextop's display instead of depending on global focus.
+     * Device profiles that set directDeckKeyboardToApp deliver deck keys to the
+     * composited shell's host display instead of the uinput keyboard. This is
+     * that profile's only route, not a fallback.
      */
-    private fun injectLaptopKeyboardFallback(
+    private fun injectDeckKeyDirectToApp(
+        shell: moe.n4tsu.dextop.plasma.CompositedWindowShell,
         keyCode: Int,
         action: Int,
         metaState: Int,
         repeatCount: Int,
     ): Boolean {
-        val displayId = targetDisplayId
+        val displayId = shell.hostKeyboardDisplayId()
         if (displayId < 0) return false
         val eventTime = SystemClock.uptimeMillis()
         val downTime = when (action) {
-            KeyEvent.ACTION_DOWN -> laptopFallbackKeyDownTimes.computeIfAbsent(keyCode) { eventTime }
-            KeyEvent.ACTION_UP -> laptopFallbackKeyDownTimes.remove(keyCode) ?: eventTime
+            KeyEvent.ACTION_DOWN -> directDeckKeyDownTimes.computeIfAbsent(keyCode) { eventTime }
+            KeyEvent.ACTION_UP -> directDeckKeyDownTimes.remove(keyCode) ?: eventTime
             else -> eventTime
         }
         val event = KeyEvent(
@@ -11489,15 +12037,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             0,
             InputDevice.SOURCE_KEYBOARD,
         )
-        val accepted = inputDispatcher.send(event, displayId)
-        if (!accepted) {
-            Log.e(
-                logTag,
-                "targeted laptop keyboard fallback rejected display=$displayId " +
-                        "keyCode=$keyCode action=$action repeat=$repeatCount"
-            )
-        }
-        return accepted
+        // WAIT_FOR_RESULT on the UI thread can wait for this service's own
+        // accessibility key callback. Keep DOWN/repeats/UP ordered off-thread.
+        return runCatching {
+            laptopKeyExecutor.execute {
+                if (!inputDispatcher.send(event, displayId, waitForResult = false)) {
+                    Log.e(logTag, "deck key submission failed display=$displayId action=$action")
+                }
+            }
+            true
+        }.getOrDefault(false)
     }
 
     /** Forwards physical-keyboard input while preserving modifiers and repeat state. */
@@ -11566,7 +12115,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }.onFailure { Log.e(logTag, "input injection failed", it) }
     }
 
-    private fun injectDirectTouch(source: MotionEvent, actionOverride: Int? = null) {
+    /**
+     * Injects [source] at its own position on the Dextop display. [preserveTool] keeps a
+     * stylus a stylus (pressure, tilt, palm rejection in drawing apps) instead of a finger.
+     */
+    private fun injectDirectTouch(
+        source: MotionEvent,
+        actionOverride: Int? = null,
+        preserveTool: Boolean = false,
+    ) {
         if (targetDisplayId < 0) return
         val view = surfaceView ?: return
         if (view.width <= 0 || view.height <= 0) return
@@ -11600,7 +12157,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val properties = Array(source.pointerCount) { index ->
                 MotionEvent.PointerProperties().apply {
                     source.getPointerProperties(index, this)
-                    toolType = MotionEvent.TOOL_TYPE_FINGER
+                    if (!preserveTool) toolType = MotionEvent.TOOL_TYPE_FINGER
                 }
             }
 
@@ -11642,7 +12199,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 source.yPrecision * scaleY,
                 0,
                 source.edgeFlags,
-                InputDevice.SOURCE_TOUCHSCREEN,
+                if (preserveTool) InputDevice.SOURCE_STYLUS or InputDevice.SOURCE_TOUCHSCREEN
+                else InputDevice.SOURCE_TOUCHSCREEN,
                 source.flags
             )
             if (hasMoveHistory) {
@@ -11661,7 +12219,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             try {
                 check(inputDispatcher.send(event, targetDisplayId)) {
-                    "InputManager rejected multi-touch event action=${event.actionMasked}"
+                    moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiInputManagerRejectedMultiTouchEventAction0"), event.actionMasked)
                 }
                 injectedDirectTouchActive = when (event.actionMasked) {
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> false
@@ -11754,6 +12312,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         maxPointers = 0
         longPressTriggered = false
         threeFingerEdgeSwipe = false
+        penDirectHeld = false
         edgeMenuTriggered = false
         edgeGesturePrimaryPointerId = MotionEvent.INVALID_POINTER_ID
         edgeGestureLeadX = 0f
@@ -11906,6 +12465,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val platform = VirtualDisplayPlatform.inspect()
             val service = privilegedAccess.service("display", VirtualDisplayPlatform.MANAGER_INTERFACE)
             phoneOwnedDisplay?.attachment?.release()
+            fitDirectSurface()
             val owned = platform.openOwned(
                 this,
                 service,
@@ -11922,7 +12482,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             )
             phoneOwnedDisplay = owned
             val display = getSystemService(DisplayManager::class.java).getDisplay(owned.displayId)
-                ?: error("The direct Dextop display ${owned.displayId} is unavailable")
+                ?: error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiTheDirectDextopDisplay0IsUnavailable"), owned.displayId))
             OperationLog.i(
                 this,
                 "DisplayBackend",
@@ -11941,6 +12501,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             completeStart(Result.failure(error))
             stop()
         }
+    }
+
+    /**
+     * The phone's Surface takes the desktop's size, and the compositor scales it to the screen.
+     * Display magnification renders the desktop below the phone's resolution (900x2000 on a
+     * 1440x3200 phone at 160 %); a Surface left at the screen's size showed it unscaled in the
+     * top left corner. The split phone region has its own Surface and is left alone.
+     */
+    private fun fitDirectSurface() {
+        if (phoneRegion != null || targetWidth <= 0 || targetHeight <= 0) return
+        val holder = surfaceView?.holder ?: return
+        holder.setFixedSize(targetWidth, targetHeight)
     }
 
     /**
@@ -11973,7 +12545,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     private fun createDirectAutoDisplay(decorations: Boolean) {
         val destination = autoDestinationSurface
-            ?: error("The Dextop Car Companion destination surface is unavailable")
+            ?: error(moe.n4tsu.dextop.localText("uiTheDextopCarCompanionDestinationSurfaceIsUnavailable"))
         val platform = VirtualDisplayPlatform.inspect()
         val service = privilegedAccess.service(
             "display",
@@ -11987,12 +12559,13 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         // Samsung, HyperOS's desktop on Xiaomi), which shows in the car whenever Dextop Auto is
         // not drawn over it. The display stays public and trusted so Dextop's windows can use it.
         val displayDecorations = decorations && !dextopAutoSelected
+        val (outputWidth, outputHeight) = autoDestinationSize()
         val owned = platform.openOwned(
             this,
             service,
             destination,
-            targetWidth,
-            targetHeight,
+            outputWidth,
+            outputHeight,
             density,
             displayDecorations,
             configureBeforePublish = { displayId ->
@@ -12001,6 +12574,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 }
             },
             publicDisplay = dextopAutoSelected,
+            // Android Auto runs with the phone locked; so does what Dextop shows in the car.
+            alwaysUnlocked = true,
+            virtualDevice = AutoVirtualDevice.open(privilegedAccess),
         )
         autoOwnedDisplay = owned
         targetDisplayId = owned.displayId
@@ -12009,6 +12585,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         // An Android Auto session never disables navigation or gestures: the phone stays
         // fully usable, and the car display has no phone navigation to suppress.
         clearInheritedDisplayOverrides(targetDisplayId)
+        applyAutoLogicalSize()
         configureDisplay(skipWindowing = forceFreeformSession || dextopAutoSelected)
         if (!dextopAutoSelected) startAutoOverlapCorrection()
         if (dextopAutoSelected) {
@@ -12030,7 +12607,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 createDirectAutoDisplay(true)
                 return
             }
-            error("The desktop HOME activity could not be launched")
+            error(moe.n4tsu.dextop.localText("uiTheDesktopHOMEActivityCouldNotBeLaunched"))
         }
         if (showSystemDecorations && desktopEnvironment.platformManaged && !forceFreeformSession) {
             listOf(250L, 700L, 1_500L).forEach { delay ->
@@ -12065,16 +12642,30 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         )
     }
 
+    private fun autoDestinationSize(): Pair<Int, Int> =
+        CardexRelayService.activeDestinationSize() ?: (targetWidth to targetHeight)
+
+    /** Keep the car's physical buffer fixed; WMS fits the scaled desktop into it. */
+    private fun applyAutoLogicalSize() {
+        val service = systemService("window", "android.view.IWindowManager")
+        val type = Class.forName("android.view.IWindowManager")
+        type.getMethod("setForcedDisplaySize", Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(service, targetDisplayId, targetWidth, targetHeight)
+    }
+
     private fun replaceAutoDestinationSurface(nextSurface: Surface?) {
         if (!autoOnlySession || nextSurface == null || !nextSurface.isValid) return
         autoDestinationSurface = nextSurface
+        val (outputWidth, outputHeight) = autoDestinationSize()
         val updated = autoOwnedDisplay?.resize(
             nextSurface,
-            targetWidth,
-            targetHeight,
+            outputWidth,
+            outputHeight,
             density,
         ) == true
-        check(updated) { "Unable to move the Android Auto desktop to the new host surface" }
+        check(updated) { moe.n4tsu.dextop.localText("uiUnableToMoveTheAndroidAutoDesktopToTheNewHostSurface") }
+        applyAutoLogicalSize()
         OperationLog.i(
             this,
             "CarCompanion",
@@ -12126,7 +12717,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 return
             }
             val error = IllegalStateException(
-                "Overlay display cleanup timed out; refusing to create a duplicate display " +
+                moe.n4tsu.dextop.localText("uiOverlayDisplayCleanupTimedOutRefusingToCreateADuplicateDisplay") +
                         "ids=${remaining.sorted()} knownBeforeClear=${staleOverlays.sorted()}"
             )
             displayCreationInProgress = false
@@ -12168,7 +12759,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 waitForOverlay(existing, width, height, attempt + 1)
             }
             else {
-                val error = IllegalStateException("Overlay display creation timed out")
+                val error = IllegalStateException(moe.n4tsu.dextop.localText("uiOverlayDisplayCreationTimedOut"))
                 displayCreationInProgress = false
                 completeStart(Result.failure(error))
                 Log.e(logTag, "overlay display creation timed out", error)
@@ -12283,7 +12874,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 if (retryHomeLaunchWithSystemDecorations(width, height)) {
                     return@runCatching
                 }
-                error("The desktop HOME activity could not be launched")
+                error(moe.n4tsu.dextop.localText("uiTheDesktopHOMEActivityCouldNotBeLaunched"))
             }
             // Some Samsung builds require the display to advertise system
             // decorations while HOME is launched, then create both their DeX
@@ -12319,6 +12910,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // desktop display. Move the phone control activity back explicitly
             // before a separate DesktopActivity can be launched there.
             if (!autoOnlySession) root?.postDelayed({ ensurePhoneControlOnDefaultDisplay() }, 500)
+            if (!autoOnlySession) {
+                externalAutoAttemptedFor = -1
+                root?.postDelayed({ restoreExternalDisplayMode("session_started") }, if (externalStartPending) 150L else 1_500L)
+            }
             completeStart(
                 Result.success(
                     mapOf(
@@ -12539,7 +13134,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 return true
             }
             val failure = IllegalStateException(
-                "Privileged HOME launch failed: ${result.error.ifBlank { result.output }}",
+                moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiPrivilegedHOMELaunchFailed0"), result.error.ifBlank { result.output }),
                 direct.exceptionOrNull(),
             )
             OperationLog.e(this, "DesktopHome", "HOME launch failed display=$targetDisplayId", failure)
@@ -12724,7 +13319,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 // Extended: the display renders off screen and the phone mirrors its part,
                 // as the external screen does.
                 check(owned.resize(directDisplaySurface(), targetWidth, targetHeight, density)) {
-                    "Unable to move the direct Dextop display off screen"
+                    moe.n4tsu.dextop.localText("uiUnableToMoveTheDirectDextopDisplayOffScreen")
                 }
                 OperationLog.i(this, "DisplayBackend", "direct Plasma display off screen for extended desktop " +
                     "desktop=${targetWidth}x$targetHeight phone=$phoneRegion")
@@ -12734,7 +13329,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val surface = host.holder.surface
             check(surface.isValid) { NativeStrings.text("nativeMirrorSurfaceUnavailable") }
             check(owned.resize(surface, targetWidth, targetHeight, density)) {
-                "Unable to bind the direct Dextop display to the host Surface"
+                moe.n4tsu.dextop.localText("uiUnableToBindTheDirectDextopDisplayToTheHostSurface")
             }
             mirrorHostWidth = hostWidth
             mirrorHostHeight = hostHeight
@@ -12847,6 +13442,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun shouldFollowHostDisplay(): Boolean {
         // The car display has its own size; folding or rotating the phone must not resize it.
         if (autoOnlySession) return false
+        // Nor does the external screen while it alone shows the desktop.
+        if (externalOutput?.mode == "external") return false
         val preferences = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
         val selectedDeviceResolution =
             preferences.getString("flutter.selected_resolution_id", "device") == "device"
@@ -13013,16 +13610,31 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         targetWidth = next.width
         targetHeight = next.height
         density = next.density
+        if (densityChanged && plasmaShell is moe.n4tsu.dextop.plasma.CompositedWindowShell) {
+            // Plasma and its application displays keep the density they were started with
+            // (the external screen alone would show the desktop at the phone's scale): start it
+            // again at the new one; its windows are handed back to the display and adopted.
+            root?.post {
+                if (!active || plasmaShell == null) return@post
+                stopPlasmaShell(restoreWindows = true)
+                applyWindowManagerSelection("desktop density changed")
+                if (externalOutput?.mode == "extend") applyDesktopOutputs()
+            }
+        }
         attachExternalMirror()
         if (sizeChanged) {
             synchronizeDesktopWallpaperDimensions(targetWidth, targetHeight, reason)
             plasmaShell?.onDisplayResized(targetWidth, targetHeight)
         }
         phoneOwnedDisplay?.takeIf { sizeChanged || densityChanged }?.let { owned ->
+            fitDirectSurface()
             val surface = if (phoneRegion != null) directDisplaySurface()
                 else surfaceView?.holder?.surface?.takeIf { it.isValid }
-            val updated = surface != null && owned.resize(surface, targetWidth, targetHeight, density)
-            check(updated) { "Unable to resize the direct Dextop display" }
+            // A host Surface still being created (the external screen's window just added, or
+            // the phone's coming back) binds at the new size when it arrives (attachMirror);
+            // the forced size below must still change now.
+            val updated = surface == null || owned.resize(surface, targetWidth, targetHeight, density)
+            check(updated) { moe.n4tsu.dextop.localText("uiUnableToResizeTheDirectDextopDisplay") }
             OperationLog.i(
                 this,
                 "DisplayBackend",
@@ -13042,8 +13654,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
         if (autoOnlySession && sizeChanged) {
             val destination = autoDestinationSurface
+            val (outputWidth, outputHeight) = autoDestinationSize()
             val updated = destination?.takeIf { it.isValid }?.let {
-                autoOwnedDisplay?.resize(it, targetWidth, targetHeight, density)
+                autoOwnedDisplay?.resize(it, outputWidth, outputHeight, density)
             } == true
             OperationLog.i(
                 this,
@@ -13051,12 +13664,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 "Auto-owned display buffer resize applied=$updated desktop=${targetWidth}x${targetHeight}/$density"
             )
             if (!updated) {
-                throw IllegalStateException("Unable to resize the Android Auto desktop buffer")
+                throw IllegalStateException(moe.n4tsu.dextop.localText("uiUnableToResizeTheAndroidAutoDesktopBuffer"))
             }
-            // Owned displays change their physical mode in place. A forced
-            // WMS size can otherwise leave the viewport at the old scale.
-            type.getMethod("clearForcedDisplaySize", Int::class.javaPrimitiveType)
-                .invoke(service, targetDisplayId)
+            applyAutoLogicalSize()
         }
         if (sizeChanged) {
             // A live size change can cross the natural-orientation boundary.
@@ -13067,7 +13677,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // Headless Car Companion sessions have no phone-side host. Their
             // logical desktop may resize for the connected car display, but
             // that must never rotate or otherwise alter the phone UI.
-            if (!autoOnlySession) {
+            if (!autoOnlySession && externalPhoneRole != "phone") {
                 applyHostDisplayOrientation(requestedPortrait)
                 forcePhoneRotation(requestedPortrait)
             }
@@ -13461,7 +14071,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 } ?: type.methods.firstOrNull {
                     it.name == "disableForUser" && it.parameterTypes.size == 4
                 }
-            } ?: error("No compatible StatusBar disable operation for $target")
+            } ?: error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiNoCompatibleStatusBarDisableOperationFor0"), target))
             val integerCount = method.parameterTypes.count { it == Int::class.javaPrimitiveType }
             var integerIndex = 0
             val args: Array<Any?> = method.parameterTypes.map { parameter ->
@@ -13567,7 +14177,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             .onFailure { Log.e(logTag, "physical input restoration failed", it) }
         restoreDextopSwipeIme()
 
+        stopSystemFreeform()
         stopPlasmaShell(restoreWindows = false)
+        // After the shell: its application displays belong to the virtual device too.
+        AutoVirtualDevice.close()
 
         // Tear down the host first.  In particular, remove the SurfaceView's
         // callback before releasing the mirror layer; clearing the overlay
@@ -13700,7 +14313,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         finishCarPan()
         autoOnlySession = false
         AutoSplitPlacement.clear()
-        completeStart(Result.failure(IllegalStateException("Dextop was stopped before startup completed")))
+        completeStart(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopWasStoppedBeforeStartupCompleted"))))
         Log.i(logTag, "stopped; cleanup ready for a new session")
     }
 
@@ -13721,7 +14334,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                     remaining.joinToString(":")
                 )
-            ) { "Unable to detach the Dextop accessibility service" }
+            ) { moe.n4tsu.dextop.localText("uiUnableToDetachTheDextopAccessibilityService") }
             if (remaining.isEmpty()) {
                 Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
             }
@@ -13753,6 +14366,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             externalBackend.releaseLayer()
             runCatching { output.windowManager.removeView(output.frame) }
         }
+        // The next session's window is new; a role left from this one would skip shrinking it.
+        externalPhoneRole = null
+        externalInputDeck = false
         cursorView?.let { runCatching { windowManager?.removeView(it) } }
         root?.let { runCatching { windowManager?.removeView(it) } }
         root = null
@@ -13762,6 +14378,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         cursorView = null
         menu = null
         menuScrim = null
+        if (floatingMenuShown) floatingMenuButton?.let { runCatching { windowManager?.removeViewImmediate(it) } }
+        floatingMenuShown = false
+        floatingMenuButton = null
         performanceHud = null
         laptopDeck = null
         laptopDeckContent = null
@@ -13771,3 +14390,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
 }
+
+/** The floating menu button is on by default except on Galaxy, Pixel and Xperia phones. */
+internal fun floatingMenuButtonDefault(): Boolean =
+    android.os.Build.MANUFACTURER.lowercase() !in setOf("samsung", "google", "sony")

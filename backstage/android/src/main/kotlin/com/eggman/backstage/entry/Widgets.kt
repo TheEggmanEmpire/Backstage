@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,8 +33,10 @@ import com.eggman.backstage.automation.QuickActionStore
 import com.eggman.backstage.overlay.BubbleService
 import com.eggman.backstage.overlay.Overlay
 import com.eggman.backstage.ui.AgentScreenActivity
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.settings.SettingsStores
 import com.eggman.backstage.ui.theme.BackstageTheme
+import com.eggman.backstage.ui.theme.MatchSystemBars
 
 /** Shared RemoteViews helpers for the three home-screen widgets (no Glance dependency). */
 object Widgets {
@@ -131,10 +132,11 @@ class QuickActionWidgetConfigActivity : ComponentActivity() {
         val actions = QuickActionStore.get(this).list()
         setContent {
             BackstageTheme {
+                MatchSystemBars()
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Choose a quick action", style = MaterialTheme.typography.titleLarge)
+                        Text("Choose a quick action", style = MaterialTheme.typography.headlineMedium)
                         if (actions.isEmpty()) {
                             Text("You have no quick actions yet. Create them in Backstage → Automate.")
                             TextButton(onClick = {
@@ -144,7 +146,7 @@ class QuickActionWidgetConfigActivity : ComponentActivity() {
                             }) { Text("Open Backstage") }
                         }
                         actions.forEach { a ->
-                            Card(onClick = {
+                            BackstageCard(onClick = {
                                 getSharedPreferences(Widgets.PREFS, MODE_PRIVATE).edit().putString("w$widgetId", a.id).apply()
                                 AppWidgetManager.getInstance(this@QuickActionWidgetConfigActivity)
                                     .updateAppWidget(widgetId, Widgets.quickViews(this@QuickActionWidgetConfigActivity, widgetId))

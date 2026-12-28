@@ -87,9 +87,10 @@ internal class AutoColors(palette: PlasmaPalette) {
     val raised = if (dark) 0xFF2A2F35.toInt() else 0xFFDDE1E6.toInt()
     val text = if (dark) 0xFFF4F5F6.toInt() else 0xFF14171A.toInt()
     val secondary = if (dark) 0xFF98A1AB.toInt() else 0xFF5B6570.toInt()
-    val accent = palette.accent
-    val onAccent = 0xFFFFFFFF.toInt()
-    val accentSoft = (palette.accent and 0x00FFFFFF) or 0x40000000
+    /** A quiet, colourless accent: nothing on the car screen should pull the driver's eye. */
+    val accent = if (dark) 0xFFD3D7DC.toInt() else 0xFF30363D.toInt()
+    val onAccent = if (dark) 0xFF14171A.toInt() else 0xFFFFFFFF.toInt()
+    val accentSoft = (accent and 0x00FFFFFF) or 0x33000000
     val pressed = if (dark) 0x33FFFFFF else 0x22000000
     val separator = if (dark) 0x1FFFFFFF else 0x1A000000
     val scrim = 0xA0000000.toInt()
@@ -107,7 +108,7 @@ internal class AutoColors(palette: PlasmaPalette) {
 @SuppressLint("ViewConstructor")
 internal class DextopAutoView(context: Context, private val host: AutoUiHost) : FrameLayout(context) {
     private companion object {
-        const val RAIL = 68
+        const val RAIL = 56
         const val TOUCH = 52
         const val MIN_TOUCH = 48
         const val STATUS = 64
@@ -117,6 +118,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         const val DIVIDER_GRAB = 6
         const val RESIZE_SETTLE_MS = 350L
         const val CORNER = 14
+        const val PHONE_TASKS_POLL_MS = 2000L
         const val TRANSITION_MS = 220L
         /** Rail widths offered in the settings, in units. */
         val RAIL_WIDTHS = listOf(56, 68, 84)
@@ -136,6 +138,12 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val SPRING = OvershootInterpolator(1.6f)
         const val STAGGER_MS = 18L
         const val STAGGER_MAX = 24
+        const val RECENT_APPS = 24
+        const val MEDIA_PAD = 14
+        /** Heights of the tall media card besides its artwork: top padding, the three lines, transport, volume, bottom. */
+        val MEDIA_REST = listOf(MEDIA_PAD, 72, 56, 44, 8)
+        val MAPS_APPS = listOf("com.google.android.apps.maps", "com.waze", "jp.co.yahoo.android.apps.navi")
+        val MUSIC_APPS = listOf("com.google.android.apps.youtube.music", "com.spotify.music", "com.amazon.mp3")
         /** Tag of a chrome part fading out; see [appear]. */
         val HIDING = Any()
     }
@@ -154,7 +162,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     private var colors = AutoColors(host.autoPalette)
     private var colorSource: PlasmaPalette? = null
     private val japanese get() = resources.configuration.locales[0].language == "ja"
-    private fun tr(ja: String, en: String) = moe.n4tsu.dextop.InlineStrings.pick(resources.configuration.locales[0], ja, en)
+    private fun tr(key: String) = moe.n4tsu.dextop.InlineStrings.pick(resources.configuration.locales[0], key)
 
     private val unit: Float get() {
         val area = viewport()
@@ -181,7 +189,6 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     val pageDiagnostic get() = if (page == null) "none" else pageKind
     private var pageKind = "home"
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        tutorial?.observe(event)
         val handled = super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN || event.actionMasked == MotionEvent.ACTION_UP ||
             event.actionMasked == MotionEvent.ACTION_CANCEL) {
@@ -193,7 +200,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     private var filter = "all"
     private var fullscreen = prefs.getBoolean("fullscreen", false)
     private val immersive get() = fullscreen && host.workspace.primary != null
-    private val restore = Tap(tr("全画面表示を終了", "Exit full screen"), shape = 0, iconPx = 0, action = { setFullscreen(false) })
+    private val restore = Tap(tr("uiExitFullScreen"), shape = 0, iconPx = 0, action = { setFullscreen(false) })
     private var railSignature = ""
     private var lastTaskSignature = ""
     private var mode = ""
@@ -207,6 +214,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     private var playButton: Tap? = null
     private var volumeBar: LevelBar? = null
     private var mediaArt: android.widget.ImageView? = null
+    private var mediaWash: android.widget.ImageView? = null
     private var artwork: android.graphics.Bitmap? = null
 
     private val notificationsChanged = {
@@ -277,7 +285,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     fun cornerRadius(): Float = if (appGaps) dpf(CORNER.toFloat()) else 0f
     private val railWidth get() = prefs.getInt("rail_width", RAIL).takeIf { it in RAIL_WIDTHS } ?: RAIL
     /** Space around the application panes and at the screen edges; the divider between panes always stays. */
-    private val appGaps get() = prefs.getBoolean("app_gaps", true)
+    private val appGaps get() = prefs.getBoolean("app_gaps", false)
 
     /** Centre of the open page, or of the focused application pane. */
     fun gestureAnchor(): android.graphics.PointF {
@@ -304,10 +312,10 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     }
 
     private fun paneName(index: Int, landscape: Boolean) = when {
-        landscape && index == 0 -> tr("左", "left")
-        landscape -> tr("右", "right")
-        index == 0 -> tr("上", "top")
-        else -> tr("下", "bottom")
+        landscape && index == 0 -> tr("uiLeftab86e757")
+        landscape -> tr("uiRight0a3e1aa7")
+        index == 0 -> tr("uiTop")
+        else -> tr("uiBottom")
     }
     // endregion
 
@@ -495,7 +503,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 isClickable = false
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
-            box.addView(label(task?.label ?: tr("アプリを選ぶ", "Choose an app"), 14f, bold = true).apply {
+            box.addView(label(task?.label ?: tr("uiChooseAnApp"), 14f, bold = true).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
             val percent = previewPercent[index]
@@ -580,12 +588,12 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val pageOpen = page != null
 
         status.setOnClickListener { showPage("settings") }
-        status.contentDescription = tray?.let(::statusDescription) ?: tr("時刻と状態。押すと設定", "Time and status. Opens settings")
+        status.contentDescription = tray?.let(::statusDescription) ?: tr("uiTimeAndStatusOpensSettings")
         (status.parent as? LinearLayout)?.removeView(status)
         add(status, if (g.landscape) dp(STATUS) else dp(STATUS + 16))
         tutorialTargets["status"] = status
 
-        add(railTap(Glyph.HOME, tr("ホーム。もう一度押すとアプリ一覧", "Home. Press again for all apps"),
+        add(railTap(Glyph.HOME, tr("uiHomePressAgainForAllApps"),
             selected = pageOpen && (pageKind == "home" || pageKind == "apps"), key = "home") {
             if (page != null && pageKind == "home") showPage("apps") else showPage("home")
         }.also { tutorialTargets["home"] = it })
@@ -611,7 +619,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             }
         }
         if (tasks.size > chosen.size && slots > 0) {
-            add(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("ほかの使用中アプリ {0}件", "{0} more running apps"), tasks.size - chosen.size),
+            add(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("ui0MoreRunningApps"), tasks.size - chosen.size),
                 shape = dp(44), iconPx = dp(18), circle = false, action = { showPage("tasks") }).apply {
                 text = "+${tasks.size - chosen.size}"
                 tint = colors.secondary
@@ -620,10 +628,10 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         }
         add(View(context), 0, 1f)
 
-        add(railTap(Glyph.TILE, tr("画面: 1画面・2画面、拡大率、全画面表示、すべて閉じる", "Screen: split, zoom, full screen and close all"),
+        add(railTap(Glyph.TILE, tr("uiScreenSplitZoomFullScreenAndCloseAll"),
             selected = ws.split || (page != null && pageKind == "display"), key = "display") { showPage("display") }
             .also { tutorialTargets["display"] = it })
-        add(railTap(Glyph.BACK, tr("戻る", "Back")) {
+        add(railTap(Glyph.BACK, tr("uiBack")) {
             if (page != null && host.workspace.primary != null) hidePage() else host.autoBack()
         }.also { tutorialTargets["back"] = it })
         railSelectedBefore = railSelectedNow.toSet()
@@ -652,8 +660,8 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val other = if (ws.split && ws.secondary == task.id) 0 else 1
         var tap: Tap? = null
         return Tap(
-            if (visible && !pageOpen) moe.n4tsu.dextop.InlineStrings.format(tr("{0}。表示中。押すとメニュー", "{0}. On screen. Opens its menu"), task.label)
-            else moe.n4tsu.dextop.InlineStrings.format(tr("{0}。長押しでもう一方の画面に表示", "{0}. Long press to show on the other side"), task.label),
+            if (visible && !pageOpen) moe.n4tsu.dextop.InlineStrings.format(tr("ui0OnScreenOpensItsMenu"), task.label)
+            else moe.n4tsu.dextop.InlineStrings.format(tr("ui0LongPressToShowOnTheOtherSide"), task.label),
             shape = dp(44), iconPx = dp(30), circle = false,
             action = {
                 val anchor = tap
@@ -678,6 +686,38 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         }
     }
 
+    /** Apps open on the phone, kept current while the page is shown. */
+    private fun watchPhoneTasks(phone: LinearLayout, area: Rect, pane: Int?) {
+        var shown: String? = null
+        fun load() {
+            if (!phone.isAttachedToWindow && shown != null) return
+            host.autoLoad(phone, { host.autoPhoneTasks() }) { tasks ->
+                phone.postDelayed(::load, PHONE_TASKS_POLL_MS)
+                val signature = tasks.joinToString { "${it.taskId}:${it.label}" }
+                if (signature == shown) return@autoLoad
+                shown = signature
+                phone.removeAllViews()
+                val known = host.applications().associateBy { it.packageName }
+                val row = LinearLayout(context)
+                val count = ((area.width() - dp(8)) / dp(88)).coerceIn(2, 9)
+                for (task in tasks.take(count)) {
+                    val app = known[task.packageName] ?: continue
+                    row.addView(appCell(app.copy(label = task.label?.takeIf { it.isNotBlank() } ?: app.label), iconSize = 42, textSize = 12f) {
+                        host.autoAdoptPhoneTask(task, pane)
+                        hidePage()
+                    }, LinearLayout.LayoutParams(0, dp(92), 1f))
+                }
+                if (row.childCount == 0) return@autoLoad
+                repeat(count - row.childCount) { row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
+                phone.addView(label(tr("uiRunningOnThePhone"), 13f, colors.secondary, bold = true).apply {
+                    setPadding(dp(6), dp(8), 0, dp(2))
+                })
+                phone.addView(row, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        load()
+    }
+
     private fun buildEmptyPane(g: Geometry) {
         emptyPane.removeAllViews()
         emptyPane.background = card(colors.card, 12)
@@ -685,17 +725,17 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        box.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("{0}の画面にアプリを表示", "Choose an app for the {0} side"), paneName(1, g.landscape)),
+        box.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("uiChooseAnAppForThe0Side"), paneName(1, g.landscape)),
             shape = dp(56), iconPx = dp(28), action = { showPage("apps", 1) }).apply {
             glyph = Glyph.PLUS
             fill = colors.accent
             tint = colors.onAccent
         }, LinearLayout.LayoutParams(dp(64), dp(64)))
-        box.addView(label(tr("アプリを選ぶ", "Choose an app"), 14f, colors.secondary).apply {
+        box.addView(label(tr("uiChooseAnApp"), 14f, colors.secondary).apply {
             gravity = Gravity.CENTER
         }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(6) })
         emptyPane.addView(box, LayoutParams(-1, -1))
-        pressable(emptyPane, tr("アプリを選ぶ", "Choose an app"), 12) { showPage("apps", 1) }
+        pressable(emptyPane, tr("uiChooseAnApp"), 12) { showPage("apps", 1) }
     }
 
     fun updateStatus(mode: String, media: PlasmaSystemControls.MediaInfo?, artwork: android.graphics.Bitmap? = null) {
@@ -718,17 +758,17 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
 
     private fun statusDescription(t: TrayState): String {
         val battery = percentText(t.battery) + when {
-            t.charging -> tr("、充電中", ", charging")
-            t.batterySaver -> tr("、省電力", ", battery saver")
+            t.charging -> tr("uiCharging")
+            t.batterySaver -> tr("uiBatterySaver795d0e7b")
             else -> ""
         }
         val network = when {
             t.wifiConnected -> "Wi-Fi"
             t.networkGlyph == Glyph.ETHERNET -> "Ethernet"
-            t.cellularVisible && !t.cellularNoService && t.networkConnected -> t.cellularType ?: tr("モバイル", "Mobile")
-            else -> tr("未接続", "Offline")
+            t.cellularVisible && !t.cellularNoService && t.networkConnected -> t.cellularType ?: tr("uiMobile")
+            else -> tr("uiOffline4f55ab8d")
         }
-        return moe.n4tsu.dextop.InlineStrings.format(tr("電池 {0}、{1}。押すと設定", "Battery {0}, {1}. Opens settings"), battery, network)
+        return moe.n4tsu.dextop.InlineStrings.format(tr("uiBattery01OpensSettings"), battery, network)
     }
 
     fun updateTasks() {
@@ -780,11 +820,11 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         return Rect(left, top, left + view.width, top + view.height)
     }
 
-    /** The landing tutorial over the real interface, until Start or Skip. */
+    /** The tutorial beside the bar, until Start or Skip. */
     fun showTutorial() {
         if (tutorial != null) return
         dismissBubble()
-        val view = AutoTutorial(context, colors, unit, japanese, !mode.equals("parking", ignoreCase = true),
+        val view = AutoTutorial(context, colors, unit, !mode.equals("parking", ignoreCase = true),
             target = ::tutorialTarget,
             show = { kind -> if (kind == "home") showHome() else showPage(kind) }) {
             prefs.edit().putBoolean(tutorialKey(), true).apply()
@@ -850,6 +890,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         mediaArtist = null
         mediaSource = null
         mediaArt = null
+        mediaWash = null
         playButton = null
         volumeBar = null
     }
@@ -950,105 +991,208 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         trailing?.let { addView(it, LinearLayout.LayoutParams(-2, dp(MIN_TOUCH))) }
     }
 
+    /**
+     * Home: the applications as large icons, and what is playing beside them. Favourites come
+     * first, then the applications used here lately.
+     */
     private fun homePage(area: Rect): View {
         val gap = dp(GAP)
-        val wide = area.width() >= area.height() * 1.3f
+        val width = area.width() - dp(INSET) * 2
+        val height = area.height() - dp(INSET) * 2
+        val wide = width >= height * 1.3f
         val body = LinearLayout(context).apply {
             orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
         }
-        val side = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val sideWidth = if (wide) ((area.width() - gap) / 2.1f).roundToInt() else area.width()
-
-        val shortcuts = LinearLayout(context)
-        val maps = resolveMaps()
-        val music = resolveMusic()
-        fun shortcut(title: String, app: PlasmaApp?, glyph: Glyph, filter: String, index: Int) {
-            val tile = tile(title, app?.label ?: tr("アプリを選ぶ", "Choose an app"),
-                app?.icon?.let(::copyIcon), glyph,
-                action = { if (app != null) open(app.packageName, null) else showApps(filter) },
-                long = { showApps(filter) })
-            shortcuts.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) leftMargin = gap })
-        }
-        shortcut(tr("地図", "Maps"), maps, Glyph.NETWORK, "maps", 0)
-        shortcut(tr("音楽", "Music"), music, Glyph.MUSIC, "audio", 1)
-        shortcuts.addView(tile(tr("アプリ", "Apps"), tr("すべて表示", "Show all"), null, Glyph.APPS,
-            action = { showApps("all") }), LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = gap })
-
-        val favorites = favoritesCard(sideWidth)
         if (wide) {
-            side.addView(shortcuts, LinearLayout.LayoutParams(-1, 0, 1f))
-            side.addView(favorites, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = gap })
-            body.addView(mediaCard(), LinearLayout.LayoutParams(0, -1, 1.1f))
-            body.addView(side, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = gap })
-            return pageFrame(body, scroll = false)
+            // As wide as the square artwork that fits its height, so nothing is left over beside it.
+            val mediaWidth = (height - MEDIA_REST.sumOf { dp(it) } + dp(MEDIA_PAD) * 2)
+                .coerceIn(dp(200), (width * .45f).roundToInt().coerceAtLeast(dp(200))).coerceAtMost(width / 2)
+            body.addView(launcher(width - mediaWidth - gap, height), LinearLayout.LayoutParams(0, -1, 1f))
+            body.addView(mediaCard(mediaWidth, height), LinearLayout.LayoutParams(mediaWidth, -1).apply { leftMargin = gap })
+        } else {
+            val mediaHeight = dp(148).coerceAtMost(height / 2)
+            body.addView(mediaCard(width, mediaHeight), LinearLayout.LayoutParams(-1, mediaHeight))
+            body.addView(launcher(width, height - mediaHeight - gap), LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = gap })
         }
-        side.addView(shortcuts, LinearLayout.LayoutParams(-1, dp(92)))
-        side.addView(favorites, LinearLayout.LayoutParams(-1, dp(112)).apply { topMargin = gap })
-        body.addView(mediaCard(), LinearLayout.LayoutParams(-1, dp(220)))
-        body.addView(side, LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
-        return pageFrame(body, scroll = true)
+        return pageFrame(body, scroll = false)
     }
 
-    private fun mediaCard(): View {
-        // The artwork fills the card faintly behind the controls; the card's rounded outline clips it.
+    /** Today's date above a grid of applications that fills the space it is given; the last cell opens all of them. */
+    private fun launcher(width: Int, height: Int): View {
+        val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val locale = resources.configuration.locales[0]
+        val date = java.text.SimpleDateFormat(
+            android.text.format.DateFormat.getBestDateTimePattern(locale, "MMMdEEEE"), locale).format(java.util.Date())
+        val head = dp(MIN_TOUCH)
+        box.addView(header(date, textButton(tr("uiEdit")) { showPage("favorites") }).apply { setPadding(dp(10), 0, 0, 0) },
+            LinearLayout.LayoutParams(-1, head))
+        val gridHeight = (height - head).coerceAtLeast(1)
+        val apps = homeApps((width / dp(104)).coerceIn(3, 8) * (gridHeight / dp(108)).coerceIn(1, 5) - 1)
+        // Only as many rows and columns as the applications need, so a few of them get large cells.
+        val cells = apps.size + 1
+        val rows = ((cells + (width / dp(104)).coerceIn(3, 8) - 1) / (width / dp(104)).coerceIn(3, 8)).coerceAtLeast(1)
+        val columns = ((cells + rows - 1) / rows).coerceAtLeast(minOf(3, cells))
+        val cellHeight = (gridHeight / rows).coerceAtMost(dp(176))
+        // The icon takes most of its cell, leaving room for the name under it.
+        val icon = (minOf(width / columns - dp(28), cellHeight - dp(40)) / unit).roundToInt().coerceIn(34, 88)
+        val grid = GridLayout(context).apply { columnCount = columns }
+        fun add(cell: View) = grid.addView(cell, GridLayout.LayoutParams().apply {
+            this.width = 0
+            this.height = cellHeight
+            columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+        })
+        for (app in apps) add(appCell(app, iconSize = icon, textSize = 13f) { open(app.packageName, null) })
+        add(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(2), dp(4), dp(2), dp(4))
+            addView(Tap(tr("uiAllApps"), shape = dp(icon), iconPx = dp(icon / 2), circle = false, action = {}).apply {
+                glyph = Glyph.APPS
+                fill = colors.raised
+                isClickable = false
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(icon + 20), dp(icon)))
+            addView(label(tr("uiAllApps"), 13f, colors.secondary).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+            pressable(this, tr("uiAllApps"), 14) { showApps("all") }
+        })
+        // The grid sits in the middle of the space under the date.
+        box.addView(FrameLayout(context).apply { addView(grid, LayoutParams(-1, -2, Gravity.CENTER_VERTICAL)) },
+            LinearLayout.LayoutParams(-1, 0, 1f))
+        return box
+    }
+
+    /**
+     * Applications for the home grid: favourites, then the ones opened here lately and one maps
+     * and one music application. Both parts are in name order so places stay where they were.
+     */
+    private fun homeApps(count: Int): List<PlasmaApp> {
+        val apps = host.applications().sortedBy { it.label.lowercase() }
+        val favorites = favorites()
+        val pinned = apps.filter { it.packageName in favorites }.take(count)
+        val rest = LinkedHashMap<String, PlasmaApp>()
+        fun take(app: PlasmaApp?) {
+            if (app != null && app.packageName !in favorites && pinned.size + rest.size < count) rest.putIfAbsent(app.packageName, app)
+        }
+        val known = apps.associateBy { it.packageName }
+        recent().forEach { take(known[it]) }
+        take(resolve(apps.filter(::isMaps), MAPS_APPS))
+        take(resolve(apps.filter(::isMusic), MUSIC_APPS))
+        return pinned + rest.values.sortedBy { it.label.lowercase() }
+    }
+
+    /** What is playing with its artwork, transport and volume; tall beside the grid, flat above it. */
+    private fun mediaCard(width: Int, height: Int): View {
+        val tall = height >= dp(250)
+        val pad = dp(MEDIA_PAD)
         val frame = FrameLayout(context).apply {
             background = card(colors.card, CORNER)
             clipToOutline = true
         }
+        // The artwork also tints the whole card faintly; the card's rounded outline clips it.
+        val wash = android.widget.ImageView(context).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            alpha = 0f
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        frame.addView(wash, LayoutParams(-1, -1))
+        val source = label("", 12f, colors.secondary)
+        val title = label("", if (tall) 19f else 17f, bold = true)
+        val artist = label("", 13f, colors.secondary)
+        val transport = dp(56)
+        val volumeRow = dp(44)
+        val artSize = if (tall) minOf(width - pad * 2, height - MEDIA_REST.sumOf { dp(it) }) else height - pad * 2
         val art = android.widget.ImageView(context).apply {
             scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             alpha = 0f
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        frame.addView(art, LayoutParams(-1, -1))
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(12), dp(8))
+        val cover = FrameLayout(context).apply {
+            background = card(colors.raised, 12)
+            clipToOutline = true
+            addView(Tap("", shape = 0, iconPx = (artSize * .36f).roundToInt(), action = {}).apply {
+                glyph = Glyph.MUSIC
+                tint = colors.secondary
+                isClickable = false
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LayoutParams(-1, -1))
+            addView(art, LayoutParams(-1, -1))
         }
-        frame.addView(box, LayoutParams(-1, -1))
-        val source = label("", 12f, colors.secondary)
-        val title = label("", 20f, bold = true, lines = 2)
-        val artist = label("", 14f, colors.secondary)
-        val info = LinearLayout(context).apply {
+        val showCover = artSize >= dp(64)
+        val texts = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(source, LinearLayout.LayoutParams(-1, -2))
-            addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(title, LinearLayout.LayoutParams(-1, -2))
-            addView(artist, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-            addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(title, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            addView(artist, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
         }
-        pressable(info, tr("再生中のアプリを開く", "Open the playing app"), 12) {
-            val target = media?.packageName ?: resolveMusic()?.packageName
-            if (target != null) open(target, null) else showApps("audio")
-        }
-        box.addView(info, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         fun control(glyph: Glyph, description: String, key: Int, primary: Boolean = false): Tap =
-            Tap(description, shape = dp(if (primary) 56 else 48), iconPx = dp(if (primary) 30 else 28),
+            Tap(description, shape = dp(if (primary) 52 else 44), iconPx = dp(if (primary) 28 else 26),
                 action = { host.autoMedia(key) }).apply {
                 this.glyph = glyph
                 if (primary) { fill = colors.accent; tint = colors.onAccent }
             }
-        controls.addView(control(Glyph.SKIP_PREVIOUS, tr("前の曲", "Previous"), KeyEvent.KEYCODE_MEDIA_PREVIOUS),
-            LinearLayout.LayoutParams(dp(TOUCH), dp(60)))
-        val play = control(Glyph.PLAY, tr("再生／一時停止", "Play or pause"), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, primary = true)
-        controls.addView(play, LinearLayout.LayoutParams(dp(64), dp(60)))
-        controls.addView(control(Glyph.SKIP_NEXT, tr("次の曲", "Next"), KeyEvent.KEYCODE_MEDIA_NEXT),
-            LinearLayout.LayoutParams(dp(TOUCH), dp(60)))
-        controls.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        val play = control(Glyph.PLAY, tr("uiPlayOrPause"), KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, primary = true)
+        val buttons = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            addView(control(Glyph.SKIP_PREVIOUS, tr("uiPrevious"), KeyEvent.KEYCODE_MEDIA_PREVIOUS),
+                LinearLayout.LayoutParams(dp(60), -1))
+            addView(play, LinearLayout.LayoutParams(dp(68), -1))
+            addView(control(Glyph.SKIP_NEXT, tr("uiNextaa910114"), KeyEvent.KEYCODE_MEDIA_NEXT),
+                LinearLayout.LayoutParams(dp(60), -1))
+        }
         fun volume(text: String, description: String, direction: Int) =
-            Tap(description, shape = dp(44), iconPx = dp(22), action = { host.autoVolume(direction) }).apply {
+            Tap(description, shape = dp(36), iconPx = dp(20), action = { host.autoVolume(direction) }).apply {
                 this.text = text
                 fill = colors.raised
             }
-        controls.addView(volume("−", tr("音量を下げる", "Volume down"), AudioManager.ADJUST_LOWER),
-            LinearLayout.LayoutParams(dp(TOUCH), dp(60)))
-        val bar = LevelBar()
-        controls.addView(bar, LinearLayout.LayoutParams(dp(44), dp(60)))
-        controls.addView(volume("+", tr("音量を上げる", "Volume up"), AudioManager.ADJUST_RAISE),
-            LinearLayout.LayoutParams(dp(TOUCH), dp(60)))
-        box.addView(controls, LinearLayout.LayoutParams(-1, dp(60)))
+        val bar = LevelBar().apply { stretch = true }
+        val loudness = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(volume("−", tr("uiVolumeDown"), AudioManager.ADJUST_LOWER), LinearLayout.LayoutParams(dp(MIN_TOUCH), -1))
+            addView(bar, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(volume("+", tr("uiVolumeUp"), AudioManager.ADJUST_RAISE), LinearLayout.LayoutParams(dp(MIN_TOUCH), -1))
+        }
+        val openPlaying = {
+            val target = media?.packageName ?: resolveMusic()?.packageName
+            if (target != null) open(target, null) else showApps("audio")
+        }
+        if (tall) {
+            val info = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad, pad, pad, 0)
+                if (showCover) addView(cover, LinearLayout.LayoutParams(artSize, artSize))
+                addView(texts, LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (showCover) dp(12) else 0 })
+            }
+            pressable(info, tr("uiOpenThePlayingApp"), CORNER, action = openPlaying)
+            frame.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                // Any height the artwork could not take goes above and below the transport.
+                addView(info, LinearLayout.LayoutParams(-1, -2))
+                addView(buttons, LinearLayout.LayoutParams(-1, 0, 1f))
+                addView(loudness, LinearLayout.LayoutParams(-1, volumeRow).apply {
+                    leftMargin = dp(6); rightMargin = dp(6); bottomMargin = dp(8)
+                })
+            }, LayoutParams(-1, -1))
+        } else {
+            val info = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(pad, 0, pad, 0)
+                if (showCover) addView(cover, LinearLayout.LayoutParams(artSize, artSize))
+                addView(texts, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = if (showCover) dp(14) else 0 })
+            }
+            pressable(info, tr("uiOpenThePlayingApp"), CORNER, action = openPlaying)
+            // Transport above the volume when the card is too narrow for both in a line.
+            val side = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(buttons, LinearLayout.LayoutParams(-1, transport))
+                addView(loudness, LinearLayout.LayoutParams(-1, volumeRow))
+            }
+            frame.addView(LinearLayout(context).apply {
+                addView(info, LinearLayout.LayoutParams(0, -1, 1f))
+                addView(side, LinearLayout.LayoutParams(dp(196).coerceAtMost(width / 2), -1).apply { rightMargin = dp(8) })
+            }, LayoutParams(-1, -1))
+        }
 
         mediaTitle = title
         mediaArtist = artist
@@ -1056,6 +1200,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         playButton = play
         volumeBar = bar
         mediaArt = art
+        mediaWash = wash
         bar.level = tray?.let { if (it.muted) 0f else it.volume } ?: 0f
         bindMedia()
         return frame
@@ -1064,9 +1209,9 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     private fun bindMedia() {
         val info = media
         val app = info?.let { m -> host.applications().firstOrNull { it.packageName == m.packageName } }
-        swapText(mediaSource, app?.label ?: tr("メディア", "Media"))
-        swapText(mediaTitle, info?.title ?: tr("再生していません", "Nothing playing"))
-        swapText(mediaArtist, info?.artist ?: if (info == null) tr("押すと音楽アプリを開きます", "Tap to open a music app") else "", delay = 40L)
+        swapText(mediaSource, app?.label ?: tr("uiMedia"))
+        swapText(mediaTitle, info?.title ?: tr("uiNothingPlaying7ebf9b45"))
+        swapText(mediaArtist, info?.artist ?: if (info == null) tr("uiTapToOpenAMusicApp") else "", delay = 40L)
         playButton?.let { play ->
             val glyph = if (info?.playing == true) Glyph.PAUSE else Glyph.PLAY
             if (play.glyph != glyph) {
@@ -1080,16 +1225,19 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 }
             }
         }
-        mediaArt?.let { art ->
-            val bitmap = artwork?.takeIf { info != null }
-            val target = if (bitmap == null) 0f else if (colors.dark) .28f else .22f
-            if (bitmap != null && art.tag !== bitmap) {
-                art.tag = bitmap
-                art.setImageBitmap(bitmap)
-                art.alpha = 0f
+        val bitmap = artwork?.takeIf { info != null }
+        fun show(view: android.widget.ImageView?, shown: Float) {
+            view ?: return
+            if (bitmap != null && view.tag !== bitmap) {
+                view.tag = bitmap
+                view.setImageBitmap(bitmap)
+                view.alpha = 0f
             }
-            if (art.alpha != target) art.animate().alpha(target).setDuration(TRANSITION_MS * 2).start()
+            val target = if (bitmap == null) 0f else shown
+            if (view.alpha != target) view.animate().alpha(target).setDuration(TRANSITION_MS * 2).start()
         }
+        show(mediaArt, 1f)
+        show(mediaWash, if (colors.dark) .16f else .12f)
     }
 
     /** Replaces a text by sliding the old one up and out and the new one up and in. */
@@ -1108,47 +1256,6 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             }.start()
     }
 
-    private fun favoritesCard(width: Int): View {
-        val box = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            background = card(colors.card, 16)
-            setPadding(dp(12), dp(8), dp(8), dp(4))
-        }
-        box.addView(label(tr("お気に入り", "Favorites"), 12f, colors.secondary), LinearLayout.LayoutParams(-1, -2))
-        val apps = host.applications().filter { it.packageName in favorites() }.sortedBy { it.label.lowercase() }
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        fun addCell() = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            addView(Tap(tr("お気に入りを追加", "Add favourites"), shape = dp(40), iconPx = dp(22), action = {}).apply {
-                glyph = Glyph.PLUS
-                fill = colors.raised
-                isClickable = false
-                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(label(tr("追加", "Add"), 11f, colors.secondary).apply { gravity = Gravity.CENTER },
-                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(5) })
-            pressable(this, tr("お気に入りを追加", "Add favourites"), 14) { showPage("favorites") }
-        }
-        if (apps.isEmpty()) {
-            row.addView(label(tr("＋からアプリを追加できます", "Add apps with +"),
-                13f, colors.secondary, lines = 2), LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(addCell(), LinearLayout.LayoutParams(dp(68), -1))
-        } else {
-            // The last place is always the + cell.
-            val count = ((width - dp(20)) / dp(68)).coerceAtLeast(2)
-            val shown = apps.take(count - 1)
-            for (app in shown) {
-                row.addView(appCell(app, iconSize = 34, textSize = 11f) { open(app.packageName, null) },
-                    LinearLayout.LayoutParams(0, -1, 1f))
-            }
-            row.addView(addCell(), LinearLayout.LayoutParams(0, -1, 1f))
-            repeat(count - 1 - shown.size) { row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
-        }
-        box.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
-        return box
-    }
-
     /** All applications; with [pickFavorites] a tap adds or removes a favourite instead of opening it. */
     private fun appsPage(area: Rect, pane: Int?, landscape: Boolean, pickFavorites: Boolean = false): View {
         val body = LinearLayout(context).apply {
@@ -1156,21 +1263,21 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             setPadding(dp(4), dp(2), dp(4), dp(8))
         }
         val title = when {
-            pickFavorites -> tr("お気に入りを選ぶ", "Choose favourites")
-            pane != null && host.workspace.split -> moe.n4tsu.dextop.InlineStrings.format(tr("{0}に表示", "Show on the {0}"), paneName(pane, landscape))
-            else -> tr("アプリ", "Apps")
+            pickFavorites -> tr("uiChooseFavourites")
+            pane != null && host.workspace.split -> moe.n4tsu.dextop.InlineStrings.format(tr("uiShowOnThe0"), paneName(pane, landscape))
+            else -> tr("uiApps")
         }
         val hasLinux = host.applications().any { it.category == LINUX_APP_CATEGORY }
         if (!hasLinux && filter == "linux") filter = "all"
         val chips = segmented(listOfNotNull(
-            "all" to tr("すべて", "All"), "favorites" to tr("お気に入り", "Favorites"),
-            "maps" to tr("地図", "Maps"), "audio" to tr("音楽", "Music"),
+            "all" to tr("uiAll"), "favorites" to tr("uiFavorites"),
+            "maps" to tr("uiMaps"), "audio" to tr("uiMusic"),
             ("linux" to "Linux").takeIf { hasLinux },
         ), filter) { filter = it; showPage(pageKind, pickingPane) }
         // The categories sit in the middle of the page; the title keeps its place on the left.
         val centred = { LinearLayout.LayoutParams(-2, dp(MIN_TOUCH)).apply { gravity = Gravity.CENTER_HORIZONTAL } }
         if (pickFavorites) {
-            body.addView(header(title, textButton(tr("完了", "Done")) { showHome() }), LinearLayout.LayoutParams(-1, dp(56)))
+            body.addView(header(title, textButton(tr("uiDone50f8f84a")) { showHome() }), LinearLayout.LayoutParams(-1, dp(56)))
             body.addView(chips, centred())
         } else if (area.width() >= dp(560)) {
             val row = FrameLayout(context)
@@ -1184,25 +1291,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         }
         val phone = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         body.addView(phone, LinearLayout.LayoutParams(-1, -2))
-        if (!pickFavorites) host.autoLoad(phone, { host.autoPhoneTasks() }) { tasks ->
-            if (tasks.isEmpty()) return@autoLoad
-            val known = host.applications().associateBy { it.packageName }
-            val row = LinearLayout(context)
-            val count = ((area.width() - dp(8)) / dp(88)).coerceIn(2, 9)
-            for (task in tasks.take(count)) {
-                val app = known[task.packageName] ?: continue
-                row.addView(appCell(app.copy(label = task.label?.takeIf { it.isNotBlank() } ?: app.label), iconSize = 42, textSize = 12f) {
-                    host.autoAdoptPhoneTask(task, pane)
-                    hidePage()
-                }, LinearLayout.LayoutParams(0, dp(92), 1f))
-            }
-            if (row.childCount == 0) return@autoLoad
-            repeat(count - row.childCount) { row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f)) }
-            phone.addView(label(tr("スマホで起動中", "Running on the phone"), 13f, colors.secondary, bold = true).apply {
-                setPadding(dp(6), dp(8), 0, dp(2))
-            })
-            phone.addView(row, LinearLayout.LayoutParams(-1, -2))
-        }
+        if (!pickFavorites) watchPhoneTasks(phone, area, pane)
         val favorites = favorites()
         val apps = host.applications().filter { app ->
             when (filter) {
@@ -1214,8 +1303,8 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             }
         }.sortedBy { it.label.lowercase() }
         if (apps.isEmpty()) {
-            body.addView(label(if (filter == "favorites") tr("アプリを長押しするとお気に入りに追加できます", "Long press an app to add it to favorites")
-                else tr("該当するアプリはありません", "No matching apps"), 14f, colors.secondary, lines = 2).apply {
+            body.addView(label(if (filter == "favorites") tr("uiLongPressAnAppToAddItToFavorites")
+                else tr("uiNoMatchingAppsee0aba0d"), 14f, colors.secondary, lines = 2).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, dp(120)))
             return pageFrame(body, scroll = true)
@@ -1244,13 +1333,13 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         }
         val tasks = host.tasks()
         val rows = ArrayList<View>()
-        val closeAll = if (tasks.isEmpty()) null else textButton(tr("すべて閉じる", "Close all")) {
+        val closeAll = if (tasks.isEmpty()) null else textButton(tr("uiCloseAll")) {
             rows.forEachIndexed { index, row -> leave(row, index * 40L) }
             postDelayed({ closeAllApps(tasks) }, TRANSITION_MS)
         }
-        body.addView(header(tr("使用中のアプリ", "Running apps"), closeAll), LinearLayout.LayoutParams(-1, dp(56)))
+        body.addView(header(tr("uiRunningApps"), closeAll), LinearLayout.LayoutParams(-1, dp(56)))
         if (tasks.isEmpty()) {
-            body.addView(label(tr("使用中のアプリはありません", "No apps are running"), 14f, colors.secondary).apply {
+            body.addView(label(tr("uiNoAppsAreRunning"), 14f, colors.secondary).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, dp(120)))
             return pageFrame(body, scroll = true)
@@ -1275,10 +1364,10 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(10), 0, dp(4), 0)
                 addView(label(task.label, 14f, bold = true))
-                addView(label(if (visible) tr("表示中", "On screen") else tr("バックグラウンド", "In background"), 11f, colors.secondary))
+                addView(label(if (visible) tr("uiOnScreen") else tr("uiInBackground"), 11f, colors.secondary))
             }
             row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            row.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("{0}を閉じる", "Close {0}"), task.label), shape = dp(36), iconPx = dp(20),
+            row.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("uiClose0"), task.label), shape = dp(36), iconPx = dp(20),
                 action = { leave(row) { host.closeAuto(task.id) } }).apply { glyph = Glyph.CLOSE; fill = colors.background },
                 LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH)))
             rows += row
@@ -1380,7 +1469,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     /** Header of a quick-control page, with a way back to the settings. */
     private fun subHeader(body: LinearLayout, title: String, trailing: View? = null) {
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(Tap(tr("設定に戻る", "Back to settings"), shape = dp(40), iconPx = dp(22), action = { showPage("settings") }).apply {
+        row.addView(Tap(tr("uiBackToSettings"), shape = dp(40), iconPx = dp(22), action = { showPage("settings") }).apply {
             glyph = Glyph.BACK
             fill = colors.card
         }, LinearLayout.LayoutParams(dp(MIN_TOUCH), dp(MIN_TOUCH)))
@@ -1389,7 +1478,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         body.addView(row, LinearLayout.LayoutParams(-1, dp(56)))
     }
 
-    private fun loadingRow() = label(tr("読み込み中…", "Loading…"), 13f, colors.secondary).apply {
+    private fun loadingRow() = label(tr("uiLoading"), 13f, colors.secondary).apply {
         gravity = Gravity.CENTER
         setPadding(0, dp(18), 0, dp(18))
     }
@@ -1399,12 +1488,11 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val body = column()
         val source = when (mode.lowercase()) {
             "" -> ""
-            "driving" -> tr("接続元: Driving", "Connected from Driving")
-            "parking" -> tr("接続元: Parking", "Connected from Parking")
-            else -> moe.n4tsu.dextop.InlineStrings.format(tr("接続元: {0}", "Connected from {0}"), mode)
+            "driving" -> tr("uiConnectedFromDriving")
+            "parking" -> tr("uiConnectedFromParking")
+            else -> moe.n4tsu.dextop.InlineStrings.format(tr("uiConnectedFrom0"), mode)
         }
-        body.addView(header(tr("設定", "Settings"), if (source.isEmpty()) null
-            else label(source, 12f, colors.secondary).apply { gravity = Gravity.CENTER_VERTICAL }),
+        body.addView(header(tr("uiSettings"), null),
             LinearLayout.LayoutParams(-1, dp(52)))
 
         val t = tray
@@ -1412,53 +1500,65 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             t == null -> ""
             t.wifiConnected -> "Wi-Fi"
             t.networkGlyph == Glyph.ETHERNET -> "Ethernet"
-            !t.networkConnected -> tr("未接続", "Offline")
-            else -> t.cellularType ?: tr("モバイル", "Mobile")
+            !t.networkConnected -> tr("uiOffline4f55ab8d")
+            else -> t.cellularType ?: tr("uiMobile")
         }
-        val volume = t?.let { if (it.muted) tr("ミュート", "Muted") else percentText(it.volume) } ?: ""
-        val battery = t?.let { percentText(it.battery) + if (it.charging) tr("・充電中", " · charging") else "" } ?: ""
+        val volume = t?.let { if (it.muted) tr("uiMuted") else percentText(it.volume) } ?: ""
+        val battery = t?.let { percentText(it.battery) + if (it.charging) tr("uiCharging3c4046de") else "" } ?: ""
         val unread = NotificationCenter.all().size
         val tiles = listOf(
-            Triple(tr("ネットワーク", "Network"), network, if (t?.wifiConnected == true) Glyph.WIFI else Glyph.NETWORK) to "qs:network",
-            Triple(tr("サウンド", "Sound"), volume, Glyph.VOLUME) to "qs:sound",
-            Triple(tr("バッテリー", "Battery"), battery, if (t?.charging == true) Glyph.BATTERY_CHARGING else Glyph.BATTERY) to "qs:battery",
-            Triple(tr("通知", "Notifications"), if (unread > 0) moe.n4tsu.dextop.InlineStrings.format(tr("{0}件", "{0}"), unread) else tr("なし", "None"), Glyph.NOTIFICATIONS) to "qs:notifications",
-        ) + listOfNotNull(host.autoControllers()?.let { pads ->
-            val linux = pads.count { it.linux }
-            Triple(tr("コントローラー", "Controllers"), moe.n4tsu.dextop.InlineStrings.format(tr("Linux {0}台・Android {1}台", "Linux {0} · Android {1}"), linux, pads.size - linux), Glyph.GAMEPAD) to "qs:controllers"
-        })
-        section(body, tr("クイックコントロール", "Quick controls"))
-        val columns = if (area.width() >= dp(520)) 4 else 2
-        val grid = GridLayout(context).apply { columnCount = columns }
-        for ((info, kind) in tiles) {
-            grid.addView(tile(info.first, info.second, null, info.third, action = { showPage(kind) }),
-                GridLayout.LayoutParams().apply {
-                    width = 0
-                    height = dp(84)
-                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
-                    setMargins(gap / 2, gap / 2, gap / 2, gap / 2)
-                })
+            Triple(tr("uiNetwork"), network, if (t?.wifiConnected == true) Glyph.WIFI else Glyph.NETWORK) to "qs:network",
+            Triple(tr("uiSound"), volume, Glyph.VOLUME) to "qs:sound",
+            Triple(tr("uiBattery"), battery, if (t?.charging == true) Glyph.BATTERY_CHARGING else Glyph.BATTERY) to "qs:battery",
+            Triple(tr("uiNotifications"), if (unread > 0) moe.n4tsu.dextop.InlineStrings.format(tr("ui0822452d9"), unread) else tr("uiNone"), Glyph.NOTIFICATIONS) to "qs:notifications",
+        )
+        section(body, tr("uiQuickControls"))
+        // One card like the groups below: equal cells split by hairlines, icons as in the rows.
+        val grid = LinearLayout(context).apply {
+            background = card(colors.card, CORNER)
+            clipToOutline = true
+        }
+        tiles.forEachIndexed { index, (info, kind) ->
+            if (index > 0) grid.addView(View(context).apply { setBackgroundColor(colors.separator) },
+                LinearLayout.LayoutParams(1, -1).apply { topMargin = dp(14); bottomMargin = dp(14) })
+            val cell = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), 0, dp(10), 0)
+            }
+            cell.addView(Tap(info.first, shape = dp(28), iconPx = dp(22), circle = false, action = {}).apply {
+                glyph = info.third
+                tint = colors.accent
+                isClickable = false
+                importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+            val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            text.addView(label(info.first, 15f, bold = true))
+            if (info.second.isNotEmpty()) text.addView(label(info.second, 12f, colors.secondary),
+                LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+            cell.addView(text, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(14) })
+            pressable(cell, info.first + ", " + info.second, 0) { showPage(kind) }
+            grid.addView(cell, LinearLayout.LayoutParams(0, dp(72), 1f))
         }
         body.addView(grid, LinearLayout.LayoutParams(-1, -2))
+        body.addView(View(context), LinearLayout.LayoutParams(-1, dp(GAP)))
         group(body, listOf(
-            settingRow(tr("チュートリアルを再生", "Play tutorial"), tr("基本操作と、タップ・スクロール・ピンチの練習",
-                "The basics, with tap, scroll and pinch practice"), Glyph.PLAY) { hidePage(); showTutorial() },
+            settingRow(tr("uiPlayTutorial"), tr("uiTheBarAndGesturePractice"), Glyph.PLAY) { hidePage(); showTutorial() },
         ))
 
-        section(body, tr("表示", "Display"))
+        section(body, tr("uiDisplay"))
         group(body, listOf(
-            settingRow(tr("テーマ", "Theme"), glyph = Glyph.DARK_MODE, control = segmented(listOf(
-                "dark" to tr("ダーク", "Dark"), "light" to tr("ライト", "Light"), "system" to tr("端末", "System")),
-                prefs.getString("theme", "dark") ?: "dark") { host.autoTheme(it) }),
-            settingRow(tr("時計", "Clock"), glyph = Glyph.SCHEDULE, control = segmented(listOf(
-                "system" to tr("端末", "System"), "12" to tr("12時間", "12-hour"), "24" to tr("24時間", "24-hour")),
+            settingRow(tr("uiTheme"), glyph = Glyph.DARK_MODE, control = segmented(listOf(
+                "dark" to tr("uiDark"), "light" to tr("uiLight"), "system" to tr("uiSystem9ece8154")),
+                prefs.getString("theme", "system") ?: "system") { host.autoTheme(it) }),
+            settingRow(tr("uiClock5896d0f3"), glyph = Glyph.SCHEDULE, control = segmented(listOf(
+                "system" to tr("uiSystem9ece8154"), "12" to tr("ui12Hour"), "24" to tr("ui24Hour")),
                 prefs.getString("clock", "system") ?: "system") {
                 prefs.edit().putString("clock", it).apply()
                 status.invalidate()
                 showPage("settings")
             }),
-            settingRow(tr("サイドバーの幅", "Sidebar width"), glyph = Glyph.TILE, control = segmented(
-                RAIL_WIDTHS.zip(listOf(tr("狭い", "Narrow"), tr("標準", "Standard"), tr("広い", "Wide"))).map { (w, name) -> "$w" to name },
+            settingRow(tr("uiSidebarWidth"), glyph = Glyph.TILE, control = segmented(
+                RAIL_WIDTHS.zip(listOf(tr("uiNarrow"), tr("uiStandard"), tr("uiWide"))).map { (w, name) -> "$w" to name },
                 "$railWidth") {
                 prefs.edit().putInt("rail_width", it.toInt()).apply()
                 railSignature = ""
@@ -1467,18 +1567,18 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             }),
         ))
 
-        section(body, tr("画面", "Screen"))
+        section(body, tr("uiScreen"))
         group(body, listOf(
-            settingRow(tr("1画面・2画面と拡大率", "Split and zoom"), tr("比率、入れ替え、アプリごとの拡大率", "Ratio, swap and per-app zoom"),
+            settingRow(tr("uiSplitAndZoom"), tr("uiRatioSwapAndPerAppZoom"),
                 Glyph.MAXIMIZE) { showPage("display") },
-            settingRow(tr("アプリの余白", "Space around apps"), tr("画面の端に余白を入れて角を丸める（区切りは常に表示）", "Leave space at the screen edges and round the corners (the divider always stays)"),
-                Glyph.TILE, control = Toggle(appGaps, tr("アプリの余白", "Space around apps")) { on ->
+            settingRow(tr("uiSpaceAroundApps"), tr("uiLeaveSpaceAtTheScreenEdgesAndRoundTheCornersTheDividerAlwaysStays"),
+                Glyph.TILE, control = Toggle(appGaps, tr("uiSpaceAroundApps")) { on ->
                     prefs.edit().putBoolean("app_gaps", on).apply()
                     host.relayoutAuto()
                     refreshChrome()
                 }),
-            settingRow(tr("全画面表示", "Full screen"), tr("サイドバーを隠してアプリに画面全体を使う", "Hide the sidebar and give apps the whole screen"),
-                Glyph.MAXIMIZE, control = Toggle(fullscreen, tr("全画面表示", "Full screen")) { on ->
+            settingRow(tr("uiFullScreen"), tr("uiHideTheSidebarAndGiveAppsTheWholeScreen"),
+                Glyph.MAXIMIZE, control = Toggle(fullscreen, tr("uiFullScreen")) { on ->
                     if (host.workspace.primary == null) {
                         fullscreen = on
                         prefs.edit().putBoolean("fullscreen", on).apply()
@@ -1486,36 +1586,26 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 }),
         ))
 
-        section(body, "Android Auto")
+        section(body, tr("uiAbout"))
         group(body, listOf(
-            settingRow(tr("ドラッグモードのボタン", "Drag mode button"),
-                tr("Drivingの地図ボタン。メニューのボタンはAndroid Autoの仕様で常に表示されます", "Driving's map button. The menu button is required by Android Auto"),
-                Glyph.TILE, control = Toggle(prefs.getBoolean("show_drag_button", true), tr("ドラッグモードのボタン", "Drag mode button")) { on ->
-                    prefs.edit().putBoolean("show_drag_button", on).apply()
-                    moe.n4tsu.dextop.CardexRelayService.pushClientSettings()
-                }),
-        ))
-
-        section(body, tr("情報", "About"))
-        group(body, listOf(
-            settingRow(tr("接続元", "Connected from"), mode.ifEmpty { "—" }, Glyph.COMPUTER),
+            settingRow(tr("uiConnectedFrom"), mode.ifEmpty { "—" }, Glyph.COMPUTER),
             settingRow("Dextop", moe.n4tsu.dextop.BuildConfig.VERSION_NAME, Glyph.INFO),
-            settingRow(tr("端末", "Device"), "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}", Glyph.COMPUTER),
+            settingRow(tr("uiDevicef42c98f9"), "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}", Glyph.COMPUTER),
         ))
         return pageFrame(body, scroll = true)
     }
 
     private fun networkPage(): View {
         val body = column()
-        subHeader(body, tr("ネットワーク", "Network"))
+        subHeader(body, tr("uiNetwork"))
         val toggles = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(loadingRow()) }
         body.addView(toggles, LinearLayout.LayoutParams(-1, -2))
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        val rescan = textButton(tr("再スキャン", "Scan")) {}
-        section(body, tr("Wi-Fiネットワーク", "Wi-Fi networks"), rescan)
+        val rescan = textButton(tr("uiScan")) {}
+        section(body, tr("uiWiFiNetworks"), rescan)
         body.addView(list, LinearLayout.LayoutParams(-1, -2))
         section(body, "")
-        group(body, listOf(settingRow(tr("Androidのネットワーク設定", "Android network settings"), glyph = Glyph.SETTINGS) {
+        group(body, listOf(settingRow(tr("uiAndroidNetworkSettings"), glyph = Glyph.SETTINGS) {
             host.autoOpenSettings(android.provider.Settings.ACTION_WIRELESS_SETTINGS)
         }))
         val controls = host.autoControls
@@ -1527,16 +1617,16 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 .thenByDescending { it.saved }.thenByDescending { it.level }).take(12).map { network ->
                 val joinable = network.connected || network.saved || !network.secured
                 val state = when {
-                    network.connected -> tr("接続中", "Connected")
-                    network.saved -> tr("保存済み", "Saved")
-                    network.secured -> tr("パスワードはスマホで入力してください", "Enter the password on the phone")
-                    else -> tr("オープン", "Open")
+                    network.connected -> tr("uiConnected5ae17715")
+                    network.saved -> tr("uiSaved")
+                    network.secured -> tr("uiEnterThePasswordOnThePhone")
+                    else -> tr("uiOpen52ad6e32")
                 }
                 settingRow(network.ssid, state, Glyph.WIFI, network.level, enabled = joinable) {
                     if (!network.connected) change { controls.connectWifi(network, null) }
                 }
             }
-            if (rows.isEmpty()) list.addView(label(tr("見つかりません", "No networks found"), 13f, colors.secondary).apply {
+            if (rows.isEmpty()) list.addView(label(tr("uiNoNetworksFound444b9cb5"), 13f, colors.secondary).apply {
                 gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(14))
             }) else group(list, rows)
         }
@@ -1548,14 +1638,14 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         host.autoLoad(body, { Triple(controls.networkStatus(), controls.wifiConnection(), controls.scanWifi(false)) }) { (net, wifi, networks) ->
             toggles.removeAllViews()
             group(toggles, listOf(
-                settingRow("Wi-Fi", wifi?.ssid ?: if (net.wifiEnabled) tr("未接続", "Not connected") else tr("オフ", "Off"),
+                settingRow("Wi-Fi", wifi?.ssid ?: if (net.wifiEnabled) tr("uiNotConnected") else tr("uiOffb5dc78ef"),
                     if (net.wifiEnabled) Glyph.WIFI else Glyph.WIFI_OFF, net.wifiLevel ?: 0f,
                     control = Toggle(net.wifiEnabled, "Wi-Fi") { on -> change { controls.setWifiEnabled(on) } }),
-                settingRow(tr("モバイルデータ", "Mobile data"), net.carrierName ?: tray?.cellularType,
+                settingRow(tr("uiMobileData"), net.carrierName ?: tray?.cellularType,
                     Glyph.CELLULAR, net.cellularLevel ?: 0f,
-                    control = Toggle(net.mobileDataEnabled, tr("モバイルデータ", "Mobile data")) { on -> change { controls.setMobileData(on) } }),
-                settingRow(tr("機内モード", "Airplane mode"), glyph = Glyph.AIRPLANE,
-                    control = Toggle(net.airplaneMode, tr("機内モード", "Airplane mode")) { on -> change { controls.setAirplaneMode(on) } }),
+                    control = Toggle(net.mobileDataEnabled, tr("uiMobileData")) { on -> change { controls.setMobileData(on) } }),
+                settingRow(tr("uiAirplaneMode"), glyph = Glyph.AIRPLANE,
+                    control = Toggle(net.airplaneMode, tr("uiAirplaneMode")) { on -> change { controls.setAirplaneMode(on) } }),
                 settingRow("Bluetooth", glyph = if (net.bluetoothEnabled) Glyph.BLUETOOTH else Glyph.BLUETOOTH_OFF,
                     control = Toggle(net.bluetoothEnabled, "Bluetooth") { on -> change { controls.setBluetooth(on) } }),
             ))
@@ -1567,25 +1657,24 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
     /** Which controllers Steam (Linux) takes; the rest stay with Android and Android Auto. */
     private fun controllersPage(): View {
         val body = column()
-        subHeader(body, tr("コントローラー", "Controllers"))
+        subHeader(body, tr("uiControllers"))
         val pads = host.autoControllers().orEmpty()
         if (pads.isEmpty()) {
-            body.addView(label(tr("コントローラーが接続されていません", "No controllers connected"), 15f, colors.secondary).apply {
+            body.addView(label(tr("uiNoControllersConnected"), 15f, colors.secondary).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, dp(160)))
             return pageFrame(body, scroll = true)
         }
-        section(body, tr("Linux（Steam）で使うコントローラー", "Controllers for Linux (Steam)"))
+        section(body, tr("uiControllersForLinuxSteam"))
         group(body, pads.map { pad ->
-            settingRow(pad.name, if (pad.linux) tr("Steamが使用（Androidには送りません）", "Used by Steam (not sent to Android)")
-                else tr("Androidが使用", "Used by Android"), Glyph.GAMEPAD,
+            settingRow(pad.name, if (pad.linux) tr("uiUsedBySteamNotSentToAndroid")
+                else tr("uiUsedByAndroid"), Glyph.GAMEPAD,
                 control = Toggle(pad.linux, pad.name) { on ->
                     host.setAutoControllerForLinux(pad, on)
                     showPage("qs:controllers")
                 })
         })
-        body.addView(label(tr("切り替えは、コントローラーをつなぎ直すかSteam Deck Modeを開き直すと反映されます。",
-            "A change applies when the controller reconnects or Steam Deck Mode opens again."), 12f, colors.secondary, lines = 3).apply {
+        body.addView(label(tr("uiAChangeAppliesWhenTheControllerReconnectsOrSteamDeckModeOpensAgain"), 12f, colors.secondary, lines = 3).apply {
             setPadding(dp(4), dp(10), dp(4), 0)
         })
         return pageFrame(body, scroll = true)
@@ -1602,15 +1691,15 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
 
     private fun soundPage(): View {
         val body = column()
-        subHeader(body, tr("サウンド", "Sound"))
+        subHeader(body, tr("uiSound"))
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(loadingRow()) }
         body.addView(content, LinearLayout.LayoutParams(-1, -2))
         val controls = host.autoControls
         val names = mapOf(
-            AudioManager.STREAM_MUSIC to (tr("メディア", "Media") to Glyph.MUSIC),
-            AudioManager.STREAM_RING to (tr("着信音", "Ringtone") to Glyph.RINGTONE),
-            AudioManager.STREAM_NOTIFICATION to (tr("通知", "Notifications") to Glyph.NOTIFICATIONS),
-            AudioManager.STREAM_ALARM to (tr("アラーム", "Alarm") to Glyph.ALARM),
+            AudioManager.STREAM_MUSIC to (tr("uiMedia") to Glyph.MUSIC),
+            AudioManager.STREAM_RING to (tr("uiRingtone") to Glyph.RINGTONE),
+            AudioManager.STREAM_NOTIFICATION to (tr("uiNotifications") to Glyph.NOTIFICATIONS),
+            AudioManager.STREAM_ALARM to (tr("uiAlarm") to Glyph.ALARM),
         )
         host.autoLoad(body, { controls.streams.map(controls::streamVolume) to controls.mediaOutput()?.productName?.toString() }) { (streams, output) ->
             content.removeAllViews()
@@ -1620,8 +1709,8 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             })
             section(content, "")
             group(content, listOf(
-                settingRow(tr("出力先", "Output"), output ?: tr("このスマホ", "This phone"), Glyph.SPEAKER),
-                settingRow(tr("Androidのサウンド設定", "Android sound settings"), glyph = Glyph.SETTINGS) {
+                settingRow(tr("uiOutput"), output ?: tr("uiThisPhone"), Glyph.SPEAKER),
+                settingRow(tr("uiAndroidSoundSettings"), glyph = Glyph.SETTINGS) {
                     host.autoOpenSettings(android.provider.Settings.ACTION_SOUND_SETTINGS)
                 },
             ))
@@ -1637,7 +1726,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             setPadding(dp(16), dp(8), dp(10), dp(8))
             alpha = if (volume.adjustable) 1f else .45f
         }
-        val percent = label(if (volume.muted) tr("ミュート", "Muted") else percentText(volume.level), 13f, colors.secondary)
+        val percent = label(if (volume.muted) tr("uiMuted") else percentText(volume.level), 13f, colors.secondary)
         val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(Tap(name, shape = dp(28), iconPx = dp(22), circle = false, action = {}).apply {
             this.glyph = glyph; tint = colors.accent; isClickable = false
@@ -1656,11 +1745,11 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             host.autoLoad(box, { controls.setStreamVolume(volume.stream, slider.level) }) { host.autoTrayChanged() }
         }
         val line = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        line.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("{0}を下げる", "Lower {0}"), name), shape = dp(40), iconPx = dp(20), action = { step(-1f / 15f) }).apply {
+        line.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("uiLower0"), name), shape = dp(40), iconPx = dp(20), action = { step(-1f / 15f) }).apply {
             text = "−"; fill = colors.raised
         }, LinearLayout.LayoutParams(dp(MIN_TOUCH), dp(MIN_TOUCH)))
         line.addView(slider, LinearLayout.LayoutParams(0, dp(MIN_TOUCH), 1f))
-        line.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("{0}を上げる", "Raise {0}"), name), shape = dp(40), iconPx = dp(20), action = { step(1f / 15f) }).apply {
+        line.addView(Tap(moe.n4tsu.dextop.InlineStrings.format(tr("uiRaise0"), name), shape = dp(40), iconPx = dp(20), action = { step(1f / 15f) }).apply {
             text = "+"; fill = colors.raised
         }, LinearLayout.LayoutParams(dp(MIN_TOUCH), dp(MIN_TOUCH)))
         box.addView(line, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
@@ -1670,7 +1759,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
 
     private fun batteryPage(): View {
         val body = column()
-        subHeader(body, tr("バッテリー", "Battery"))
+        subHeader(body, tr("uiBattery"))
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(loadingRow()) }
         body.addView(content, LinearLayout.LayoutParams(-1, -2))
         val controls = host.autoControls
@@ -1689,14 +1778,14 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             }
             hero.addView(label(percentText(power.level), 40f, color, bold = true))
             val state = when {
-                power.full -> tr("充電完了", "Fully charged")
-                power.charging -> tr("充電中", "Charging") + when (power.source) {
-                    PlasmaSystemControls.PowerSource.AC -> tr("（AC）", " (AC)")
-                    PlasmaSystemControls.PowerSource.USB -> tr("（USB）", " (USB)")
-                    PlasmaSystemControls.PowerSource.WIRELESS -> tr("（ワイヤレス）", " (wireless)")
+                power.full -> tr("uiFullyCharged")
+                power.charging -> tr("uiChargingc0afe1c0") + when (power.source) {
+                    PlasmaSystemControls.PowerSource.AC -> tr("uiAC")
+                    PlasmaSystemControls.PowerSource.USB -> tr("uiUSB")
+                    PlasmaSystemControls.PowerSource.WIRELESS -> tr("uiWireless")
                     else -> ""
                 }
-                else -> tr("バッテリーで動作中", "On battery")
+                else -> tr("uiOnBattery")
             }
             hero.addView(label(state, 14f, colors.secondary), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
             val bar = LevelBar().apply { level = power.level; fillColor = color }
@@ -1705,19 +1794,19 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             val rows = mutableListOf<View>()
             power.chargeTimeRemainingMs?.takeIf { power.charging && it > 0 }?.let { ms ->
                 val minutes = (ms / 60_000L).toInt()
-                rows += settingRow(tr("充電完了まで", "Until full"),
-                    if (minutes >= 60) moe.n4tsu.dextop.InlineStrings.format(tr("{0}時間{1}分", "{0} h {1} min"), minutes / 60, minutes % 60) else moe.n4tsu.dextop.InlineStrings.format(tr("{0}分", "{0} min"), minutes),
+                rows += settingRow(tr("uiUntilFull"),
+                    if (minutes >= 60) moe.n4tsu.dextop.InlineStrings.format(tr("ui0H1Min"), minutes / 60, minutes % 60) else moe.n4tsu.dextop.InlineStrings.format(tr("ui0Min"), minutes),
                     Glyph.SCHEDULE)
             }
-            power.temperatureCelsius?.let { rows += settingRow(tr("温度", "Temperature"), "%.1f °C".format(it), Glyph.THERMOMETER) }
-            rows += settingRow(tr("省電力モード", "Battery saver"), tr("オンの間は残量表示が黄色になります", "The battery ring turns yellow while on"),
-                Glyph.BATTERY_SAVER, control = Toggle(power.batterySaver, tr("省電力モード", "Battery saver")) { on ->
+            power.temperatureCelsius?.let { rows += settingRow(tr("uiTemperature"), "%.1f °C".format(it), Glyph.THERMOMETER) }
+            rows += settingRow(tr("uiBatterySaver1ab7b204"), tr("uiTheBatteryRingTurnsYellowWhileOn"),
+                Glyph.BATTERY_SAVER, control = Toggle(power.batterySaver, tr("uiBatterySaver1ab7b204")) { on ->
                     host.autoLoad(body, { controls.setBatterySaver(on) }) {
                         host.autoTrayChanged()
                         postDelayed({ if (page != null && pageKind == "qs:battery") showPage("qs:battery") }, 800L)
                     }
                 })
-            rows += settingRow(tr("Androidのバッテリー設定", "Android battery settings"), glyph = Glyph.SETTINGS) {
+            rows += settingRow(tr("uiAndroidBatterySettings"), glyph = Glyph.SETTINGS) {
                 host.autoOpenSettings(android.content.Intent.ACTION_POWER_USAGE_SUMMARY)
             }
             section(content, "")
@@ -1730,10 +1819,10 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val body = column()
         val items = NotificationCenter.all()
         val clearable = items.filter { it.clearable }
-        subHeader(body, tr("通知", "Notifications"), if (clearable.isEmpty()) null
-            else textButton(tr("すべて消去", "Clear all")) { clearable.forEach(host::autoDismissNotification) })
+        subHeader(body, tr("uiNotifications"), if (clearable.isEmpty()) null
+            else textButton(tr("uiClearAll")) { clearable.forEach(host::autoDismissNotification) })
         if (items.isEmpty()) {
-            body.addView(label(tr("通知はありません", "No notifications"), 15f, colors.secondary).apply {
+            body.addView(label(tr("uiNoNotifications"), 15f, colors.secondary).apply {
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, dp(160)))
             return pageFrame(body, scroll = true)
@@ -1756,7 +1845,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             if (item.title.isNotEmpty()) text.addView(label(item.title, 15f, bold = true), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
             if (item.text.isNotEmpty()) text.addView(label(item.text, 13f, colors.secondary, lines = 2), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
             entry.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            if (item.clearable) entry.addView(Tap(tr("通知を消去", "Dismiss"), shape = dp(36), iconPx = dp(18),
+            if (item.clearable) entry.addView(Tap(tr("uiDismiss"), shape = dp(36), iconPx = dp(18),
                 action = { host.autoDismissNotification(item) }).apply { glyph = Glyph.CLOSE },
                 LinearLayout.LayoutParams(dp(TOUCH), dp(TOUCH)))
             pressable(entry, listOf(item.app, item.title, item.text).filter { it.isNotEmpty() }.joinToString(", "), CORNER) {
@@ -1783,23 +1872,47 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             setPadding(dp(14), dp(8), dp(14), dp(14))
             isClickable = true
         }
-        sheet.addView(header(tr("画面", "Screen"), Tap(tr("閉じる", "Close"), shape = dp(36), iconPx = dp(20),
+        sheet.addView(header(tr("uiScreen"), Tap(tr("uiClose"), shape = dp(36), iconPx = dp(20),
             action = { hidePage() }).apply { glyph = Glyph.CLOSE; fill = colors.raised }),
             LinearLayout.LayoutParams(-1, dp(MIN_TOUCH)))
 
-        fun caption(text: String) = label(text, 12f, colors.secondary).apply { setPadding(dp(4), 0, 0, 0) }
-        fun actions(vararg items: Triple<String, Glyph, () -> Unit>): LinearLayout = LinearLayout(context).apply {
-            items.forEachIndexed { index, (title, glyph, action) ->
-                addView(tile(title, "", null, glyph, compact = true, action = action),
-                    LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) leftMargin = gap })
+        fun caption(text: String) = label(text, 12f, colors.secondary, bold = true).apply { setPadding(dp(4), 0, 0, 0) }
+        /** A text button that never truncates: it shrinks its text before it would. */
+        fun chip(title: String, color: Int = colors.text, glyph: Glyph? = null, size: Float = 15f, filled: Boolean = true, action: () -> Unit): View =
+            LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                if (filled) background = card(colors.raised, 24)
+                setPadding(dp(10), 0, dp(10), 0)
+                if (glyph != null) addView(Tap(title, shape = dp(22), iconPx = dp(20), circle = false, action = {}).apply {
+                    this.glyph = glyph
+                    tint = colors.accent
+                    isClickable = false
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(8) })
+                addView(label(title, size, color, bold = true).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                }, LinearLayout.LayoutParams(-2, -1))
+                pressable(this, title, 24, action = action)
+            }
+        fun row(vararg items: View, height: Int = dp(TOUCH), weights: FloatArray? = null) = LinearLayout(context).apply {
+            items.forEachIndexed { index, item ->
+                addView(item, LinearLayout.LayoutParams(0, height, weights?.get(index) ?: 1f).apply { if (index > 0) leftMargin = gap })
             }
         }
-        val layout = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        layout.addView(caption(tr("配置", "Layout")), LinearLayout.LayoutParams(-1, -2))
-        layout.addView(segmented(listOf("single" to tr("1画面", "One app"), "split" to tr("2画面", "Two apps")),
+        fun section(title: String, top: Int = dp(14)) = caption(title).also {
+            sheet.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = top; bottomMargin = dp(6) })
+        }
+
+        // Layout: one or two apps, and full screen beside it.
+        section(tr("uiLayout"), top = dp(4))
+        val split = segmented(listOf("single" to tr("uiOneApp"), "split" to tr("uiTwoApps")),
             if (ws.split) "split" else "single", fill = true) {
             if (it == "single") { host.singleAuto(ws.focusedPane); hidePage() } else host.splitAuto()
-        }, LinearLayout.LayoutParams(-1, dp(TOUCH)).apply { topMargin = dp(4) })
+        }
+        if (ws.primary != null) {
+            sheet.addView(row(split, chip(tr("uiFullScreen"), glyph = Glyph.MAXIMIZE) { hidePage(); setFullscreen(true) },
+                weights = floatArrayOf(2f, 1f)), LinearLayout.LayoutParams(-1, -2))
+        } else sheet.addView(split, LinearLayout.LayoutParams(-1, dp(TOUCH)))
         if (ws.split) {
             val ratio = when {
                 abs(ws.ratio - .33f) < .05f -> "1:2"
@@ -1807,66 +1920,63 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                 abs(ws.ratio - .67f) < .05f -> "2:1"
                 else -> ""
             }
-            layout.addView(segmented(listOf("1:2" to "1 : 2", "1:1" to "1 : 1", "2:1" to "2 : 1"), ratio, fill = true) {
+            sheet.addView(segmented(listOf("1:2" to "1 : 2", "1:1" to "1 : 1", "2:1" to "2 : 1"), ratio, fill = true) {
                 host.resizeAuto(when (it) { "1:2" -> .33f; "2:1" -> .67f; else -> .5f }, true)
                 showPage("display")
             }, LinearLayout.LayoutParams(-1, dp(TOUCH)).apply { topMargin = gap })
-            val first = paneName(0, landscape)
-            val second = paneName(1, landscape)
-            layout.addView(actions(
-                Triple(tr("入れ替え", "Swap"), Glyph.REFRESH, { host.swapAuto(); hidePage() }),
-                Triple(moe.n4tsu.dextop.InlineStrings.format(tr("{0}を変更", "Change {0}"), first), Glyph.APPS, { showPage("apps", 0) }),
-                Triple(moe.n4tsu.dextop.InlineStrings.format(tr("{0}を変更", "Change {0}"), second), Glyph.APPS, { showPage("apps", 1) }),
-            ), LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = gap })
+            sheet.addView(row(
+                chip(tr("uiSwapa19300a9"), colors.secondary, Glyph.REFRESH, 14f, filled = false) { host.swapAuto(); hidePage() },
+                chip(moe.n4tsu.dextop.InlineStrings.format(tr("uiChange0"), paneName(0, landscape)), colors.secondary, Glyph.APPS, 14f, filled = false) { showPage("apps", 0) },
+                chip(moe.n4tsu.dextop.InlineStrings.format(tr("uiChange0"), paneName(1, landscape)), colors.secondary, Glyph.APPS, 14f, filled = false) { showPage("apps", 1) },
+                height = dp(MIN_TOUCH),
+            ), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
         }
 
-        val view = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        // Zoom of the active app: a stepper, so every value is readable.
         val active = host.tasks().firstOrNull { it.id == ws.active() }
         val scale = host.autoScale()
-        view.addView(caption(if (active != null) moe.n4tsu.dextop.InlineStrings.format(tr("拡大率 · {0}", "Zoom · {0}"), active.label) else tr("拡大率", "Zoom")),
-            LinearLayout.LayoutParams(-1, -2))
         if (active != null && scale != null) {
             val steps = listOf(.75f, .9f, 1f, 1.15f, 1.3f, 1.5f)
-            val nearest = steps.minByOrNull { abs(it - scale) } ?: 1f
-            view.addView(segmented(steps.map { "$it" to "${(it * 100).roundToInt()}%" }, "$nearest", fill = true) {
-                host.setAutoScale(it.toFloat())
+            val index = steps.indices.minByOrNull { abs(steps[it] - scale) } ?: 2
+            fun step(to: Int) {
+                if (to !in steps.indices || to == index) return
+                host.setAutoScale(steps[to])
                 showPage("display")
-            }, LinearLayout.LayoutParams(-1, dp(TOUCH)).apply { topMargin = dp(4) })
-        } else {
-            view.addView(label(tr("アプリを開くと変更できます", "Open an app to change its zoom"), 13f, colors.secondary).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(4), 0, 0, 0)
-            }, LinearLayout.LayoutParams(-1, dp(TOUCH)))
+            }
+            fun round(text: String, enabled: Boolean, to: Int) = label(text, 22f, if (enabled) colors.text else colors.secondary, bold = true).apply {
+                gravity = Gravity.CENTER
+                background = card(colors.raised, 24)
+                pressable(this, text, 24) { step(to) }
+            }
+            val zoom = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            zoom.addView(caption(moe.n4tsu.dextop.InlineStrings.format(tr("uiZoom0"), active.label)),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            if (index != 2) zoom.addView(textButton(tr("uiReset")) { step(2) }, LinearLayout.LayoutParams(-2, dp(MIN_TOUCH)))
+            zoom.addView(round("−", index > 0, index - 1), LinearLayout.LayoutParams(dp(MIN_TOUCH), dp(MIN_TOUCH)))
+            zoom.addView(label("${(steps[index] * 100).roundToInt()}%", 17f, bold = true).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(dp(72), -2))
+            zoom.addView(round("+", index < steps.lastIndex, index + 1), LinearLayout.LayoutParams(dp(MIN_TOUCH), dp(MIN_TOUCH)))
+            sheet.addView(zoom, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
         }
+
+        // Running apps: both close actions side by side.
         val all = host.tasks()
         val hidden = all.filterNot { ws.visible(it.id) }
-        if (ws.primary != null) view.addView(actions(Triple(tr("全画面表示", "Full screen"), Glyph.MAXIMIZE, { hidePage(); setFullscreen(true) })),
-            LinearLayout.LayoutParams(-1, dp(56)).apply { topMargin = gap })
         if (all.isNotEmpty()) {
-            view.addView(caption(moe.n4tsu.dextop.InlineStrings.format(tr("使用中のアプリ {0}件", "{0} running apps"), all.size)),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            val closing = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            if (hidden.isNotEmpty()) closing.addView(tile(tr("表示中以外を閉じる", "Close hidden"), "", null, Glyph.CLOSE, compact = true) {
-                closeAllApps(hidden)
-                hidePage()
-            }, LinearLayout.LayoutParams(-1, dp(TOUCH)).apply { bottomMargin = gap })
+            sheet.addView(View(context).apply { setBackgroundColor(colors.raised) },
+                LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(14); bottomMargin = dp(6) })
             // Closing everything takes a second press, so a stray touch while driving cannot do it.
             var armed = false
             lateinit var closeAll: View
-            closeAll = tile(tr("すべてのアプリを閉じる", "Close all apps"), "", null, Glyph.CLOSE, compact = true) {
-                val title = ((closeAll as ViewGroup).getChildAt(1) as TextView)
+            closeAll = chip(tr("uiCloseAllApps"), BATTERY_LOW, size = 14f, filled = false) {
+                val title = (closeAll as ViewGroup).getChildAt(0) as TextView
                 if (!armed) {
                     armed = true
-                    swapText(title, tr("もう一度押して閉じる", "Press again to close"))
-                    title.setTextColor(BATTERY_LOW)
-                    closeAll.animate().scaleX(1.03f).scaleY(1.03f).setDuration(TRANSITION_MS / 2).withEndAction {
-                        closeAll.animate().scaleX(1f).scaleY(1f).setDuration(TRANSITION_MS).setInterpolator(SPRING).start()
-                    }.start()
+                    swapText(title, tr("uiPressAgainToClose"))
                     postDelayed({
                         if (armed && closeAll.isAttachedToWindow) {
                             armed = false
-                            swapText(title, tr("すべてのアプリを閉じる", "Close all apps"))
-                            title.setTextColor(colors.text)
+                            swapText(title, tr("uiCloseAllApps"))
                         }
                     }, 3_000L)
                 } else {
@@ -1875,24 +1985,14 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
                     closeAllApps()
                 }
             }
-            closing.addView(closeAll, LinearLayout.LayoutParams(-1, dp(TOUCH)))
-            view.addView(closing, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            val items = buildList {
+                if (hidden.isNotEmpty()) add(chip(tr("uiCloseHidden"), colors.secondary, size = 14f, filled = false) { closeAllApps(hidden); hidePage() })
+                add(closeAll)
+            }
+            sheet.addView(row(*items.toTypedArray(), height = dp(MIN_TOUCH)), LinearLayout.LayoutParams(-1, -2))
         }
 
-        if (area.width() >= dp(620)) {
-            val columns = LinearLayout(context)
-            columns.addView(layout, LinearLayout.LayoutParams(0, -2, 1f))
-            columns.addView(view, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(14) })
-            sheet.addView(columns, LinearLayout.LayoutParams(-1, -2))
-        } else {
-            sheet.addView(layout, LinearLayout.LayoutParams(-1, -2))
-            sheet.addView(view, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-        }
-        if (ws.split) sheet.addView(label(tr("中央の仕切りをドラッグして比率を変更、長押しで1 : 1", "Drag the divider to resize, long press for 1 : 1"),
-            11f, colors.secondary).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(-1, -2).apply { topMargin = gap })
-
-        val sheetWidth = minOf(area.width() - gap * 2, dp(720))
+        val sheetWidth = minOf(area.width() - gap * 2, dp(560))
         val scroll = ScrollView(context).apply {
             isVerticalScrollBarEnabled = false
             addView(sheet)
@@ -1955,7 +2055,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             orientation = LinearLayout.VERTICAL
             setPadding(dp(10), 0, 0, 0)
             addView(label(task.label, 15f, bold = true))
-            addView(label(tr("表示中", "On screen"), 12f, colors.secondary), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
+            addView(label(tr("uiOnScreen"), 12f, colors.secondary), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(2) })
         }, LinearLayout.LayoutParams(0, -2, 1f))
         panel.addView(head, LinearLayout.LayoutParams(-1, -2))
         panel.addView(View(context).apply { setBackgroundColor(colors.separator) },
@@ -1979,21 +2079,23 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         val packageName = task.packageName?.takeIf { name -> host.applications().any { it.packageName == name } }
         if (packageName != null) {
             val pinned = packageName in favorites()
-            item(if (pinned) tr("ホーム画面から外す", "Unpin from Home") else tr("ホーム画面に固定", "Pin to Home"),
+            item(if (pinned) tr("uiUnpinFromHome") else tr("uiPinToHome"),
                 if (pinned) Glyph.CLOSE else Glyph.PIN) {
                 toggleFavorite(packageName, refresh = false)
                 dismissBubble()
             }
         }
         val pane = when (task.id) { ws.primary -> 0; ws.secondary -> 1; else -> null }
-        if (ws.split && pane != null) item(tr("このアプリだけ表示", "Show only this app"), Glyph.MAXIMIZE) {
+        if (ws.split && pane != null) item(tr("uiShowOnlyThisApp"), Glyph.MAXIMIZE) {
             dismissBubble()
             host.singleAuto(pane)
-        } else item(tr("全画面表示", "Full screen"), Glyph.MAXIMIZE) {
+        }
+        // Full screen hides only the rail, so a split stays as it is.
+        if (!immersive) item(tr("uiFullScreen"), Glyph.MAXIMIZE) {
             dismissBubble()
             setFullscreen(true)
         }
-        item(tr("アプリを終了", "Quit app"), Glyph.CLOSE, BATTERY_LOW) {
+        item(tr("uiQuitApp"), Glyph.CLOSE, BATTERY_LOW) {
             dismissBubble()
             host.closeAuto(task.id)
         }
@@ -2072,7 +2174,12 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         showPage("apps")
     }
 
+    /** Applications opened here, latest first; they fill the home grid after the favourites. */
+    private fun recent() = prefs.getString("recent", "").orEmpty().split('\n').filter { it.isNotEmpty() }
+
     private fun open(packageName: String, pane: Int?) {
+        prefs.edit().putString("recent", (listOf(packageName) + recent().filter { it != packageName })
+            .take(RECENT_APPS).joinToString("\n")).apply()
         host.launchAuto(packageName, pane)
         hidePage()
     }
@@ -2093,14 +2200,12 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             ?: candidates.minByOrNull { it.label.lowercase() }
     }
 
-    private fun resolveMaps() = resolve(host.applications().filter(::isMaps),
-        listOf("com.google.android.apps.maps", "com.waze", "jp.co.yahoo.android.apps.navi"))
+    private fun resolveMaps() = resolve(host.applications().filter(::isMaps), MAPS_APPS)
 
     private fun resolveMusic(): PlasmaApp? {
         val apps = host.applications()
         media?.packageName?.let { name -> apps.firstOrNull { it.packageName == name }?.let { return it } }
-        return resolve(apps.filter(::isMusic),
-            listOf("com.google.android.apps.youtube.music", "com.spotify.music", "com.amazon.mp3"))
+        return resolve(apps.filter(::isMusic), MUSIC_APPS)
     }
     // endregion
 
@@ -2154,41 +2259,6 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         pressable(this, title, 12, action = action)
     }
 
-    /** A card with an icon above a title; the whole card is the touch target. */
-    private fun tile(
-        title: String,
-        subtitle: String,
-        icon: Drawable?,
-        glyph: Glyph,
-        compact: Boolean = false,
-        long: (() -> Unit)? = null,
-        action: () -> Unit,
-    ): View {
-        val box = LinearLayout(context).apply {
-            orientation = if (compact) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
-            gravity = if (compact) Gravity.CENTER else Gravity.START or Gravity.BOTTOM
-            background = card(if (compact) colors.raised else colors.card, 14)
-            setPadding(dp(12), dp(10), dp(10), dp(10))
-        }
-        val iconView = Tap(title, shape = dp(30), iconPx = dp(if (icon != null) 30 else 24), circle = false, action = {}).apply {
-            if (icon != null) drawable = icon else this.glyph = glyph
-            tint = colors.accent
-            isClickable = false
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        box.addView(iconView, LinearLayout.LayoutParams(dp(30), dp(30)))
-        if (compact) {
-            box.addView(label(title, 13f, bold = true), LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        } else {
-            box.addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
-            box.addView(label(title, 15f, bold = true), LinearLayout.LayoutParams(-1, -2))
-            if (subtitle.isNotEmpty()) box.addView(label(subtitle, 11f, colors.secondary),
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
-        }
-        pressable(box, if (subtitle.isEmpty()) title else "$title, $subtitle", 14, long, action)
-        return box
-    }
-
     private fun appCell(
         app: PlasmaApp,
         iconSize: Int,
@@ -2212,8 +2282,8 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         cell.addView(label(app.label, textSize).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
         val description = if (long == null) app.label
-            else app.label + if (favorite) tr("。長押しでお気に入りから削除", ". Long press to remove from favorites")
-                else tr("。長押しでお気に入りに追加", ". Long press to add to favorites")
+            else app.label + if (favorite) tr("uiLongPressToRemoveFromFavorites")
+                else tr("uiLongPressToAddToFavorites")
         pressable(cell, description, 14, long, action)
         return cell
     }
@@ -2481,16 +2551,16 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             when {
                 t.wifiConnected -> drawGlyph(canvas, Glyph.WIFI, t.networkLevel, colors.text, cx, cy, inner)
                 t.networkGlyph == Glyph.ETHERNET -> drawGlyph(canvas, Glyph.ETHERNET, 1f, colors.text, cx, cy, inner)
-                cellular && t.cellularType != null -> {
+                // On mobile data the centre reads the battery; the dots beside it show the signal.
+                cellular -> {
                     textPaint.color = colors.text
                     textPaint.textSize = radius * .82f
-                    val label = t.cellularType.orEmpty()
+                    val label = "${(t.battery.coerceIn(0f, 1f) * 100).roundToInt()}"
                     val fit = radius * 1.5f
                     val w = textPaint.measureText(label)
                     if (w > fit) textPaint.textSize *= fit / w
                     canvas.drawText(label, cx, cy - (textPaint.ascent() + textPaint.descent()) / 2f, textPaint)
                 }
-                cellular -> drawGlyph(canvas, Glyph.CELLULAR, t.cellularLevel, colors.text, cx, cy, inner)
                 t.networkGlyph == Glyph.AIRPLANE -> drawGlyph(canvas, Glyph.AIRPLANE, 1f, colors.secondary, cx, cy, inner)
                 else -> drawGlyph(canvas, Glyph.WIFI_OFF, 1f, colors.secondary, cx, cy, inner)
             }
@@ -2606,6 +2676,8 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
             set(value) { field = value.coerceIn(0f, 1f); invalidate() }
         var fillColor: Int? = null
             set(value) { field = value; invalidate() }
+        /** Fills the width it is given instead of drawing a short bar in the middle. */
+        var stretch = false
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var animator: android.animation.ValueAnimator? = null
 
@@ -2626,7 +2698,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
         }
 
         override fun onDraw(canvas: Canvas) {
-            val w = dpf(28f).coerceAtMost(width.toFloat())
+            val w = if (stretch) width - dpf(12f) else dpf(28f).coerceAtMost(width.toFloat())
             val h = dpf(6f)
             val left = (width - w) / 2f
             val top = (height - h) / 2f
@@ -2647,7 +2719,7 @@ internal class DextopAutoView(context: Context, private val host: AutoUiHost) : 
 
         init {
             isClickable = true
-            contentDescription = tr("分割比率を変更。長押しで1 : 1", "Resize split. Long press for 1 : 1")
+            contentDescription = tr("uiResizeSplitLongPressFor11")
             setOnLongClickListener {
                 if (!dragging) host.resizeAuto(.5f, true)
                 true

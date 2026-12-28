@@ -37,19 +37,19 @@ internal class LinuxAudio(
 
     fun generation(containerId: String) = outputs[containerId]?.takeIf { it.process.isAlive }?.generation ?: 0
 
-    private fun cookie(containerId: String): File = File(LinuxPaths.rootfs(containerId), "root/.config/pulse/dextop-cookie")
+    private fun cookie(containerId: String): File = File(LinuxPaths.rootfs(containerId), LinuxUser.home(containerId).removePrefix("/") + "/.config/pulse/dextop-cookie")
     fun environment(containerId: String): List<String> = listOf(
-        "PULSE_SERVER=$PULSE_SERVER", "PULSE_COOKIE=/root/.config/pulse/dextop-cookie")
+        "PULSE_SERVER=$PULSE_SERVER", "PULSE_COOKIE=${LinuxUser.home(containerId)}/.config/pulse/dextop-cookie")
 
     @Synchronized fun openStream(containerId: String): ParcelFileDescriptor {
-        check(running(containerId)) { "Container audio is not running" }
+        check(running(containerId)) { moe.n4tsu.dextop.localText("uiContainerAudioIsNotRunning") }
         val builder = proot().guest(containerId,
             "exec parec --raw --device=dextop.monitor --format=s16le --rate=48000 --channels=2 " +
                 "--latency-msec=20 --process-time-msec=5 --client-name='Dextop audio output'")
         val pid = IntArray(1)
         val descriptor = LinuxPty.nativeSpawnPipe(builder.command().toTypedArray(),
             builder.environment().map { "${it.key}=${it.value}" }.toTypedArray(), pid)
-        check(descriptor >= 0) { "Cannot open audio pipe: ${-descriptor}" }
+        check(descriptor >= 0) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiCannotOpenAudioPipe0"), -descriptor) }
         Thread({ LinuxPty.nativeWaitFor(pid[0]) }, "DextopAudioWait").apply { isDaemon = true; start() }
         return ParcelFileDescriptor.adoptFd(descriptor)
     }
@@ -97,11 +97,11 @@ internal class LinuxAudio(
         val script = """
             set -e
             mkdir -p /tmp/dextop-pulse
-            rm -rf /tmp/dextop-pulse/native /root/.config/pulse/*-runtime
+            rm -rf /tmp/dextop-pulse/native ${LinuxUser.home(containerId)}/.config/pulse/*-runtime
             exec pulseaudio --daemonize=no --exit-idle-time=-1 --disallow-exit -n --use-pid-file=no \
                 --log-target=stderr --log-level=warning \
                 --load="module-null-sink sink_name=dextop rate=48000 channels=2 sink_properties=device.description=Dextop" \
-                --load="module-native-protocol-unix socket=/tmp/dextop-pulse/native auth-anonymous=0 auth-cookie-enabled=1 auth-cookie=/root/.config/pulse/dextop-cookie" \
+                --load="module-native-protocol-unix socket=/tmp/dextop-pulse/native auth-anonymous=0 auth-cookie-enabled=1 auth-cookie=${LinuxUser.home(containerId)}/.config/pulse/dextop-cookie" \
                 --load="module-always-sink" \
                 --load="module-null-sink sink_name=dextop_mic rate=48000 channels=1 sink_properties=device.description=Dextop-Microphone-Input" \
                 --load="module-remap-source master=dextop_mic.monitor source_name=dextop_microphone channels=1 source_properties=device.description=Android-Microphone" \
@@ -133,7 +133,8 @@ internal class LinuxAudio(
             i=0
             until pactl info >/dev/null 2>&1 || [ ${'$'}i -ge 100 ]; do sleep 0.1; i=${'$'}((i + 1)); done
             pactl set-default-source dextop_microphone 2>/dev/null
-            count() { pactl list short source-outputs 2>/dev/null | awk '${'$'}3 != "-"' | wc -l; }
+            source=${'$'}(pactl list short sources 2>/dev/null | awk '${'$'}2 == "dextop_microphone" { print ${'$'}1; exit }')
+            count() { pactl list short source-outputs 2>/dev/null | awk -v source="${'$'}source" '${'$'}2 == source && ${'$'}3 != "-"' | wc -l; }
             count
             pactl subscribe 2>/dev/null | while read -r line; do
                 case "${'$'}line" in *source-output*) count ;; esac
@@ -154,7 +155,7 @@ internal class LinuxAudio(
 
     /** Write end of the container's microphone; Android's recording is played into its input sink. */
     @Synchronized fun openMicrophone(containerId: String): ParcelFileDescriptor {
-        check(running(containerId)) { "Container audio is not running" }
+        check(running(containerId)) { moe.n4tsu.dextop.localText("uiContainerAudioIsNotRunning") }
         val process = proot().guest(containerId,
             "exec pacat --playback --raw --device=dextop_mic --format=s16le --rate=48000 --channels=1 " +
                 "--latency-msec=30 --client-name='Android microphone'").redirectErrorStream(true).start()

@@ -75,68 +75,47 @@ class _DisplayEnvironmentSettingsCardState
         autoHideTaskbar = previousTaskbar;
         forceInternal120Hz = previous120Hz;
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(exception.toString())));
+      M3ESnackbar.show(context, message: exception.toString());
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final column = Column(
-      children: [
-        if (widget.showConvenience)
-          SwitchListTile(
-            secondary: const Icon(Icons.phone_android_rounded),
-            title: Text(currentLocalizations().samsungIncludePhoneDisplay),
-            subtitle: Text(currentLocalizations().displayIncludePhoneSummary),
-            value: includePhoneDisplay,
-            onChanged: loading
-                ? null
-                : (value) => save('includePhoneDisplay', value),
-          ),
-        if (widget.showConvenience) const Divider(height: 1),
-        if (widget.showConvenience)
-          SwitchListTile(
-            secondary: const Icon(Icons.vertical_align_bottom_rounded),
-            title: Text(currentLocalizations().samsungAutoHideTaskbar),
-            subtitle: Text(
-              currentLocalizations().displayAutoHideTaskbarSummary,
-            ),
-            value: autoHideTaskbar,
-            onChanged: loading
-                ? null
-                : (value) => save('autoHideTaskbar', value),
-          ),
-        if (widget.showDisplay && supportsInternal120Hz) ...[
-          if (widget.displayLeadingDivider) const Divider(height: 1),
-          SwitchListTile(
-            secondary: const Icon(Icons.speed_rounded),
-            title: Text(currentLocalizations().displayForceInternal120Hz),
-            subtitle: Text(
-              currentLocalizations().displayForceInternal120HzSummary,
-            ),
-            value: forceInternal120Hz,
-            onChanged: loading
-                ? null
-                : (value) => save('forceInternal120Hz', value),
-          ),
-        ],
-      ],
-    );
-    if (!widget.wrapInCard) return column;
-    return Card(
-      child: ListTileTheme(
-        data: const ListTileThemeData(
-          dense: true,
-          minTileHeight: 64,
-          minVerticalPadding: 6,
-          contentPadding: EdgeInsets.symmetric(horizontal: 16),
-          visualDensity: VisualDensity(vertical: -1),
+    final items = <Widget>[
+      if (widget.showConvenience)
+        DextopToggle(
+          icon: M3EIcons.phone_android_rounded,
+          title: currentLocalizations().samsungIncludePhoneDisplay,
+          subtitle: currentLocalizations().displayIncludePhoneSummary,
+          value: includePhoneDisplay,
+          enabled: !loading,
+          onChanged: loading
+              ? null
+              : (value) => save('includePhoneDisplay', value),
         ),
-        child: column,
-      ),
-    );
+      if (widget.showConvenience)
+        DextopToggle(
+          icon: M3EIcons.vertical_align_bottom_rounded,
+          title: currentLocalizations().samsungAutoHideTaskbar,
+          subtitle: currentLocalizations().displayAutoHideTaskbarSummary,
+          value: autoHideTaskbar,
+          enabled: !loading,
+          onChanged: loading ? null : (value) => save('autoHideTaskbar', value),
+        ),
+      if (widget.showDisplay && supportsInternal120Hz)
+        DextopToggle(
+          icon: M3EIcons.speed_rounded,
+          title: currentLocalizations().displayForceInternal120Hz,
+          subtitle: currentLocalizations().displayForceInternal120HzSummary,
+          value: forceInternal120Hz,
+          enabled: !loading,
+          onChanged: loading
+              ? null
+              : (value) => save('forceInternal120Hz', value),
+        ),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return EnsureDextopExpressive(child: DextopGroup(children: items));
   }
 }
 
@@ -147,7 +126,11 @@ class DisplaySettingsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(currentLocalizations().displaySettingsTitle)),
+    backgroundColor: Theme.of(context).colorScheme.surface,
+    appBar: M3EAppBar.top(
+      automaticallyImplyLeading: true,
+      titleText: currentLocalizations().displaySettingsTitle,
+    ),
     body: DisplayTopologyEditor(
       bridge: bridge,
       showSettingsHeader: true,
@@ -165,16 +148,17 @@ class ExternalDisplayModeCard extends StatefulWidget {
   final NativeBridge bridge;
 
   @override
-  State<ExternalDisplayModeCard> createState() => _ExternalDisplayModeCardState();
+  State<ExternalDisplayModeCard> createState() =>
+      _ExternalDisplayModeCardState();
 }
 
 class _ExternalDisplayModeCardState extends State<ExternalDisplayModeCard> {
   Map<String, dynamic> state = const {};
-  String position = 'right';
   String main = '2';
+  String phoneRole = 'phone';
   bool busy = false;
   Timer? monitor;
-  String t(String ja, String en) => localText(context, ja, en);
+  String t(String key) => localText(context, key);
 
   @override
   void initState() {
@@ -198,8 +182,8 @@ class _ExternalDisplayModeCardState extends State<ExternalDisplayModeCard> {
     if (!mounted) return;
     setState(() {
       state = next;
-      position = preferences.getString('external_display_position') ?? 'right';
       main = preferences.getString('external_display_main') ?? '2';
+      phoneRole = preferences.getString('external_display_phone') ?? 'phone';
     });
   }
 
@@ -211,14 +195,13 @@ class _ExternalDisplayModeCardState extends State<ExternalDisplayModeCard> {
     if (!mounted) return;
     setState(() => busy = false);
     if (outcome == 'ok') return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(switch (outcome) {
-          'no_session' => t('デスクトップを開始してから選んでください', 'Start the desktop first'),
-          'no_display' => t('外部ディスプレイが見つかりません', 'The external display is gone'),
-          _ => t('外部ディスプレイに表示できませんでした', 'Could not show the desktop on the external display'),
-        }),
-      ),
+    M3ESnackbar.show(
+      context,
+      message: switch (outcome) {
+        'no_session' => t('uiStartTheDesktopFirst'),
+        'no_display' => t('uiTheExternalDisplayIsGone'),
+        _ => t('uiCouldNotShowTheDesktopOnTheExternalDisplay'),
+      },
     );
   }
 
@@ -227,78 +210,170 @@ class _ExternalDisplayModeCardState extends State<ExternalDisplayModeCard> {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(key, value);
     setState(() {
-      if (key == 'external_display_position') {
-        position = value;
+      if (key == 'external_display_phone') {
+        phoneRole = value;
       } else {
         main = value;
       }
     });
-    if (state['mode'] == 'extend') await choose('extend');
+    final mode = state['mode'];
+    if (mode == 'extend' || mode == 'external') await choose(mode as String);
   }
 
-  Widget dropdown(String value, Map<String, String> items, ValueChanged<String>? onChanged) =>
-      DropdownButton<String>(
-        value: value,
-        underline: const SizedBox.shrink(),
-        borderRadius: BorderRadius.circular(16),
-        onChanged: onChanged == null ? null : (next) {
-          if (next != null && next != value) onChanged(next);
+  Future<void> _pickString(
+    String title,
+    IconData icon,
+    String current,
+    Map<String, String> items,
+    ValueChanged<String> onSelected,
+  ) async {
+    final selected = await M3EDialog.show<String>(
+      context,
+      dialog: Builder(
+        builder: (dialogContext) {
+          final colors = Theme.of(dialogContext).colorScheme;
+          return M3EDialog(
+            icon: Icon(icon),
+            title: title,
+            content: DextopGroup(
+              color: colors.surfaceContainer,
+              children: [
+                for (final entry in items.entries)
+                  DextopChoice<String>(
+                    value: entry.key,
+                    groupValue: current,
+                    allowReselect: true,
+                    title: entry.value,
+                    onChanged: (next) => Navigator.pop(dialogContext, next),
+                  ),
+              ],
+            ),
+          );
         },
-        items: [
-          for (final entry in items.entries)
-            DropdownMenuItem(value: entry.key, child: Text(entry.value)),
-        ],
-      );
+      ),
+    );
+    if (selected != null && selected != current) onSelected(selected);
+  }
 
   @override
   Widget build(BuildContext context) {
     if (state['connected'] != true) return const SizedBox.shrink();
     final mode = state['mode'] as String? ?? 'off';
     final running = state['running'] == true;
-    final enabled = running && !busy;
-    final name = state['name'] as String? ?? t('外部ディスプレイ', 'External display');
+    final enabled = !busy;
+    final name = state['name'] as String? ?? t('uiExternalDisplay');
+    final modeItems = {
+      'mirror': t('uiDuplicateTheseDisplays'),
+      'extend': t('uiExtendTheseDisplays'),
+      'off': t('uiShowOnlyOn1'),
+      'external': t('uiShowOnlyOn2'),
+    };
+    final phoneItems = {
+      'phone': t('uiPhone'),
+      'touchpad': t('uiTrackpadAndKeyboard'),
+    };
+    final mainItems = {
+      '1': t('ui1Phone'),
+      '2': inlineFormat(t('ui20'), [name]),
+    };
     return Padding(
-      padding: const EdgeInsets.only(top: 12),
-      child: Card(
-        margin: EdgeInsets.zero,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.connected_tv_outlined),
-              title: Text(t('複数のディスプレイ', 'Multiple displays')),
-              subtitle: Text(
-                running
-                    ? inlineFormat(t('1: スマホ / 2: {0}', '1: Phone / 2: {0}'), [name])
-                    : t('デスクトップを開始すると選べます', 'Start the desktop to choose'),
-              ),
-              trailing: dropdown(mode, {
-                'mirror': t('表示画面を複製する', 'Duplicate these displays'),
-                'extend': t('表示画面を拡張する', 'Extend these displays'),
-                'off': t('1 のみに表示する', 'Show only on 1'),
-                'external': t('2 のみに表示する', 'Show only on 2'),
-              }, enabled ? choose : null),
+      padding: const EdgeInsets.only(top: 14),
+      child: DextopGroup(
+        children: [
+          M3EListItem(
+            leading: const Icon(M3EIcons.connected_tv_outlined),
+            headline: t('uiMultipleDisplays'),
+            supportingText: running
+                ? inlineFormat(t('ui1Phone20'), [name])
+                : t('uiAppliesWhenTheDesktopStarts'),
+            supportingMaxLines: null,
+            enabled: enabled,
+            trailing: DextopDropdownButton(
+              label: modeItems[mode] ?? mode,
+              enabled: enabled,
+              onPressed: enabled
+                  ? () => _pickString(
+                      t('uiMultipleDisplays'),
+                      M3EIcons.connected_tv_outlined,
+                      mode,
+                      modeItems,
+                      choose,
+                    )
+                  : null,
             ),
-            if (mode == 'extend') ...[
-              const Divider(height: 1),
-              ListTile(
-                title: Text(t('2 の位置', 'Position of 2')),
-                trailing: dropdown(position, {
-                  'left': t('1 の左', 'Left of 1'),
-                  'right': t('1 の右', 'Right of 1'),
-                }, enabled ? (value) => setArrangement('external_display_position', value) : null),
+            onTap: enabled
+                ? () => _pickString(
+                    t('uiMultipleDisplays'),
+                    M3EIcons.connected_tv_outlined,
+                    mode,
+                    modeItems,
+                    choose,
+                  )
+                : null,
+          ),
+          if (mode == 'external')
+            M3EListItem(
+              leading: const Icon(M3EIcons.touch_app_rounded),
+              headline: t('uiUseThePhoneAs'),
+              supportingText: phoneRole == 'phone'
+                  ? t('uiThePhoneWorksAsUsual')
+                  : t('uiControlTheDesktopFromThePhoneScreen'),
+              supportingMaxLines: null,
+              enabled: enabled,
+              trailing: DextopDropdownButton(
+                label: phoneItems[phoneRole] ?? phoneRole,
+                enabled: enabled,
+                onPressed: enabled
+                    ? () => _pickString(
+                        t('uiUseThePhoneAs'),
+                        M3EIcons.touch_app_rounded,
+                        phoneRole,
+                        phoneItems,
+                        (v) => setArrangement('external_display_phone', v),
+                      )
+                    : null,
               ),
-              ListTile(
-                title: Text(t('メインディスプレイ', 'Main display')),
-                subtitle: Text(t('タスクバーを表示する画面です', 'The screen that shows the taskbar')),
-                trailing: dropdown(main, {
-                  '1': t('1（スマホ）', '1 (phone)'),
-                  '2': inlineFormat(t('2（{0}）', '2 ({0})'), [name]),
-                }, enabled ? (value) => setArrangement('external_display_main', value) : null),
+              onTap: enabled
+                  ? () => _pickString(
+                      t('uiUseThePhoneAs'),
+                      M3EIcons.touch_app_rounded,
+                      phoneRole,
+                      phoneItems,
+                      (v) => setArrangement('external_display_phone', v),
+                    )
+                  : null,
+            ),
+          if (mode == 'extend')
+            M3EListItem(
+              leading: const Icon(M3EIcons.monitor_rounded),
+              headline: t('uiMainDisplay'),
+              supportingText: t('uiTheScreenThatShowsTheTaskbar'),
+              supportingMaxLines: null,
+              enabled: enabled,
+              trailing: DextopDropdownButton(
+                label: mainItems[main] ?? main,
+                enabled: enabled,
+                onPressed: enabled
+                    ? () => _pickString(
+                        t('uiMainDisplay'),
+                        M3EIcons.monitor_rounded,
+                        main,
+                        mainItems,
+                        (v) => setArrangement('external_display_main', v),
+                      )
+                    : null,
               ),
-            ],
-          ],
-        ),
+              onTap: enabled
+                  ? () => _pickString(
+                      t('uiMainDisplay'),
+                      M3EIcons.monitor_rounded,
+                      main,
+                      mainItems,
+                      (v) => setArrangement('external_display_main', v),
+                    )
+                  : null,
+            ),
+        ],
       ),
     );
   }
@@ -311,7 +386,11 @@ class DisplayTopologyPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(currentLocalizations().topologyTitle)),
+    backgroundColor: Theme.of(context).colorScheme.surface,
+    appBar: M3EAppBar.top(
+      automaticallyImplyLeading: true,
+      titleText: currentLocalizations().topologyTitle,
+    ),
     body: DisplayTopologyEditor(bridge: bridge),
   );
 }
@@ -373,55 +452,57 @@ class _DisplayResolutionListPageState extends State<DisplayResolutionListPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(currentLocalizations().displayResolutionListTitle),
+    backgroundColor: Theme.of(context).colorScheme.surface,
+    appBar: M3EAppBar.top(
+      automaticallyImplyLeading: true,
+      titleText: currentLocalizations().displayResolutionListTitle,
       actions: [
-        IconButton(
+        M3EIconButton(
+          variant: M3EIconButtonVariant.standard,
           tooltip: currentLocalizations().topologyRefresh,
           onPressed: loading ? null : load,
-          icon: const Icon(Icons.refresh_rounded),
+          icon: const Icon(M3EIcons.refresh_rounded),
         ),
       ],
     ),
     body: loading
-        ? const Center(child: CircularProgressIndicator())
+        ? const Center(
+            child: M3ELoadingIndicator(
+              variant: M3ELoadingIndicatorVariant.contained,
+            ),
+          )
         : error != null
         ? Center(
-            child: FilledButton.tonalIcon(
+            child: M3EButton.tonal(
               onPressed: load,
-              icon: const Icon(Icons.refresh_rounded),
+              icon: const Icon(M3EIcons.refresh_rounded),
               label: Text(currentLocalizations().topologyRefresh),
             ),
           )
         : ListView(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
             children: [
-              Card(
-                child: Column(
-                  children: [
-                    for (var index = 0; index < displays.length; index++) ...[
-                      if (index > 0) const Divider(height: 1),
-                      ListTile(
-                        leading: Icon(
-                          displays[index].dextopOverlay
-                              ? Icons.phone_android_rounded
-                              : Icons.monitor_rounded,
-                        ),
-                        title: Text(displays[index].name),
-                        subtitle: Text(displays[index].modeLabel),
-                        trailing: const Icon(Icons.chevron_right_rounded),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => DisplayResolutionDetailPage(
-                              bridge: widget.bridge,
-                              displayId: displays[index].id,
-                            ),
+              DextopGroup(
+                children: [
+                  for (final item in displays)
+                    M3EListItem(
+                      leading: Icon(
+                        item.dextopOverlay
+                            ? M3EIcons.phone_android_rounded
+                            : M3EIcons.monitor_rounded,
+                      ),
+                      headline: item.name,
+                      supportingText: item.modeLabel,
+                      onTap: () => Navigator.of(context).push(
+                        dextopRoute<void>(
+                          DisplayResolutionDetailPage(
+                            bridge: widget.bridge,
+                            displayId: item.id,
                           ),
                         ),
                       ),
-                    ],
-                  ],
-                ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -503,15 +584,14 @@ class _DisplayResolutionDetailPageState
       );
       await load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(currentLocalizations().displayModeApplied)),
+        M3ESnackbar.show(
+          context,
+          message: currentLocalizations().displayModeApplied,
         );
       }
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        M3ESnackbar.show(context, message: exception.toString());
       }
     } finally {
       if (mounted) setState(() => applying = false);
@@ -531,87 +611,74 @@ class _DisplayResolutionDetailPageState
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          current?.name ?? currentLocalizations().displayDetailsTitle,
-        ),
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      appBar: M3EAppBar.top(
+        automaticallyImplyLeading: true,
+        titleText: current?.name ?? currentLocalizations().displayDetailsTitle,
       ),
       body: loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(
+              child: M3ELoadingIndicator(
+                variant: M3ELoadingIndicatorVariant.contained,
+              ),
+            )
           : error != null || current == null
           ? Center(
-              child: FilledButton.tonalIcon(
+              child: M3EButton.tonal(
                 onPressed: load,
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(M3EIcons.refresh_rounded),
                 label: Text(currentLocalizations().topologyRefresh),
               ),
             )
           : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
               children: [
-                Card(
-                  child: ListTile(
-                    leading: Icon(
-                      current.dextopOverlay
-                          ? Icons.phone_android_rounded
-                          : Icons.monitor_rounded,
+                DextopGroup(
+                  children: [
+                    M3EListItem(
+                      leading: Icon(
+                        current.dextopOverlay
+                            ? M3EIcons.phone_android_rounded
+                            : M3EIcons.monitor_rounded,
+                      ),
+                      headline: current.name,
+                      supportingText:
+                          '${current.widthPx} × ${current.heightPx} · '
+                          '${current.densityDpi} dpi · ID ${current.id}',
                     ),
-                    title: Text(current.name),
-                    subtitle: Text(
-                      '${current.widthPx} × ${current.heightPx} · '
-                      '${current.densityDpi} dpi · ID ${current.id}',
-                    ),
-                  ),
+                  ],
                 ),
-                const SizedBox(height: 20),
-                Text(
+                DextopSection(
                   currentLocalizations().displaySupportedResolutions,
-                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
                 ),
-                const SizedBox(height: 8),
                 if (current.dextopOverlay)
-                  Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.info_outline_rounded),
-                      title: Text(
-                        currentLocalizations().displayDextopResolutionTitle,
+                  DextopGroup(
+                    children: [
+                      M3EListItem(
+                        leading: const Icon(M3EIcons.info_outline_rounded),
+                        headline: currentLocalizations()
+                            .displayDextopResolutionTitle,
+                        supportingText: currentLocalizations()
+                            .displayDextopResolutionSummary,
+                        supportingMaxLines: null,
                       ),
-                      subtitle: Text(
-                        currentLocalizations().displayDextopResolutionSummary,
-                      ),
-                    ),
+                    ],
                   )
                 else
-                  Card(
-                    child: RadioGroup<int>(
-                      groupValue: current.activeModeId,
-                      onChanged: onModeChanged,
-                      child: Column(
-                        children: [
-                          for (
-                            var index = 0;
-                            index < current.supportedModes.length;
-                            index++
-                          ) ...[
-                            if (index > 0) const Divider(height: 1),
-                            RadioListTile<int>(
-                              value: current.supportedModes[index].id,
-                              title: Text(current.supportedModes[index].label),
-                              subtitle:
-                                  current.supportedModes[index].id ==
-                                      current.activeModeId
-                                  ? Text(
-                                      currentLocalizations().displayCurrentMode,
-                                    )
-                                  : null,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
+                  DextopGroup(
+                    children: [
+                      for (final mode in current.supportedModes)
+                        DextopChoice<int>(
+                          value: mode.id,
+                          groupValue: current.activeModeId,
+                          title: mode.label,
+                          subtitle: mode.id == current.activeModeId
+                              ? currentLocalizations().displayCurrentMode
+                              : null,
+                          enabled: !applying,
+                          onChanged: (id) => onModeChanged(id),
+                        ),
+                    ],
                   ),
               ],
             ),
@@ -702,11 +769,6 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
           .toList();
       final signature = topologySignature(next);
       if (!mounted || signature == lastNativeSignature) return;
-      if (next.length < 2) {
-        lastNativeSignature = signature;
-        await Navigator.maybePop(context);
-        return;
-      }
       setState(() {
         displays = next;
         original = {for (final display in next) display.id: display.position};
@@ -792,14 +854,13 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
           selectedDisplayId = null;
         }
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(currentLocalizations().topologyApplied)),
+      M3ESnackbar.show(
+        context,
+        message: currentLocalizations().topologyApplied,
       );
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        M3ESnackbar.show(context, message: exception.toString());
       }
     } finally {
       if (mounted) setState(() => applying = false);
@@ -807,29 +868,34 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
   }
 
   void identify() {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(currentLocalizations().topologyIdentify),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var index = 0; index < displays.length; index++)
-              ListTile(
-                leading: CircleAvatar(child: Text('${index + 1}')),
-                title: Text(displays[index].name),
-                subtitle: Text(
-                  '${displays[index].widthPx} × ${displays[index].heightPx} · ID ${displays[index].id}',
-                ),
+    M3EDialog.show<void>(
+      context,
+      dialog: Builder(
+        builder: (dialogContext) {
+          final colors = Theme.of(dialogContext).colorScheme;
+          return M3EDialog(
+            icon: const Icon(M3EIcons.visibility_rounded),
+            title: currentLocalizations().topologyIdentify,
+            content: DextopGroup(
+              color: colors.surfaceContainer,
+              children: [
+                for (var index = 0; index < displays.length; index++)
+                  M3EListItem(
+                    leading: CircleAvatar(child: Text('${index + 1}')),
+                    headline: displays[index].name,
+                    supportingText:
+                        '${displays[index].widthPx} × ${displays[index].heightPx} · ID ${displays[index].id}',
+                  ),
+              ],
+            ),
+            actions: [
+              M3EButton.text(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: Text(currentLocalizations().close),
               ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(currentLocalizations().close),
-          ),
-        ],
+            ],
+          );
+        },
       ),
     );
   }
@@ -847,22 +913,21 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
       );
       await load();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(currentLocalizations().displayModeApplied)),
+        M3ESnackbar.show(
+          context,
+          message: currentLocalizations().displayModeApplied,
         );
       }
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        M3ESnackbar.show(context, message: exception.toString());
       }
     } finally {
       if (mounted) setState(() => applying = false);
     }
   }
 
-  String t(String ja, String en) => localText(context, ja, en);
+  String t(String key) => localText(context, key);
 
   Future<void> applyDisplaySetting(Future<void> Function() change) async {
     if (applying) return;
@@ -872,9 +937,7 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
       await load();
     } catch (exception) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(exception.toString())));
+        M3ESnackbar.show(context, message: exception.toString());
       }
     } finally {
       if (mounted) setState(() => applying = false);
@@ -885,68 +948,112 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
     final known = physicalDensities[display.id];
     if (known != null) return known;
     final value = await widget.bridge.displayPhysicalDensity(display.id);
-    if (value != null && mounted) setState(() => physicalDensities[display.id] = value);
+    if (value != null && mounted) {
+      setState(() => physicalDensities[display.id] = value);
+    }
     return value;
   }
 
-  Widget _settingRow({
+  Future<void> _pickSetting<T>(
+    String title,
+    IconData icon,
+    T current,
+    List<(T, String)> items,
+    ValueChanged<T> onSelected,
+  ) async {
+    final selected = await M3EDialog.show<T>(
+      context,
+      dialog: Builder(
+        builder: (dialogContext) {
+          final colors = Theme.of(dialogContext).colorScheme;
+          return M3EDialog(
+            icon: Icon(icon),
+            title: title,
+            content: DextopGroup(
+              color: colors.surfaceContainer,
+              children: [
+                for (final (item, label) in items)
+                  DextopChoice<T>(
+                    value: item,
+                    groupValue: current,
+                    allowReselect: true,
+                    title: label,
+                    onChanged: (next) => Navigator.pop(dialogContext, next),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (selected != null && selected != current) onSelected(selected);
+  }
+
+  M3EListItem _settingRow<T>({
     required IconData icon,
     required String title,
     String? subtitle,
-    required Widget trailing,
-  }) => Card(
-    margin: const EdgeInsets.only(top: 8),
-    child: ListTile(
+    required T value,
+    required List<(T, String)> items,
+    required ValueChanged<T>? onSelected,
+  }) {
+    final activeLabel = items
+        .firstWhere(
+          (entry) => entry.$1 == value,
+          orElse: () => items.first,
+        )
+        .$2;
+    void openPicker() => _pickSetting<T>(title, icon, value, items, onSelected!);
+    return M3EListItem(
       leading: Icon(icon),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle),
-      trailing: trailing,
-    ),
-  );
-
-  Widget _dropdown<T>(T value, List<(T, String)> items, ValueChanged<T>? onChanged) =>
-      DropdownButton<T>(
-        value: value,
-        underline: const SizedBox.shrink(),
-        borderRadius: BorderRadius.circular(16),
-        onChanged: onChanged == null
-            ? null
-            : (next) {
-                if (next != null && next != value) onChanged(next);
-              },
-        items: [
-          for (final (item, label) in items)
-            DropdownMenuItem(value: item, child: Text(label)),
-        ],
-      );
+      headline: title,
+      supportingText: subtitle,
+      supportingMaxLines: null,
+      enabled: onSelected != null,
+      trailing: DextopDropdownButton(
+        label: activeLabel,
+        enabled: onSelected != null,
+        onPressed: onSelected == null ? null : openPicker,
+      ),
+      onTap: onSelected == null ? null : openPicker,
+    );
+  }
 
   Widget _selectedDisplaySettings(BuildContext context) {
     final display = selectedDisplay;
     if (display == null) return const SizedBox.shrink();
     if (display.dextopOverlay) {
-      return Card(
-        margin: EdgeInsets.zero,
-        child: ListTile(
-          leading: const Icon(Icons.info_outline_rounded),
-          title: Text(display.name),
-          subtitle: Text(currentLocalizations().displayDextopResolutionSummary),
-        ),
+      return DextopGroup(
+        children: [
+          M3EListItem(
+            leading: const Icon(M3EIcons.info_outline_rounded),
+            headline: display.name,
+            supportingText:
+                currentLocalizations().displayDextopResolutionSummary,
+            supportingMaxLines: null,
+          ),
+        ],
       );
     }
-    if (!physicalDensities.containsKey(display.id)) unawaited(physicalDensity(display));
+    final extendedScreen = display.extendedScreen != null;
+    if (!extendedScreen && !physicalDensities.containsKey(display.id)) {
+      unawaited(physicalDensity(display));
+    }
     final enabled = !applying;
 
     // Scale: Android's 160 dpi is 100 %.
     final recommendedDpi = physicalDensities[display.id];
     final currentPercent = (display.densityDpi * 100 / 160).round();
-    final recommendedPercent = recommendedDpi == null ? null : (recommendedDpi * 100 / 160).round();
+    final recommendedPercent = recommendedDpi == null
+        ? null
+        : (recommendedDpi * 100 / 160).round();
     final percents = {
       ...[100, 125, 150, 175, 200, 225, 250, 300, 350, 400],
       currentPercent,
       ?recommendedPercent,
     }.toList()..sort();
     String percentLabel(int value) => value == recommendedPercent
-        ? inlineFormat(t('{0}%（推奨）', '{0}% (Recommended)'), [value])
+        ? inlineFormat(t('ui0Recommended'), [value])
         : '$value%';
 
     // Resolution: each size once, at its highest refresh rate; the largest is recommended.
@@ -954,103 +1061,146 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
     for (final mode in display.supportedModes) {
       final key = '${mode.width}x${mode.height}';
       final known = bySize[key];
-      if (known == null || mode.refreshRate > known.refreshRate) bySize[key] = mode;
+      if (known == null || mode.refreshRate > known.refreshRate) {
+        bySize[key] = mode;
+      }
     }
     final sizes = bySize.values.toList()
       ..sort((a, b) => (b.width * b.height).compareTo(a.width * a.height));
-    final active = display.supportedModes.where((mode) => mode.id == display.activeModeId).firstOrNull;
-    final activeSize = active == null ? null : '${active.width}x${active.height}';
+    final active = display.supportedModes
+        .where((mode) => mode.id == display.activeModeId)
+        .firstOrNull;
+    final activeSize = active == null
+        ? null
+        : '${active.width}x${active.height}';
     String sizeLabel(_DisplayMode mode) => mode == sizes.first
-        ? inlineFormat(t('{0} × {1}（推奨）', '{0} × {1} (Recommended)'), [mode.width, mode.height])
+        ? inlineFormat(t('ui01Recommended'), [mode.width, mode.height])
         : '${mode.width} × ${mode.height}';
-    final rates = display.supportedModes
-        .where((mode) => '${mode.width}x${mode.height}' == activeSize)
-        .toList()
-      ..sort((a, b) => b.refreshRate.compareTo(a.refreshRate));
+    final rates =
+        display.supportedModes
+            .where((mode) => '${mode.width}x${mode.height}' == activeSize)
+            .toList()
+          ..sort((a, b) => b.refreshRate.compareTo(a.refreshRate));
     String rateLabel(double value) =>
         '${value.toStringAsFixed(value == value.roundToDouble() ? 0 : 2)} Hz';
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 4, bottom: 4),
-          child: Text(display.name, style: Theme.of(context).textTheme.titleMedium),
-        ),
-        _settingRow(
-          icon: Icons.aspect_ratio_rounded,
-          title: t('拡大縮小', 'Scale'),
-          subtitle: t('テキスト、アプリ、その他の項目のサイズを変更する', 'Change the size of text, apps, and other items'),
-          trailing: _dropdown<int>(
-            currentPercent,
-            [for (final value in percents) (value, percentLabel(value))],
-            !enabled
-                ? null
-                : (value) => applyDisplaySetting(() => widget.bridge.setDisplayDensity(
-                    display.id,
-                    value == recommendedPercent ? 0 : (value * 160 / 100).round(),
-                  )),
-          ),
-        ),
-        if (sizes.isNotEmpty && activeSize != null)
-          _settingRow(
-            icon: Icons.fit_screen_rounded,
-            title: t('ディスプレイの解像度', 'Display resolution'),
-            subtitle: t('接続されたディスプレイに合うように解像度を調整する',
-                'Adjust the resolution to fit your connected display'),
-            trailing: _dropdown<String>(
-              activeSize,
-              [for (final mode in sizes) ('${mode.width}x${mode.height}', sizeLabel(mode))],
-              !enabled
-                  ? null
-                  : (value) => applyDisplaySetting(() async {
-                      final mode = bySize[value]!;
-                      await widget.bridge.setDisplayPreferredMode(
-                        displayId: display.id,
-                        width: mode.width,
-                        height: mode.height,
-                        refreshRate: mode.refreshRate,
-                      );
-                    }),
-            ),
-          ),
-        if (active != null && rates.length > 1)
-          _settingRow(
-            icon: Icons.speed_rounded,
-            title: t('リフレッシュレート', 'Refresh rate'),
-            trailing: _dropdown<int>(
-              active.id,
-              [for (final mode in rates) (mode.id, rateLabel(mode.refreshRate))],
-              !enabled
-                  ? null
-                  : (id) => applyDisplaySetting(() async {
-                      final mode = rates.firstWhere((item) => item.id == id);
-                      await widget.bridge.setDisplayPreferredMode(
-                        displayId: display.id,
-                        width: mode.width,
-                        height: mode.height,
-                        refreshRate: mode.refreshRate,
-                      );
-                    }),
-            ),
-          ),
-        _settingRow(
-          icon: Icons.screen_rotation_alt_rounded,
-          title: t('画面の向き', 'Display orientation'),
-          trailing: _dropdown<int>(
-            display.rotation,
-            [
-              (0, t('横', 'Landscape')),
-              (1, t('縦', 'Portrait')),
-              (2, t('横（反対向き）', 'Landscape (flipped)')),
-              (3, t('縦（反対向き）', 'Portrait (flipped)')),
-            ],
-            !enabled
-                ? null
-                : (value) => applyDisplaySetting(
-                    () => widget.bridge.setDisplayRotation(display.id, value),
-                  ),
-          ),
+        DextopSection(display.name),
+        DextopGroup(
+          children: [
+            if (extendedScreen)
+              _settingRow<int>(
+                icon: M3EIcons.aspect_ratio_rounded,
+                title: t('uiScale'),
+                subtitle: t('uiChangeTheSizeOfTextAppsAndOtherItems'),
+                value: display.scalePercent,
+                items: [
+                  for (final value in {
+                    ...display.scalePercents,
+                    display.scalePercent,
+                  }.toList()..sort())
+                    (
+                      value,
+                      value == 100
+                          ? inlineFormat(t('ui0Recommended'), [value])
+                          : '$value%',
+                    ),
+                ],
+                onSelected: !enabled
+                    ? null
+                    : (value) => applyDisplaySetting(
+                        () => widget.bridge.setExtendedDisplayScale(
+                          display.id,
+                          value,
+                        ),
+                      ),
+              )
+            else
+              _settingRow<int>(
+                icon: M3EIcons.aspect_ratio_rounded,
+                title: t('uiScale'),
+                subtitle: t('uiChangeTheSizeOfTextAppsAndOtherItems'),
+                value: currentPercent,
+                items: [
+                  for (final value in percents) (value, percentLabel(value)),
+                ],
+                onSelected: !enabled
+                    ? null
+                    : (value) => applyDisplaySetting(
+                        () => widget.bridge.setDisplayDensity(
+                          display.id,
+                          value == recommendedPercent
+                              ? 0
+                              : (value * 160 / 100).round(),
+                        ),
+                      ),
+              ),
+            if (sizes.isNotEmpty && activeSize != null)
+              _settingRow<String>(
+                icon: M3EIcons.fit_screen_rounded,
+                title: t('uiDisplayResolution'),
+                subtitle: t('uiAdjustTheResolutionToFitYourConnectedDisplay'),
+                value: activeSize,
+                items: [
+                  for (final mode in sizes)
+                    ('${mode.width}x${mode.height}', sizeLabel(mode)),
+                ],
+                onSelected: !enabled
+                    ? null
+                    : (value) => applyDisplaySetting(() async {
+                        final mode = bySize[value]!;
+                        await widget.bridge.setDisplayPreferredMode(
+                          displayId: display.id,
+                          width: mode.width,
+                          height: mode.height,
+                          refreshRate: mode.refreshRate,
+                        );
+                      }),
+              ),
+            if (active != null && rates.length > 1)
+              _settingRow<int>(
+                icon: M3EIcons.speed_rounded,
+                title: t('uiRefreshRate'),
+                value: active.id,
+                items: [
+                  for (final mode in rates)
+                    (mode.id, rateLabel(mode.refreshRate)),
+                ],
+                onSelected: !enabled
+                    ? null
+                    : (id) => applyDisplaySetting(() async {
+                        final mode = rates.firstWhere((item) => item.id == id);
+                        await widget.bridge.setDisplayPreferredMode(
+                          displayId: display.id,
+                          width: mode.width,
+                          height: mode.height,
+                          refreshRate: mode.refreshRate,
+                        );
+                      }),
+              ),
+            if (!extendedScreen)
+              _settingRow<int>(
+                icon: M3EIcons.screen_rotation_alt_rounded,
+                title: t('uiDisplayOrientation'),
+                value: display.rotation,
+                items: [
+                  (0, t('uiLandscape')),
+                  (1, t('uiPortrait')),
+                  (2, t('uiLandscapeFlipped')),
+                  (3, t('uiPortraitFlipped')),
+                ],
+                onSelected: !enabled
+                    ? null
+                    : (value) => applyDisplaySetting(
+                        () => widget.bridge.setDisplayRotation(
+                          display.id,
+                          value,
+                        ),
+                      ),
+              ),
+          ],
         ),
       ],
     );
@@ -1058,21 +1208,27 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
 
   @override
   Widget build(BuildContext context) {
-    if (loading) return const Center(child: CircularProgressIndicator());
+    if (loading) {
+      return const Center(
+        child: M3ELoadingIndicator(
+          variant: M3ELoadingIndicatorVariant.contained,
+        ),
+      );
+    }
     if (error != null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.desktop_access_disabled_rounded, size: 42),
+              const Icon(M3EIcons.desktop_access_disabled_rounded, size: 42),
               const SizedBox(height: 12),
               Text(error!, textAlign: TextAlign.center),
               const SizedBox(height: 16),
-              OutlinedButton.icon(
+              M3EButton.outlined(
                 onPressed: load,
-                icon: const Icon(Icons.refresh_rounded),
+                icon: const Icon(M3EIcons.refresh_rounded),
                 label: Text(currentLocalizations().topologyRefresh),
               ),
             ],
@@ -1082,7 +1238,7 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
     }
     return LayoutBuilder(
       builder: (context, constraints) => ListView(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 32),
         children: [
           if (widget.showSettingsHeader) ...[
             Text(
@@ -1091,13 +1247,19 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
             ),
             const SizedBox(height: 4),
           ],
-          Text(currentLocalizations().topologyDescription),
+          Text(
+            currentLocalizations().topologyDescription,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
           const SizedBox(height: 12),
           SizedBox(
             height: (constraints.maxHeight * .42).clamp(250.0, 390.0),
-            child: Card(
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
+            child: M3ECard(
+              variant: M3ECardVariant.elevated,
+              borderRadius: BorderRadius.circular(20),
+              padding: EdgeInsets.zero,
               child: _TopologyCanvas(
                 displays: displays,
                 selectedDisplayId: selectedDisplayId,
@@ -1123,7 +1285,7 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           LayoutBuilder(
             builder: (context, constraints) {
               final columns = constraints.maxWidth >= 600 ? 4 : 2;
@@ -1135,12 +1297,13 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
                 children: [
                   SizedBox(
                     width: buttonWidth,
-                    height: 44,
-                    child: FilledButton.tonalIcon(
+                    child: M3EButton.tonal(
+                      size: M3EButtonSize.sm,
+                      enabled: !applying,
                       onPressed: applying
                           ? null
                           : () => Navigator.maybePop(context),
-                      icon: const Icon(Icons.close_rounded, size: 18),
+                      icon: const Icon(M3EIcons.close_rounded, size: 18),
                       label: Text(
                         MaterialLocalizations.of(context).cancelButtonLabel,
                       ),
@@ -1148,28 +1311,31 @@ class _DisplayTopologyEditorState extends State<DisplayTopologyEditor> {
                   ),
                   SizedBox(
                     width: buttonWidth,
-                    height: 44,
-                    child: FilledButton.tonalIcon(
+                    child: M3EButton.tonal(
+                      size: M3EButtonSize.sm,
+                      enabled: !applying,
                       onPressed: applying ? null : resetPositions,
-                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      icon: const Icon(M3EIcons.restart_alt_rounded, size: 18),
                       label: Text(currentLocalizations().topologyReset),
                     ),
                   ),
                   SizedBox(
                     width: buttonWidth,
-                    height: 44,
-                    child: FilledButton.tonalIcon(
+                    child: M3EButton.tonal(
+                      size: M3EButtonSize.sm,
+                      enabled: displays.isNotEmpty,
                       onPressed: displays.isEmpty ? null : identify,
-                      icon: const Icon(Icons.visibility_rounded, size: 18),
+                      icon: const Icon(M3EIcons.visibility_rounded, size: 18),
                       label: Text(currentLocalizations().topologyIdentify),
                     ),
                   ),
                   SizedBox(
                     width: buttonWidth,
-                    height: 44,
-                    child: FilledButton.icon(
+                    child: M3EButton.filled(
+                      size: M3EButtonSize.sm,
+                      enabled: !applying && displays.length >= 2,
                       onPressed: applying || displays.length < 2 ? null : apply,
-                      icon: const Icon(Icons.check_rounded, size: 18),
+                      icon: const Icon(M3EIcons.check_rounded, size: 18),
                       label: Text(currentLocalizations().topologyApply),
                     ),
                   ),
@@ -1443,6 +1609,9 @@ class _TopologyDisplay {
     required this.supportedModes,
     required this.dextopOverlay,
     required this.primary,
+    this.extendedScreen,
+    this.scalePercent = 100,
+    this.scalePercents = const [],
   });
   final int id;
   final String name;
@@ -1459,6 +1628,11 @@ class _TopologyDisplay {
   final bool dextopOverlay;
   final bool primary;
 
+  /// 1 (phone) or 2 (external) on Dextop's extended desktop, which Dextop arranges itself.
+  final int? extendedScreen;
+  final int scalePercent;
+  final List<int> scalePercents;
+
   String get modeLabel =>
       '$widthPx × $heightPx · ${refreshRate.toStringAsFixed(refreshRate == refreshRate.roundToDouble() ? 0 : 1)} Hz';
 
@@ -1467,7 +1641,7 @@ class _TopologyDisplay {
         id: (map['id'] as num).toInt(),
         name: map['dextopOverlay'] == true
             ? currentLocalizations().topologyBuiltInScreen
-            : map['name']?.toString() ?? 'Display',
+            : map['name']?.toString() ?? currentUiText('uiDisplay'),
         position: Offset(
           (map['x'] as num?)?.toDouble() ?? 0,
           (map['y'] as num?)?.toDouble() ?? 0,
@@ -1488,6 +1662,12 @@ class _TopologyDisplay {
             .toList(),
         dextopOverlay: map['dextopOverlay'] == true,
         primary: map['primary'] == true,
+        extendedScreen: (map['extendedScreen'] as num?)?.toInt(),
+        scalePercent: (map['scalePercent'] as num?)?.toInt() ?? 100,
+        scalePercents: [
+          for (final value in map['scalePercents'] as List? ?? const [])
+            (value as num).toInt(),
+        ],
       );
 
   _TopologyDisplay copyWith({Offset? position}) => _TopologyDisplay(
@@ -1505,6 +1685,9 @@ class _TopologyDisplay {
     supportedModes: supportedModes,
     dextopOverlay: dextopOverlay,
     primary: primary,
+    extendedScreen: extendedScreen,
+    scalePercent: scalePercent,
+    scalePercents: scalePercents,
   );
 }
 

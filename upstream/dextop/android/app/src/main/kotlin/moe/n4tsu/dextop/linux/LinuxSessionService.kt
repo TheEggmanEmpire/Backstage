@@ -47,10 +47,12 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
         }
     }
 
+    private var destroyed = false
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "DextopLinuxSession") }
     private val ticker = object : Runnable {
         override fun run() {
+            if (destroyed) return
             poll()
             main.postDelayed(this, POLL_MS)
         }
@@ -61,7 +63,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
     private val icons = ConcurrentHashMap<String, Map<String, Bitmap>>()
 
     private val japanese get() = Locale.getDefault().language == "ja"
-    private fun t(ja: String, en: String) = moe.n4tsu.dextop.localText(ja, en)
+    private fun t(key: String) = moe.n4tsu.dextop.localText(key)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -70,9 +72,9 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
         instance = this
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL_RUNNING,
-            t("Linux の実行状態", "Linux status"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+            t("uiLinuxStatus"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         manager.createNotificationChannel(NotificationChannel(CHANNEL_APPS,
-            t("Linux アプリの通知", "Linux app notifications"), NotificationManager.IMPORTANCE_DEFAULT))
+            t("uiLinuxAppNotifications"), NotificationManager.IMPORTANCE_DEFAULT))
         LinuxContainerClient.addListener(this)
     }
 
@@ -84,7 +86,8 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
     }
 
     override fun onDestroy() {
-        main.removeCallbacks(ticker)
+        destroyed = true
+        main.removeCallbacksAndMessages(null)
         LinuxContainerClient.removeListener(this)
         worker.shutdownNow()
         if (instance === this) instance = null
@@ -93,6 +96,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
 
     /** Reads which containers run, then updates the notification or stops when nothing runs. */
     private fun poll() {
+        if (destroyed) return
         val linux = LinuxContainerClient.service()
         if (linux == null) {
             LinuxContainerClient.connect(this)
@@ -102,11 +106,18 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
         worker.execute {
             val running = runCatching {
                 val list = JSONArray(linux.listContainers())
-                (0 until list.length()).map(list::getJSONObject).filter {
-                    it.optString("runtimeState") == "running" || it.optBoolean("appsRunning")
-                }.map { it.optString("name").ifBlank { it.optString("id") } }
+                val active = (0 until list.length()).map(list::getJSONObject).filter {
+                    it.optString("runtimeState") == "running" || it.optBoolean("appsRunning") || it.optBoolean("integrationsRunning")
+                }
+                val ids = active.map { it.getString("id") }
+                for (id in ids) runCatching { LinuxCalendarBridge.sync(this, linux, id) }
+                    .onFailure { android.util.Log.w("DextopCalendar", "Calendar sync failed", it) }
+                runCatching { LinuxPrintBridge.poll(this, linux, ids) }
+                    .onFailure { android.util.Log.w("DextopPrint", "Print queue failed", it) }
+                active.map { it.optString("name").ifBlank { it.optString("id") } }
             }.getOrDefault(runningContainers)
             main.post {
+                if (destroyed) return@post
                 runningContainers = running
                 polledOnce = true
                 update()
@@ -115,6 +126,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
     }
 
     private fun update() {
+        if (destroyed) return
         if (polledOnce && runningContainers.isEmpty() && !LinuxAndroidWindows.busy()) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -127,12 +139,12 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
         val apps = LinuxAndroidWindows.runningApps()
         val containers = runningContainers
         val title = when (containers.size) {
-            0 -> t("Linux コンテナ実行中", "Linux container running")
-            1 -> moe.n4tsu.dextop.InlineStrings.format(t("Linux コンテナ実行中・{0}", "Linux container running · {0}"), containers[0])
-            else -> moe.n4tsu.dextop.InlineStrings.format(t("Linux コンテナ {0} 個が実行中", "{0} Linux containers running"), containers.size)
+            0 -> t("uiLinuxContainerRunning")
+            1 -> moe.n4tsu.dextop.InlineStrings.format(t("uiLinuxContainerRunning0"), containers[0])
+            else -> moe.n4tsu.dextop.InlineStrings.format(t("ui0LinuxContainersRunning"), containers.size)
         }
-        val text = if (apps.isEmpty()) t("実行中のアプリはありません", "No apps running")
-            else moe.n4tsu.dextop.InlineStrings.format(t("実行中のアプリ {0} 個: ", "{0} apps running: "), apps.size) + apps.joinToString(", ")
+        val text = if (apps.isEmpty()) t("uiNoAppsRunning")
+            else moe.n4tsu.dextop.InlineStrings.format(t("ui0AppsRunning"), apps.size) + apps.joinToString(", ")
         val open = PendingIntent.getActivity(this, 0,
             packageManager.getLaunchIntentForPackage(packageName)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 ?: Intent(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -200,6 +212,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
 
     /** The icon of the application named [app] in [container], from its desktop entries. */
     private fun appIcon(container: String, app: String, done: (Bitmap?) -> Unit) {
+        if (destroyed) return
         LinuxAndroidWindows.iconFor(container, app)?.let { done(it); return }
         icons[container]?.let { done(it[app.lowercase()]); return }
         val linux = LinuxContainerClient.service() ?: return done(null)
@@ -214,7 +227,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
                 }.toMap()
             }.getOrDefault(emptyMap())
             icons[container] = loaded
-            main.post { done(loaded[app.lowercase()]) }
+            main.post { if (!destroyed) done(loaded[app.lowercase()]) }
         }
     }
 

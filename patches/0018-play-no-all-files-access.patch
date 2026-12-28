@@ -9,7 +9,7 @@ The Play build declares no MANAGE_EXTERNAL_STORAGE, so the Linux settings hide t
  1 file changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
-index 6c872704b705241d56f4406799753d03e5b99375..b36c56700b420be19d28622e716d93f203d4ea8e 100644
+index 4fdf7f8d8b11824f5ea0987114a9fac0ec4da234..c55b75ee9382eb07a63ffc4193265f9f64fdd8ea 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCompat.kt
 @@ -7,6 +7,7 @@ import android.content.Intent
@@ -21,7 +21,7 @@ index 6c872704b705241d56f4406799753d03e5b99375..b36c56700b420be19d28622e716d93f2
  /**
   * Linux settings → Compatibility and permissions: the Android limits and grants that decide
 @@ -22,8 +23,9 @@ internal object LinuxCompat {
-             PackageManager.PERMISSION_GRANTED || LinuxContainerClient.privilegeAvailable(context)),
+             PackageManager.PERMISSION_GRANTED || privilegedService(context)),
          "camera" to granted(context, Manifest.permission.CAMERA),
          "microphone" to granted(context, Manifest.permission.RECORD_AUDIO),
 -        // The whole shared storage may be shown too, besides the picked folders.

@@ -45,8 +45,6 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +75,7 @@ import com.eggman.backstage.agent.api.Target
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.agent.api.Answers
 import com.eggman.backstage.ui.AgentViewModel
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.StatusText
 
 private val examples = listOf(
@@ -267,8 +266,8 @@ internal fun ChatInputRow(
 
 @Composable
 private fun Banner(text: String, action: String?, onAction: (() -> Unit)?) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+    BackstageCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        containerColor = MaterialTheme.colorScheme.errorContainer) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Warning, null, Modifier.size(18.dp))
             Text(text, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodySmall)
@@ -279,8 +278,8 @@ private fun Banner(text: String, action: String?, onAction: (() -> Unit)?) {
 
 @Composable
 internal fun QuestionBar(text: String, confirm: Boolean, choices: List<String>, onAnswer: (String) -> Unit) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) {
+    BackstageCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        containerColor = MaterialTheme.colorScheme.tertiaryContainer) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (confirm) "Approve this action?" else "The agent asks", style = MaterialTheme.typography.labelLarge)
             key(text) {
@@ -299,7 +298,7 @@ internal fun QuestionBar(text: String, confirm: Boolean, choices: List<String>, 
 
 @Composable
 fun PlanCard(plan: List<PlanStep>) {
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+    BackstageCard(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Plan  ${plan.count { it.status == "done" }}/${plan.size}", style = MaterialTheme.typography.labelLarge)
             plan.forEach { step ->

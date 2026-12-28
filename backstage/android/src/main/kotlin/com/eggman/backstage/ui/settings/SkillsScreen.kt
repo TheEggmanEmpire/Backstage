@@ -190,7 +190,7 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     else -> onBack()
                 }
             }) { Text("‹ Back") }
-            Text("Skills", style = MaterialTheme.typography.titleLarge)
+            Text("Skills", style = MaterialTheme.typography.headlineMedium)
         }
         busy?.let { Text(it, style = MaterialTheme.typography.bodySmall); LinearProgressIndicator(Modifier.fillMaxWidth()) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

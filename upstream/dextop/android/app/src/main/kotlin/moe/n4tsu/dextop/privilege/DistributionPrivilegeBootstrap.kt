@@ -130,7 +130,7 @@ object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
         context: Context,
         code: String,
     ): EmbeddedPrivilegeContract.PairingResult {
-        require(code.matches(Regex("[0-9]{6}"))) { "A six-digit pairing code is required" }
+        require(code.matches(Regex("[0-9]{6}"))) { moe.n4tsu.dextop.localText("uiASixDigitPairingCodeIsRequired") }
         configurePersistentIdentity(context)
         // Keep the endpoint that enabled the notification. Re-discovering at
         // code-submit time races Android closing the short-lived pairing ad.
@@ -150,7 +150,7 @@ object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
             }
         }
         check(pairingHost != null) {
-            lastFailure?.message ?: "The pairing endpoint rejected all local connection candidates"
+            lastFailure?.message ?: moe.n4tsu.dextop.localText("uiThePairingEndpointRejectedAllLocalConnectionCandidates")
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_PAIRED, true).apply()
@@ -227,9 +227,17 @@ object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
         connection.use {
             // The server launcher is supplied by the isolated Play runtime.
             // Do not silently run an external-manager command here.
-            val command = EmbeddedServerPayload.startCommand(context)
-            val response = runInterruptible(Dispatchers.IO) { it.shell(command) }
-            if (response.exitCode == 0) {
+            val (command, key) = EmbeddedServerPayload.start(context)
+            // The key goes to the command's stdin (shell v2), not into any command line or adbd's log.
+            val response = runInterruptible(Dispatchers.IO) {
+                it.openShell(command).use { shell ->
+                    shell.write(key + "\n")
+                    shell.closeStdin()
+                    shell.readAll()
+                }
+            }
+            val output = response.allOutput
+            if (response.exitCode == 0 && PublisherKeys.bindRuntime(context, output)) {
                 // app_process is detached through nohup/setsid.  On slower Samsung
                 // builds it can take several seconds before the Binder is published;
                 // treating the successful pair as a failure after three seconds made
@@ -248,9 +256,7 @@ object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
             return EmbeddedPrivilegeContract.StartResult(
                 started = false,
                 endpoint = endpoint.label(),
-                detail = response.allOutput.trim().ifEmpty {
-                    if (response.exitCode == 0) "The embedded service did not publish its Binder" else null
-                },
+                detail = output.trim().ifEmpty { "The embedded service did not publish its Binder" },
             )
         }
     }
@@ -277,7 +283,7 @@ object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
                     override fun onStartDiscoveryFailed(type: String, errorCode: Int) {
                         stop()
                         if (continuation.isActive) continuation.resumeWith(Result.failure(
-                            IllegalStateException("Wireless debugging discovery failed ($errorCode)"),
+                            IllegalStateException(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiWirelessDebuggingDiscoveryFailed0"), errorCode)),
                         ))
                     }
                     override fun onStopDiscoveryFailed(type: String, errorCode: Int) = Unit

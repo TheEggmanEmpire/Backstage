@@ -115,11 +115,11 @@ else
 fi
 
 # DroidDeck session scripts: upstream ships them as APK resources under
-# android/app/src/main/resources/moe/n4tsu/dextop/linux/droiddeck/linuxfs/, but its.gitignore rule
-# `local/` keeps the usr/local/bin/ half out of git, so a build from the git sources lacks them (the
-# Steam/game-mode setup then fails, and so do 13 upstream unit tests). Restore them exactly as upstream
-# does (tool/sync_droiddeck_linuxfs.sh) from Droid-Deck/DroidDeck (GPL-3.0) at the commit upstream pins
-# in droiddeck/source.env. --no-droiddeck / BACKSTAGE_SKIP_DROIDDECK=1 skips this (offline; Steam setup broken).
+# android/app/src/main/resources/moe/n4tsu/dextop/linux/droiddeck/linuxfs/. Its sync script
+# (tool/sync_droiddeck_linuxfs.sh) copies them from Droid-Deck/DroidDeck (GPL-3.0) at the commit pinned in
+# droiddeck/source.env; running it here adds the ones upstream's .gitignore keeps out of git and proves the
+# committed ones unmodified. Files of an earlier pin are removed first, or they would end up in the APK.
+# --no-droiddeck / BACKSTAGE_SKIP_DROIDDECK=1 skips this (offline).
 resources="$WORK/android/app/src/main/resources/moe/n4tsu/dextop/linux/droiddeck"
 if ! $droiddeck; then
   log "DroidDeck linuxfs scripts not restored (--no-droiddeck)"
@@ -140,6 +140,7 @@ elif [ -f "$resources/source.env" ] && [ -f "$WORK/tool/sync_droiddeck_linuxfs.s
     $fetched || { rm -rf "$droiddeck_dir"; die "could not fetch DroidDeck $droiddeck_commit (use --no-droiddeck to build without it)"; }
     g -C "$droiddeck_dir" checkout -q FETCH_HEAD
   fi
+  git clean -fdxq -- "$resources"
   sh tool/sync_droiddeck_linuxfs.sh "$droiddeck_dir" >/dev/null
   # The sync must only ADD the git-ignored files; tracked files keep their content.
   git -c core.fileMode=false diff --quiet -- android/app/src/main/resources ||

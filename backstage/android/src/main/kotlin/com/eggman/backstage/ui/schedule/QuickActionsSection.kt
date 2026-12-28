@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -39,6 +38,7 @@ import com.eggman.backstage.automation.QuickAction
 import com.eggman.backstage.automation.QuickActionStore
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.Widgets
+import com.eggman.backstage.ui.BackstageCard
 
 /** Saved one-tap tasks: create, edit, reorder, delete and run. */
 @Composable
@@ -57,7 +57,7 @@ fun QuickActionsSection(onRun: (String) -> Unit = {}) {
     if (actions.isEmpty()) Text("Save tasks you repeat often and run them with one tap — here, from the bubble or from a home-screen widget.",
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     actions.forEachIndexed { i, a ->
-        Card(onClick = { editing = a }, modifier = Modifier.fillMaxWidth()) {
+        BackstageCard(onClick = { editing = a }, modifier = Modifier.fillMaxWidth()) {
             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(a.name, style = MaterialTheme.typography.titleSmall)

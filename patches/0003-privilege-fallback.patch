@@ -13,10 +13,10 @@ Prefer Stellar, then Shizuku, then the embedded privilege runtime. Keep provider
  create mode 100644 android/app/src/test/kotlin/moe/n4tsu/dextop/privilege/BackstagePrivilegeFallbackTest.kt
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index ca1ce9684a148148ca60d38e4bb3950e3022cb00..c367d3580ee6e46fe354f4a6ff30783daabe4619 100644
+index 529d1e9c8b724036d99cc8987c68b020d9cc6d1a..1dbca6ccb195a469c039b01c77ecf6e25a946b9a 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -952,6 +952,7 @@ open class MainActivity : FlutterActivity() {
+@@ -1024,6 +1024,7 @@ open class MainActivity : FlutterActivity() {
       */
      private fun shouldUseEmbeddedRuntime(providers: List<PrivilegeProvider>): Boolean {
          if (!DistributionPrivilegeBootstrap.included) return false
@@ -24,16 +24,16 @@ index ca1ce9684a148148ca60d38e4bb3950e3022cb00..c367d3580ee6e46fe354f4a6ff30783d
          if (providers.isEmpty()) return true
          val preferences = getSharedPreferences("dextop_privilege_provider", MODE_PRIVATE)
          val lastMode = preferences.getString("last_mode", null)
-@@ -992,7 +993,7 @@ open class MainActivity : FlutterActivity() {
-                 )
+@@ -1077,7 +1078,7 @@ open class MainActivity : FlutterActivity() {
+                     )
+                 } else installed
              }
-             .distinctBy { it.packageName }
 -            .sortedWith(compareBy<PrivilegeProvider> { it.kind == "stellar" }.thenBy { it.displayName })
 +            .sortedWith(compareBy<PrivilegeProvider> { moe.n4tsu.dextop.privilege.BackstagePrivilegeFallback.providerPriority(it.kind) }.thenBy { it.displayName })
-             .toList()
      }
  
-@@ -1003,7 +1004,7 @@ open class MainActivity : FlutterActivity() {
+     private fun selectedPrivilegeProvider(providers: List<PrivilegeProvider>): PrivilegeProvider? {
+@@ -1087,7 +1088,7 @@ open class MainActivity : FlutterActivity() {
              ?: providers.firstOrNull { saved == "stellar" && it.kind == "stellar" }
              ?: providers.firstOrNull { saved == "shizuku" && it.kind == "shizuku" }
              ?: providers.singleOrNull()

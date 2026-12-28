@@ -4184,7 +4184,7 @@ abstract class AppLocalizations {
   /// No description provided for @multiTouchUpgradeBody.
   ///
   /// In ja, this message translates to:
-  /// **''**
+  /// **'マルチタッチに対応し、ジェスチャー操作が更新されました。'**
   String get multiTouchUpgradeBody;
 
   /// No description provided for @multiTouchUpgradeLandscape.
@@ -5174,7 +5174,7 @@ abstract class AppLocalizations {
   /// No description provided for @linuxRequiresPrivilege.
   ///
   /// In ja, this message translates to:
-  /// **'完全特権方式には、Shizuku・Stellar・内蔵バインダなどの特権アクセスが必要です。Shizuku か Stellar を起動するか、内蔵バインダをセットアップしてください。'**
+  /// **'特権シェル方式には、Shizuku・Stellar・内蔵バインダなどの特権アクセスが必要です。Shizuku か Stellar を起動するか、内蔵バインダをセットアップしてください。'**
   String get linuxRequiresPrivilege;
 
   /// No description provided for @linuxEnable.
@@ -5390,7 +5390,7 @@ abstract class AppLocalizations {
   /// No description provided for @linuxSetupIntro.
   ///
   /// In ja, this message translates to:
-  /// **'使い方に合わせて Linux を準備します。デスクトップ、言語、入力方法、アプリを順番に選びましょう。'**
+  /// **'使い方に合わせて Linux を準備します。言語、入力方法、アプリを順番に選びましょう。'**
   String get linuxSetupIntro;
 
   /// No description provided for @linuxSetupExisting.
@@ -5450,7 +5450,7 @@ abstract class AppLocalizations {
   /// No description provided for @linuxSetupDoneDetail.
   ///
   /// In ja, this message translates to:
-  /// **'Linux タブからデスクトップを開くか、Plasma から Linux アプリを起動できます。Fcitx 5 の入力切り替えは Ctrl+Space です。'**
+  /// **'Linux タブからアプリを開けます。'**
   String get linuxSetupDoneDetail;
 
   /// No description provided for @linuxSetupNext.
@@ -5662,12 +5662,6 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'Valve の Steam（ARM64 版）。初回に Valve から取得します。Proton と FEX は Steam が入れます。'**
   String get linuxSetupSteamDetail;
-
-  /// No description provided for @linuxSetupDroidDeckNote.
-  ///
-  /// In ja, this message translates to:
-  /// **'DroidDeck ランタイムは KDE Plasma デスクトップ（KWin・Xwayland）とフォント・入力メソッドを内蔵しているため、IceWM・言語・入力の手順は省きます。'**
-  String get linuxSetupDroidDeckNote;
 
   /// No description provided for @linuxSetupStorage.
   ///
@@ -5966,7 +5960,7 @@ abstract class AppLocalizations {
   /// No description provided for @linuxGpuTurnipSetup.
   ///
   /// In ja, this message translates to:
-  /// **'コンテナのセットアップで「3D グラフィックス」を有効にすると使えます（ビルドに 30 分ほどかかります）。それまでは VirGL を使います。'**
+  /// **'コンテナを修復すると使えます。それまでは VirGL を使います。'**
   String get linuxGpuTurnipSetup;
 
   /// No description provided for @linuxSetupPhaseGpu.
@@ -6136,6 +6130,72 @@ abstract class AppLocalizations {
   /// In ja, this message translates to:
   /// **'Dextop を起動'**
   String get nativeShortcutStartDisplay;
+
+  /// No description provided for @androidDisplayTileLabel.
+  ///
+  /// In ja, this message translates to:
+  /// **'Dextopディスプレイ'**
+  String get androidDisplayTileLabel;
+
+  /// No description provided for @nativeVirtualPointerStoppedReconnecting.
+  ///
+  /// In ja, this message translates to:
+  /// **'仮想マウスが停止しました。再接続しています…'**
+  String get nativeVirtualPointerStoppedReconnecting;
+
+  /// No description provided for @nativeVirtualPointerRecovered.
+  ///
+  /// In ja, this message translates to:
+  /// **'仮想マウスが再接続されました'**
+  String get nativeVirtualPointerRecovered;
+
+  /// No description provided for @uiRunningVirtualPointerStopped.
+  ///
+  /// In ja, this message translates to:
+  /// **'実行中・仮想マウス停止中（再接続しています）'**
+  String get uiRunningVirtualPointerStopped;
+
+  /// No description provided for @uiGestureFingerCount.
+  ///
+  /// In ja, this message translates to:
+  /// **'ジェスチャーの指の本数'**
+  String get uiGestureFingerCount;
+
+  /// No description provided for @uiGestureThreeFingers.
+  ///
+  /// In ja, this message translates to:
+  /// **'3本指'**
+  String get uiGestureThreeFingers;
+
+  /// No description provided for @uiGestureFourFingers.
+  ///
+  /// In ja, this message translates to:
+  /// **'4本指'**
+  String get uiGestureFourFingers;
+
+  /// No description provided for @uiPenDirectInput.
+  ///
+  /// In ja, this message translates to:
+  /// **'ペンで直接入力'**
+  String get uiPenDirectInput;
+
+  /// No description provided for @uiPenDirectInputHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'S Penなどのスタイラスは、どのモードでも触れた位置をそのまま操作します。指はタッチパッドのままです'**
+  String get uiPenDirectInputHint;
+
+  /// No description provided for @uiFloatingMenuButton.
+  ///
+  /// In ja, this message translates to:
+  /// **'メニューボタン'**
+  String get uiFloatingMenuButton;
+
+  /// No description provided for @uiFloatingMenuButtonHint.
+  ///
+  /// In ja, this message translates to:
+  /// **'画面を指でタッチすると、メニューを開くボタンが数秒間表示されます。ドラッグで好きな位置に置け、端の近くで離すと端に付きます'**
+  String get uiFloatingMenuButtonHint;
 }
 
 class _AppLocalizationsDelegate

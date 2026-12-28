@@ -134,7 +134,26 @@ internal data class PlasmaSettings(
     val animationSpeed: Float = 1f,
     val hotCorner: Boolean = true,
     val wallpaper: String = "plasma",
+    /** "LTE", "5G"… under the mobile signal icon. */
+    val trayNetworkType: Boolean = true,
+    /** The charge in percent under the battery icon. */
+    val trayBatteryPercent: Boolean = true,
 ) {
+    /** Stores these settings where Flutter's settings page reads them. */
+    fun save(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("flutter.plasma_color_scheme", colorScheme)
+            .putLong("flutter.plasma_accent_color", accentColor.toLong() and 0xFFFFFFFFL)
+            .putBoolean("flutter.plasma_floating_panel", floatingPanel)
+            .putLong("flutter.plasma_virtual_desktops", virtualDesktops.toLong())
+            .putString("flutter.plasma_animation_speed", "$DOUBLE_PREFIX${animationSpeed.toDouble()}")
+            .putBoolean("flutter.plasma_hot_corner", hotCorner)
+            .putString("flutter.plasma_wallpaper", wallpaper)
+            .putBoolean("flutter.plasma_tray_network_type", trayNetworkType)
+            .putBoolean("flutter.plasma_tray_battery_percent", trayBatteryPercent)
+            .apply()
+    }
+
     /** Returns a duration scaled by the animation slider; 0 disables animation. */
     fun duration(base: Long): Long = if (animationSpeed <= 0f) 0L else (base / animationSpeed).toLong()
 
@@ -156,6 +175,8 @@ internal data class PlasmaSettings(
                 animationSpeed = double("flutter.plasma_animation_speed", 1.0).toFloat().coerceIn(0f, 3f),
                 hotCorner = prefs.getBoolean("flutter.plasma_hot_corner", true),
                 wallpaper = prefs.getString("flutter.plasma_wallpaper", "plasma") ?: "plasma",
+                trayNetworkType = prefs.getBoolean("flutter.plasma_tray_network_type", true),
+                trayBatteryPercent = prefs.getBoolean("flutter.plasma_tray_battery_percent", true),
             )
         }
 
@@ -173,19 +194,15 @@ internal object WindowManagerSelection {
     /** Dextop Book: the compositor with Material 3 Expressive chrome. */
     const val DEXTOP_BOOK = "dextop_book"
     private const val KEY = "flutter.window_manager"
-    private const val EXPERIMENTAL_ENABLED_KEY = "flutter.experimental_dextop_window_manager"
 
     fun current(context: Context): String {
         val preferences = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        // Plasma v2 is a regular option; the v1 freeform shell stays experimental.
-        return when (preferences.getString(KEY, SYSTEM)) {
-            DEXTOP_PLASMA_V2 -> DEXTOP_PLASMA_V2
-            DEXTOP_BOOK -> DEXTOP_BOOK
-            DEXTOP_PLASMA -> if (preferences.getBoolean(EXPERIMENTAL_ENABLED_KEY, false)) DEXTOP_PLASMA else SYSTEM
-            else -> SYSTEM
-        }
+        // Retired Plasma selections migrate to Book; an explicit system choice is preserved.
+        return normalize(preferences.getString(KEY, null))
     }
 
-    /** True for either Dextop shell (v1 freeform or v2 compositor). */
+    internal fun normalize(value: String?): String = if (value == SYSTEM) SYSTEM else DEXTOP_BOOK
+
+    /** Whether Dextop Book owns the display rather than the Android desktop. */
     fun isPlasma(context: Context): Boolean = current(context) != SYSTEM
 }

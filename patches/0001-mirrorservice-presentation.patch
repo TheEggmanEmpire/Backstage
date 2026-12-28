@@ -5,8 +5,8 @@ Subject: [PATCH] mirrorservice-presentation
 
 Support in-app, mini-window, hidden and full-screen desktop presentation. Share the desktop accessibility service with the agent, route input per display, and retain a single ordered input lane.
 ---
- .../moe/n4tsu/dextop/DisplayMirrorBackend.kt  |   18 +-
- .../kotlin/moe/n4tsu/dextop/MirrorService.kt  | 2115 ++++++++++++++++-
+ .../moe/n4tsu/dextop/DisplayMirrorBackend.kt  |   20 +-
+ .../kotlin/moe/n4tsu/dextop/MirrorService.kt  | 2121 ++++++++++++++++-
  .../n4tsu/dextop/MirrorServiceBackstage.kt    |  849 +++++++
  .../main/res/drawable/backstage_ic_app.xml    |   12 +
  .../main/res/drawable/backstage_ic_chat.xml   |   16 +
@@ -18,7 +18,7 @@ Support in-app, mini-window, hidden and full-screen desktop presentation. Share 
  .../n4tsu/dextop/BackstageMiniGeometryTest.kt |  364 +++
  .../n4tsu/dextop/BackstageOrderedLaneTest.kt  |   75 +
  .../dextop/BackstagePresentationPolicyTest.kt |  239 ++
- 13 files changed, 3766 insertions(+), 23 deletions(-)
+ 13 files changed, 3771 insertions(+), 26 deletions(-)
  create mode 100644 android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorServiceBackstage.kt
  create mode 100644 android/app/src/main/res/drawable/backstage_ic_app.xml
  create mode 100644 android/app/src/main/res/drawable/backstage_ic_chat.xml
@@ -32,7 +32,7 @@ Support in-app, mini-window, hidden and full-screen desktop presentation. Share 
  create mode 100644 android/app/src/test/kotlin/moe/n4tsu/dextop/BackstagePresentationPolicyTest.kt
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DisplayMirrorBackend.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DisplayMirrorBackend.kt
-index 3019d5a76bc7e5a04d4dc40d11df0368761289e5..78fd3d575f89c399ed00f109ece23b1e82029587 100644
+index fb89e1ce3e00bd2653ce3f96b3a7955aa876599b..ada765e55bed3f3f9bca7ccf7fa3dfd7371426b3 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DisplayMirrorBackend.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DisplayMirrorBackend.kt
 @@ -388,7 +388,9 @@ private class VirtualDisplayMirrorBackend(
@@ -46,10 +46,10 @@ index 3019d5a76bc7e5a04d4dc40d11df0368761289e5..78fd3d575f89c399ed00f109ece23b1e
  ) {
      /**
       * Updates the real Auto-owned virtual display without going through a
-@@ -470,6 +472,12 @@ internal class VirtualDisplayPlatform private constructor(
-         /** Keep FLAG_PUBLIC without decorations, so accessibility services can add overlays. */
-         publicDisplay: Boolean = false,
-         name: String = "Dextop Auto",
+@@ -474,6 +476,12 @@ internal class VirtualDisplayPlatform private constructor(
+         alwaysUnlocked: Boolean = false,
+         /** An IVirtualDevice (see [AutoVirtualDevice]) that owns the display, or null. */
+         virtualDevice: Any? = null,
 +        /** Optional flags OR-ed into the richest rung and tried first; the plain ladder stays the fallback. */
 +        extraFlagLadder: IntArray = IntArray(0),
 +        /** Told about every refused rung (flags, the platform's error) before the next one is tried. */
@@ -57,11 +57,14 @@ index 3019d5a76bc7e5a04d4dc40d11df0368761289e5..78fd3d575f89c399ed00f109ece23b1e
 +        /** Backstage desktop only; null keeps every upstream caller on its original ladder. */
 +        flagPolicy: ((IntArray, IntArray) -> IntArray)? = null,
      ): OwnedVirtualDisplay {
-         check(surface.isValid) { "The Dextop Car Companion destination surface is unavailable" }
+         check(surface.isValid) { moe.n4tsu.dextop.localText("uiTheDextopCarCompanionDestinationSurfaceIsUnavailable") }
          val constructor = builderType.constructors.single { candidate ->
-@@ -503,7 +511,8 @@ internal class VirtualDisplayPlatform private constructor(
+@@ -506,9 +514,10 @@ internal class VirtualDisplayPlatform private constructor(
+                 intArrayOf(2 or 8 or 64 or 1024)
              }
          }
+-        val flagLadder = withAlwaysUnlocked(baseLadder.toList(), alwaysUnlocked, ownGroup = virtualDevice == null)
++        val flagLadder = withAlwaysUnlocked(baseLadder.toList(), alwaysUnlocked, ownGroup = virtualDevice == null).toIntArray()
          var lastFailure: Throwable? = null
 -        flagLadder.forEach { flags ->
 +        val requestedLadder = BackstageDisplayFlags.creationLadder(flagLadder, extraFlagLadder, flagPolicy)
@@ -69,15 +72,15 @@ index 3019d5a76bc7e5a04d4dc40d11df0368761289e5..78fd3d575f89c399ed00f109ece23b1e
              val callback = createCallback()
              try {
                  builderType.getMethod("setFlags", Int::class.javaPrimitiveType).invoke(builder, flags)
-@@ -514,6 +523,7 @@ internal class VirtualDisplayPlatform private constructor(
-                         ?: defaultArgument(parameter)
+@@ -520,6 +529,7 @@ internal class VirtualDisplayPlatform private constructor(
                  }.toTypedArray()
-                 val displayId = (createOperation.invoke(service, *arguments) as? Number)?.toInt() ?: -1
+                 val displayId = virtualDevice?.let { createOnDevice(it, descriptor, callback) }
+                     ?: (createOperation.invoke(service, *arguments) as? Number)?.toInt() ?: -1
 +                check(displayId >= 0) { "The direct display request was declined (flags=0x${flags.toString(16)})" }
                  if (displayId >= 0) {
                      try {
                          // This deliberately happens before openOwned returns.
-@@ -531,12 +541,14 @@ internal class VirtualDisplayPlatform private constructor(
+@@ -537,12 +547,14 @@ internal class VirtualDisplayPlatform private constructor(
                          ManagedVirtualDisplay(
                              service, releaseOperation, resizeOperation, surfaceOperation, callback,
                              width, height, width, height, density
@@ -92,12 +95,24 @@ index 3019d5a76bc7e5a04d4dc40d11df0368761289e5..78fd3d575f89c399ed00f109ece23b1e
 +                runCatching { onRungRejected(flags, error) }
              }
          }
-         throw IllegalStateException("The direct Auto display request was declined", lastFailure)
+         throw IllegalStateException(moe.n4tsu.dextop.localText("uiTheDirectAutoDisplayRequestWasDeclined"), lastFailure)
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
-index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b8945ab7f 100644
+index 62dfe62512dead18d95d057c9030cfdaab257ee6..e6a45585817df6feaabb84eb136ddf5117cc1c0c 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
-@@ -124,6 +124,2049 @@ import org.json.JSONObject
+@@ -13,8 +13,11 @@ import android.content.Intent
+ import android.content.IntentFilter
+ import android.content.BroadcastReceiver
+ import android.content.pm.PackageManager
++import android.graphics.Canvas
+ import android.graphics.Color
+ import android.graphics.Matrix
++import android.graphics.Paint
++import android.graphics.Path
+ import android.graphics.Point
+ import android.graphics.PointF
+ import android.graphics.Rect
+@@ -118,6 +121,2049 @@ import org.json.JSONObject
  import org.lsposed.hiddenapibypass.HiddenApiBypass
  
  class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
@@ -2147,7 +2162,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
      data class Config(
          val width: Int,
          val height: Int,
-@@ -242,7 +2285,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -251,7 +2297,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  decorations || it.shouldUsePersistedSystemDecorations()
              } ?: decorations
              if (active && running != null && running.targetDisplayId >= 0 &&
@@ -2157,7 +2172,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
                  autoOnly == running.autoOnlySession && forceFreeform == running.forceFreeformSession
              ) {
                  val requested = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
-@@ -710,7 +2754,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -750,7 +2797,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
  
          fun setPerformanceHud(enabled: Boolean) {
@@ -2168,23 +2183,24 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          }
  
          fun setKeepAwake(enabled: Boolean) {
-@@ -1963,6 +4009,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2067,6 +4116,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              // phone's own desktop: on an Auto-only session it removed the car display and, after
              // unlock, recreated the session as a phone desktop that opened on the phone.
              if (autoOnlySession) return
 +            if (backstageHandleScreenLifecycle(intent?.action)) return
              when (intent?.action) {
-                 Intent.ACTION_SCREEN_OFF -> suspendForLockScreen()
-                 Intent.ACTION_SCREEN_ON -> waitForConfirmedUnlock(screenLifecycleGeneration)
-@@ -2063,6 +4110,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 Intent.ACTION_SCREEN_OFF -> if (externalOutput?.mode == "external") {
+                     OperationLog.i(this@MirrorService, "ExternalOutput", "phone screen off; the external desktop stays")
+@@ -2169,7 +4219,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          runCatching { physicalInputRouter.restore() }
          experimentalMultiTouch = true
          instance = this
+-        applyCarCompanionKeyFilter()
 +        backstageAccessibilityConnected()
          windowManager = getSystemService(WindowManager::class.java)
          inputManager = getSystemService(InputManager::class.java).also {
              it.registerInputDeviceListener(inputDeviceListener, null)
-@@ -2108,6 +4156,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2215,6 +4265,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -2192,7 +2208,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          if (!active || targetDisplayId < 0 || event == null) return
          if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
              event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-@@ -2116,6 +4165,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2223,6 +4274,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              // thread. It is intentionally driven by window changes rather
              // than by every MotionEvent.
              requestImeRegionProbe("accessibility:${event.eventType}")
@@ -2200,7 +2216,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
              if (event.displayId == targetDisplayId) plasmaShell?.onWindowsChanged()
          }
          if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-@@ -2669,7 +4719,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2779,7 +4831,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      override fun onConfigurationChanged(newConfig: Configuration) {
          super.onConfigurationChanged(newConfig)
          refreshMenuGeometryAfterDisplayChange()
@@ -2209,7 +2225,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          refreshFoldingApiState("configuration_changed", force = true)
          scheduleLaptopModeReevaluation("configuration_changed")
          OperationLog.i(
-@@ -2689,6 +4739,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2799,6 +4851,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      override fun onKeyEvent(event: KeyEvent): Boolean {
@@ -2217,7 +2233,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          if (active && moe.n4tsu.dextop.plasma.PlasmaVolumeKeys.handle(this, event)) {
              if (event.action == KeyEvent.ACTION_DOWN) plasmaShell?.onVolumeChanged()
              return true
-@@ -2733,6 +4784,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2853,6 +4906,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          inputManager?.unregisterInputDeviceListener(inputDeviceListener)
          sensorManager?.unregisterListener(hingeListener)
          getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
@@ -2225,15 +2241,15 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          inputManager = null
          sensorManager = null
          screenReceiverRegistered = false
-@@ -2745,6 +4797,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
- 
+@@ -2866,6 +4920,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      override fun onDestroy() {
          serviceDestroyed = true
+         clearPrivilegedInputRecovery()
 +        backstageReleaseServiceResources(destroyed = true)
          stopPlasmaShell(restoreWindows = false)
          runCatching { autoOwnedDisplay?.attachment?.release() }
          autoOwnedDisplay = null
-@@ -2812,6 +4865,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2935,6 +4990,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              Log.w(logTag, "Ignoring session start on an obsolete accessibility service")
              return
          }
@@ -2241,7 +2257,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          // Do not let the delayed detach from "temporarily return to Android"
          // tear down a session that has already been resumed.
          pauseDisableSelfRunnable?.let(pauseLifecycleHandler::removeCallbacks)
-@@ -2935,10 +4989,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -3059,10 +5115,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          // frame is permanently letterboxed until another configuration event.
          val portrait = targetHeight > targetWidth
          requestedPortrait = portrait
@@ -2255,7 +2271,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
              OperationLog.i(
                  this,
                  "AndroidAuto",
-@@ -2959,6 +5014,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -3083,6 +5140,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              createHeadlessDisplay()
              return
          }
@@ -2263,7 +2279,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          addWindow()
          pending = null
          active = true
-@@ -4009,7 +6065,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4217,7 +6275,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          requestedStyle: KeyboardDeckStyle = KeyboardDeckStyle.LAPTOP,
      ) {
          // Laptop decks belong to the phone screen, which an Auto-only session does not use.
@@ -2272,7 +2288,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          if (enabled && !demoMode &&
              (requestedStyle == KeyboardDeckStyle.GAMEPAD || requestedStyle == KeyboardDeckStyle.GAMEBOY) &&
              !isExperimentalGamepadEnabled()
-@@ -4484,6 +6540,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4579,6 +6637,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
       * and lets Android's TouchpadInputMapper own acceleration and gestures.
       */
      private fun startVirtualMouse(profileOverride: String? = null) {
@@ -2280,7 +2296,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          val profile = normalizeVirtualPointerProfile(profileOverride ?: activeVirtualPointerProfile())
          // Never leave a kernel pointer behind for the phone surface in tap
          // mode. The laptop deck is an explicit exception: its trackpad is a
-@@ -8295,9 +10352,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -8476,9 +10535,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun setOverlayBrightness(percent: Int) {
@@ -2292,7 +2308,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
      }
  
      /**
-@@ -9088,6 +11145,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9269,6 +11328,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun activateTopologyForIndependentDisplays(reason: String) {
@@ -2300,7 +2316,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          runCatching {
              DisplayEnvironmentSettings(this).activateTopologyForOverlays(buildSet {
                  if (mirrorDisplayId >= 0) add(mirrorDisplayId)
-@@ -9739,7 +11797,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -10209,7 +12269,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              if (connected == physicalExternalDisplayConnected) return@post
              physicalExternalDisplayConnected = connected
              val display = getSystemService(DisplayManager::class.java).getDisplay(targetDisplayId)
@@ -2309,7 +2325,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
                  runCatching {
                      physicalInputRouter.apply(display, routePhysicalMice, routePhysicalKeyboardToDextop)
                  }.onFailure { OperationLog.w(this, "InputRouting", "external display routing failed", it) }
-@@ -10876,7 +12934,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11427,7 +13487,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun activatePhysicalMouse() {
@@ -2318,7 +2334,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          val wasActive = physicalMouseActive
          physicalMouseActive = true
          // Physical mice use Android's pointer only. Dextop's cursor is reserved
-@@ -10931,6 +12989,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11489,6 +13549,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun setOverlayFocusable(focusable: Boolean) {
@@ -2326,7 +2342,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          val frame = root ?: return
          val params = rootWindowParams ?: return
          val wanted = if (focusable) {
-@@ -10991,7 +13050,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11549,7 +13610,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          refreshPhysicalMouseState()
          if (!physicalInputRoutingSupported || !(physicalExternalDisplayConnected || routePhysicalMice)) return
          val id = targetDisplayId
@@ -2335,7 +2351,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          val display = getSystemService(DisplayManager::class.java).getDisplay(id) ?: return
          root?.post {
              val routed = runCatching {
-@@ -11023,13 +13082,13 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11581,13 +13642,13 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun updateKeepAwake(enabled: Boolean) {
@@ -2351,16 +2367,16 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
      }
  
      private fun suspendForLockScreen() {
-@@ -11660,7 +13719,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12218,7 +14279,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  )
              }
              try {
 -                check(inputDispatcher.send(event, targetDisplayId)) {
 +                check(backstageSendDirectTouch(event)) {
-                     "InputManager rejected multi-touch event action=${event.actionMasked}"
+                     moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiInputManagerRejectedMultiTouchEventAction0"), event.actionMasked)
                  }
                  injectedDirectTouchActive = when (event.actionMasked) {
-@@ -11713,7 +13772,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12271,7 +14332,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              previous.flags
          )
          try {
@@ -2369,7 +2385,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
                  Log.w(logTag, "InputManager rejected exact direct-touch cancel pointers=${cancel.pointerCount}")
              }
          } finally {
-@@ -11797,6 +13856,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12356,6 +14417,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
      override fun surfaceDestroyed(holder: SurfaceHolder) {
          OperationLog.i(this, "DisplayGeometry", displayGeometrySnapshot("surface_destroyed"))
@@ -2377,7 +2393,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          releaseMirror()
      }
  
-@@ -11883,7 +13943,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12442,7 +14504,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
      }
  
@@ -2386,15 +2402,15 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          desktopEnvironment.directPlasmaDisplay && !autoOnlySession && !laptopModeActive &&
              moe.n4tsu.dextop.plasma.WindowManagerSelection.current(this) in setOf(
                  moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_PLASMA_V2,
-@@ -11906,6 +13966,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
-             val platform = VirtualDisplayPlatform.inspect()
+@@ -12466,6 +14528,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              val service = privilegedAccess.service("display", VirtualDisplayPlatform.MANAGER_INTERFACE)
              phoneOwnedDisplay?.attachment?.release()
+             fitDirectSurface()
 +            backstagePrepareDirectDisplay()
              val owned = platform.openOwned(
                  this,
                  service,
-@@ -11916,13 +13977,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12476,13 +14539,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  showSystemDecorations,
                  configureBeforePublish = { displayId ->
                      if (desktopEnvironment.id == XIAOMI_PROFILE) applyXiaomiDesktopDensity(displayId, density)
@@ -2408,12 +2424,12 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
              )
              phoneOwnedDisplay = owned
              val display = getSystemService(DisplayManager::class.java).getDisplay(owned.displayId)
-                 ?: error("The direct Dextop display ${owned.displayId} is unavailable")
+                 ?: error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiTheDirectDextopDisplay0IsUnavailable"), owned.displayId))
 +            backstageRecordDisplayFlags(owned, display)
              OperationLog.i(
                  this,
                  "DisplayBackend",
-@@ -11938,6 +14004,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12498,6 +14566,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              phoneOwnedDisplay = null
              OperationLog.e(this, "MirrorService", "direct Plasma display creation failed", error)
              Log.e(logTag, "direct Plasma display creation failed", error)
@@ -2424,17 +2440,22 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
              completeStart(Result.failure(error))
              stop()
          }
-@@ -12318,7 +14388,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -12909,11 +14981,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              // One UI may migrate the foreground phone task to a newly created
              // desktop display. Move the phone control activity back explicitly
              // before a separate DesktopActivity can be launched there.
 -            if (!autoOnlySession) root?.postDelayed({ ensurePhoneControlOnDefaultDisplay() }, 500)
+-            if (!autoOnlySession) {
 +            if (!autoOnlySession && !backstageBackgroundSession) root?.postDelayed({ ensurePhoneControlOnDefaultDisplay() }, 500)
++            if (!autoOnlySession && !backstageBackgroundSession) {
+                 externalAutoAttemptedFor = -1
+                 root?.postDelayed({ restoreExternalDisplayMode("session_started") }, if (externalStartPending) 150L else 1_500L)
+             }
 +            backstageOnDesktopAttached()
              completeStart(
                  Result.success(
                      mapOf(
-@@ -12438,6 +14509,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13033,6 +15106,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  // remains on the Dextop display.
                  .invoke(service, targetDisplayId, if (autoOnlySession) 1 else 0)
          }
@@ -2442,7 +2463,7 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          Log.i(logTag, "Dextop display configured display=$targetDisplayId rotation=$rotation")
      }
  
-@@ -12718,6 +14790,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13313,6 +15387,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          strategyOverride: String? = null,
          rebuild: Boolean = false,
      ) {
@@ -2450,42 +2471,42 @@ index 71e9c657fddea0563f6e3d2a7d3cf3bc08650b58..db5fbe79a1ab479af6c86d4b2f25897b
          val host = surfaceView ?: error(NativeStrings.text("nativeMirrorSurfaceUnavailable"))
          phoneOwnedDisplay?.let { owned ->
              if (phoneRegion != null) {
-@@ -12736,6 +14809,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13331,6 +15406,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              check(owned.resize(surface, targetWidth, targetHeight, density)) {
-                 "Unable to bind the direct Dextop display to the host Surface"
+                 moe.n4tsu.dextop.localText("uiUnableToBindTheDirectDextopDisplayToTheHostSurface")
              }
 +            backstageOnHostSurfaceBound()
              mirrorHostWidth = hostWidth
              mirrorHostHeight = hostHeight
              OperationLog.i(
-@@ -12846,7 +14920,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13441,7 +15517,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
      private fun shouldFollowHostDisplay(): Boolean {
          // The car display has its own size; folding or rotating the phone must not resize it.
 -        if (autoOnlySession) return false
 +        if (autoOnlySession || backstageDetached()) return false
+         // Nor does the external screen while it alone shows the desktop.
+         if (externalOutput?.mode == "external") return false
          val preferences = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-         val selectedDeviceResolution =
-             preferences.getString("flutter.selected_resolution_id", "device") == "device"
-@@ -13020,7 +15094,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
-         }
+@@ -13629,7 +15705,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          phoneOwnedDisplay?.takeIf { sizeChanged || densityChanged }?.let { owned ->
+             fitDirectSurface()
              val surface = if (phoneRegion != null) directDisplaySurface()
 -                else surfaceView?.holder?.surface?.takeIf { it.isValid }
 +                else backstageHostSurfaceForResize() ?: surfaceView?.holder?.surface?.takeIf { it.isValid }
-             val updated = surface != null && owned.resize(surface, targetWidth, targetHeight, density)
-             check(updated) { "Unable to resize the direct Dextop display" }
-             OperationLog.i(
-@@ -13067,7 +15141,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             // A host Surface still being created (the external screen's window just added, or
+             // the phone's coming back) binds at the new size when it arrives (attachMirror);
+             // the forced size below must still change now.
+@@ -13677,7 +15753,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              // Headless Car Companion sessions have no phone-side host. Their
              // logical desktop may resize for the connected car display, but
              // that must never rotate or otherwise alter the phone UI.
--            if (!autoOnlySession) {
-+            if (!autoOnlySession && !backstageDetached()) {
+-            if (!autoOnlySession && externalPhoneRole != "phone") {
++            if (!autoOnlySession && externalPhoneRole != "phone" && !backstageDetached()) {
                  applyHostDisplayOrientation(requestedPortrait)
                  forcePhoneRotation(requestedPortrait)
              }
-@@ -13543,6 +15617,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -14153,6 +16229,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      private fun stop() {
          if (stopping) return
          stopping = true

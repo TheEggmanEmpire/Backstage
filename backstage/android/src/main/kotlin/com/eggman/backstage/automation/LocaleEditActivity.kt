@@ -15,9 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,10 +28,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.agent.api.Target
+import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.PrimaryButton
 import com.eggman.backstage.ui.ToggleRow
 import com.eggman.backstage.ui.settings.AutomationDocs
 import com.eggman.backstage.ui.settings.SettingsStores
 import com.eggman.backstage.ui.theme.BackstageTheme
+import com.eggman.backstage.ui.theme.MatchSystemBars
 
 /** Locale/Tasker/MacroDroid "edit setting" screen: configures one Backstage task action. */
 class LocaleEditActivity : ComponentActivity() {
@@ -53,6 +53,7 @@ class LocaleEditActivity : ComponentActivity() {
 
         setContent {
             BackstageTheme {
+                MatchSystemBars()
                 Surface(Modifier.fillMaxSize()) {
                     var prompt by remember { mutableStateOf(existing?.prompt.orEmpty()) }
                     var target by remember { mutableStateOf(existing?.target ?: Target.AUTO) }
@@ -70,8 +71,8 @@ class LocaleEditActivity : ComponentActivity() {
                         Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text("Backstage task", style = MaterialTheme.typography.titleLarge)
-                        if (host == null) Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Text("Backstage task", style = MaterialTheme.typography.headlineMedium)
+                        if (host == null) BackstageCard(containerColor = MaterialTheme.colorScheme.errorContainer) {
                             Text("Opened by ${caller ?: "an unknown app"}, which is not a known automation app. Only save if you set this up yourself.",
                                 Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall)
                         } else Text("Configuring an action for $host.", style = MaterialTheme.typography.bodySmall)
@@ -99,7 +100,7 @@ class LocaleEditActivity : ComponentActivity() {
                         Text(AutomationDocs.PLUGIN_HELP, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(onClick = { setResult(Activity.RESULT_CANCELED); finish() }) { Text("Cancel") }
-                            Button(enabled = prompt.isNotBlank() && timeoutOk && (confirmed || !needsConfirm), onClick = {
+                            PrimaryButton(enabled = prompt.isNotBlank() && timeoutOk && (confirmed || !needsConfirm), onClick = {
                                 val t = timeout.trim()
                                 save(PluginConfig(prompt.trim().take(BroadcastApi.MAX_PROMPT), target, plan, wait,
                                     timeoutMin = PluginConfig.parseMinutes(t) ?: PluginConfig.DEFAULT_TIMEOUT_MIN, showBubble = bubble,

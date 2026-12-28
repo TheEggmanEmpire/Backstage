@@ -19,11 +19,6 @@ internal object LinuxSteam {
         if [ ! -x "${'$'}root/steamrtarm64/steam" ]; then
             $INSTALLER
         fi
-        exec 9>"${'$'}root/.dextop-launch.lock"
-        if ! flock -n 9; then
-            echo 'Steam is already starting or running.' >&2
-            exit 0
-        fi
         # Restore only the exact helper edit made by the earlier Dextop launcher.
         helper="${'$'}root/steamrtarm64/steamwebhelper.sh"
         if [ -f "${'$'}helper" ] && [ "${'$'}(wc -c <"${'$'}helper")" -eq 392 ] &&
@@ -47,11 +42,37 @@ internal object LinuxSteam {
         fi
         # Older containers without the global preload can still use this launcher.
         [ -r ${LinuxSessionCompatibility.GUEST_PRELOAD} ] || export LD_PRELOAD=$PRELOAD${'$'}{LD_PRELOAD:+:${'$'}LD_PRELOAD}
+        # A second launch is an IPC request, not a reason to discard the user's click.
+        # In particular, Steam can stay running after its last window has been closed.
+        [ "${'$'}#" -ne 0 ] || set -- steam://open/main
+        exec 9>"${'$'}root/.dextop-launch.lock"
+        if flock -n -E 73 9; then
+            :
+        else
+            lock_status=${'$'}?
+            if [ "${'$'}lock_status" -ne 73 ]; then
+                echo "Steam launch lock failed (exit ${'$'}lock_status)." >&2
+                exit "${'$'}lock_status"
+            fi
+            echo 'Forwarding request to the running Steam client.' >&2
+            if [ ! -p "${'$'}HOME/.steam/steam.pipe" ]; then
+                echo 'Steam single-instance IPC is unavailable; restore its existing window from the desktop.' >&2
+                exit 1
+            fi
+            exec "${'$'}root/steamrtarm64/steam" "${'$'}@" 9>&-
+        fi
         # Like Valve's steam.sh, honor the client's update/restart request (42).
         # An exec here exits after the first bootstrap update without opening the client.
         steam_updates=0
         while :; do
             steam_channel=${'$'}(cat "${'$'}root/package/beta" 2>/dev/null || true)
+            case "${'$'}steam_channel" in
+                publicbeta|steamdeck_publicbeta)
+                    if [ ! -s "${'$'}root/package/steam_client_${'$'}{steam_channel}_linuxarm64.installed" ]; then
+                        $INSTALLER --sync "${'$'}steam_channel"
+                    fi
+                    ;;
+            esac
             /usr/local/bin/dextop-steam-state "${'$'}root"
             /usr/local/bin/dextop-proton-arm64 prepare 9>&-
             steam_started=${'$'}(date +%s)
@@ -82,16 +103,16 @@ internal object LinuxSteam {
 
     /** Registers existing ARM64 clients too, including containers installed before Steam setup. */
     fun stage(root: java.io.File) {
-        if (!java.io.File(root, "root/.local/share/Steam/steamrtarm64/steam").isFile) return
+        if (!java.io.File(root, LinuxUser.home(root).removePrefix("/") + "/.local/share/Steam/steamrtarm64/steam").isFile) return
         stageGaming(root)
         stageIcon(root)
         java.io.File(root, LAUNCHER.removePrefix("/")).apply {
             parentFile?.mkdirs()
             if (!isFile || readText() != launcherScript) writeText(launcherScript)
-            check(setExecutable(true, false)) { "Cannot make Steam launcher executable" }
+            check(setExecutable(true, false)) { moe.n4tsu.dextop.localText("uiCannotMakeSteamLauncherExecutable") }
         }
         stageCommandAlias(root)
-        java.io.File(root, "root/.local/share/applications/dextop-steam.desktop").apply {
+        java.io.File(root, LinuxUser.home(root).removePrefix("/") + "/.local/share/applications/dextop-steam.desktop").apply {
             parentFile?.mkdirs()
             if (!isFile || readText() != desktopEntry) writeText(desktopEntry)
         }
@@ -101,7 +122,7 @@ internal object LinuxSteam {
     /** Steam-generated game shortcuts invoke `steam`, while our ARM64 client
      * launcher is named dextop-steam. Preserve any user or distribution command. */
     internal fun stageCommandAlias(root: java.io.File) {
-        if (!java.io.File(root, "root/.local/share/Steam/steamrtarm64/steam").isFile) return
+        if (!java.io.File(root, LinuxUser.home(root).removePrefix("/") + "/.local/share/Steam/steamrtarm64/steam").isFile) return
         val alias = java.io.File(root, "usr/local/bin/steam").toPath()
         val vendor = java.io.File(root, "usr/bin/steam").toPath()
         if (java.nio.file.Files.exists(alias, java.nio.file.LinkOption.NOFOLLOW_LINKS) ||
@@ -111,8 +132,9 @@ internal object LinuxSteam {
     }
 
     fun stageIcon(root: java.io.File) {
-        val source = java.io.File(root, "root/.local/share/Steam/public/steam_tray.ico")
-        val target = java.io.File(root, "root/.local/share/icons/hicolor/96x96/apps/steam.png")
+        val home = LinuxUser.home(root)
+        val source = LinuxDesktopEntries.resolve(root, "$home/.local/share/Steam/public/steam_tray.ico") ?: return
+        val target = java.io.File(root, "$home/.local/share/icons/hicolor/96x96/apps/steam.png".removePrefix("/"))
         if (!source.isFile || source.length() !in 1..(2 * 1024 * 1024) || target.isFile) return
         val png = LinuxIconDecoder.png(source) ?: return
         target.parentFile?.mkdirs()
@@ -164,12 +186,19 @@ internal object LinuxSteam {
     )
 
     private fun gamingResource(name: String) = requireNotNull(LinuxSteam::class.java.getResourceAsStream("/moe/n4tsu/dextop/linux/$name")) {
-        "Game runtime resource $name is not packaged"
+        moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiGameRuntimeResource0IsNotPackaged"), name)
     }
 
     /** The x86 compatibility libraries must match the guest, not Android's ARM64 ABI. */
-    private fun stageGaming(root: java.io.File) {
-        gamingResources.forEach { (resource, relative) ->
+    private fun stageGaming(root: java.io.File) = stageResources(root, gamingResources)
+
+    /** DroidDeck's gamescope and its private libraries, for GPU windows (LinuxGpuWindow) without Steam. */
+    fun stageGamescope(root: java.io.File) = stageResources(root, gamingResources.filterKeys {
+        it == "dextop-deck-gamescope" || it.startsWith("gaming/deck-gamescope.")
+    })
+
+    private fun stageResources(root: java.io.File, resources: Map<String, String>) {
+        resources.forEach { (resource, relative) ->
             val bytes = gamingResource(resource).use { LinuxScript.resource(it.readBytes()) }
             java.io.File(root, relative).apply {
                 parentFile?.mkdirs()
@@ -179,20 +208,20 @@ internal object LinuxSteam {
                     val staged = java.io.File.createTempFile(name + ".", ".staged", parentFile)
                     try {
                         staged.writeBytes(bytes)
-                        check(staged.setExecutable(true, false)) { "Cannot make $relative executable" }
+                        check(staged.setExecutable(true, false)) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiCannotMake0Executable"), relative) }
                         java.nio.file.Files.move(staged.toPath(), toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
                     } finally {
                         staged.delete()
                     }
                 }
-                check(setExecutable(true, false)) { "Cannot make $relative executable" }
+                check(setExecutable(true, false)) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiCannotMake0Executable"), relative) }
             }
         }
     }
 
     private val installer: String by lazy {
         requireNotNull(LinuxSteam::class.java.getResourceAsStream("/moe/n4tsu/dextop/linux/droiddeck-steam-install")) {
-            "droiddeck-steam-install is not packaged"
+            moe.n4tsu.dextop.localText("uiDroiddeckSteamInstallIsNotPackaged")
         }.bufferedReader().use { LinuxScript.text(it.readText()) }
     }
 
@@ -221,6 +250,14 @@ internal object LinuxSteam {
         appendLine("set -e")
         append(install(dependencies(apt)))
         if (apt && steamMode) append(aptGamescope)
+        // The installer records verified files before the remaining runtime helpers are staged.
+        val state = gamingResource("dextop-steam-state").use {
+            java.util.Base64.getEncoder().encodeToString(LinuxScript.resource(it.readBytes()))
+        }
+        appendLine("mkdir -p /usr/local/bin")
+        appendLine("printf '%s' '$state' | base64 -d > /usr/local/bin/dextop-steam-state.staged")
+        appendLine("chmod 755 /usr/local/bin/dextop-steam-state.staged")
+        appendLine("mv -f /usr/local/bin/dextop-steam-state.staged /usr/local/bin/dextop-steam-state")
         // Own the managed installer without overwriting a runtime's custom DroidDeck copy.
         appendLine("{")
         appendLine("cat >$INSTALLER <<'DEXTOP_STEAM_INSTALL'")
@@ -263,8 +300,7 @@ internal object LinuxSteam {
     const val STEAM_MODE_RATE = "dextop-steam-rate.conf"
     const val STEAM_MODE_VSYNC = "dextop-steam-vsync.conf"
     /** Ends a running Steam mode: the launcher, the client with its web helpers and gamescope. */
-    const val STEAM_MODE_STOP = "pkill -TERM -f '[d]extop-steam-gamemode'; pkill -TERM -f '[s]teamrtarm64/steam'; " +
-        "pkill -TERM -f '[g]amescope --backend'; true"
+    const val STEAM_MODE_STOP = "python3 /usr/local/libexec/dextop-steam-stop"
 
     /**
      * Dextop's Steam mode, after DroidDeck's Steam session: a full-screen gamescope on Dextop's
@@ -283,7 +319,7 @@ internal object LinuxSteam {
             exec /usr/local/bin/dextop-dd-stock-session "${'$'}@"
         fi
         # Debian puts gamescope under /usr/games.
-        export HOME=/root USER=root PATH=/usr/local/bin:/usr/bin:/bin:/usr/games LANG=${'$'}{LANG:-C.UTF-8}
+        export HOME=${'$'}{HOME:-/root} USER=${'$'}{USER:-root} PATH=/usr/local/bin:/usr/bin:/bin:/usr/games LANG=${'$'}{LANG:-C.UTF-8}
         export XDG_DATA_HOME=${'$'}HOME/.local/share XDG_CONFIG_HOME=${'$'}HOME/.config XDG_CACHE_HOME=${'$'}HOME/.cache
         export GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216 MESA_DISK_CACHE_DATABASE=1
         log=/tmp/$STEAM_MODE_LOG
@@ -299,7 +335,7 @@ internal object LinuxSteam {
             unset DISPLAY DBUS_SESSION_BUS_ADDRESS MESA_VK_WSI_DEBUG LIBGL_ALWAYS_SOFTWARE
             export XDG_RUNTIME_DIR=/tmp/runtime-root XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0
             mkdir -p "${'$'}XDG_RUNTIME_DIR" && chmod 700 "${'$'}XDG_RUNTIME_DIR"
-            if [ -f ${LinuxCatalog.TURNIP_ICD} ]; then
+            if ${LinuxCatalog.turnipUsableCheck()}; then
                 export VK_ICD_FILENAMES=${LinuxCatalog.TURNIP_ICD} VK_DRIVER_FILES=${LinuxCatalog.TURNIP_ICD}
             fi
             # The size of the Steam Deck Mode window, so gamescope is not resized to it later.
@@ -353,7 +389,7 @@ internal object LinuxSteam {
                 export PULSE_SERVER="tcp:127.0.0.1:${'$'}audio_port"
                 echo "Deck audio: DirectAudio"
             else
-                export PULSE_COOKIE=/root/.config/pulse/dextop-cookie
+                export PULSE_COOKIE=${'$'}HOME/.config/pulse/dextop-cookie
                 echo "Deck audio: container fallback"
             fi
             export DEXTOP_STEAM_INSIDE=1 GAMESCOPE_FORCE_GENERAL_QUEUE=1 gamescope_cursor_composite=2
@@ -485,6 +521,13 @@ internal object LinuxSteam {
         steam_updates=0
         while :; do
             steam_channel=${'$'}(cat "${'$'}steam_root/package/beta" 2>/dev/null || true)
+            case "${'$'}steam_channel" in
+                publicbeta|steamdeck_publicbeta)
+                    if [ ! -s "${'$'}steam_root/package/steam_client_${'$'}{steam_channel}_linuxarm64.installed" ]; then
+                        $INSTALLER --sync "${'$'}steam_channel"
+                    fi
+                    ;;
+            esac
             /usr/local/bin/dextop-steam-state "${'$'}steam_root"
             rm -f "${'$'}STEAMOS_STEAM_SHUTDOWN_SENTINEL" "${'$'}STEAMOS_STEAM_REBOOT_SENTINEL" "${'$'}retry"
             cef=(-cef-force-gpu -cef-use-gl=angle -cef-use-angle=vulkan)
@@ -557,80 +600,12 @@ internal object LinuxSteam {
         java.io.File(root, STEAM_MODE_LAUNCHER.removePrefix("/")).apply {
             parentFile?.mkdirs()
             if (!isFile || readText() != steamModeLauncher) writeText(steamModeLauncher)
-            check(setExecutable(true, false)) { "Cannot make the Steam mode launcher executable" }
+            check(setExecutable(true, false)) { moe.n4tsu.dextop.localText("uiCannotMakeTheSteamModeLauncherExecutable") }
         }
-        java.io.File(root, "root/.local/share/applications/$STEAM_MODE_ENTRY").apply {
+        java.io.File(root, LinuxUser.home(root).removePrefix("/") + "/.local/share/applications/$STEAM_MODE_ENTRY").apply {
             parentFile?.mkdirs()
             if (!isFile || readText() != steamModeEntry) writeText(steamModeEntry)
         }
     }
 
-    /** Desktop entry Plasma launches to open the DroidDeck desktop; hidden from the launcher. */
-    const val DROIDDECK_DESKTOP_ENTRY = "dextop-droiddeck-desktop.desktop"
-    private const val DROIDDECK_DESKTOP_LAUNCHER = "/usr/local/bin/dextop-droiddeck-desktop"
-
-    /**
-     * DroidDeck's desktop mode: SessionService starts `droiddeck-session lxqt`
-     * with the guest environment below (addClientEnvironment), and the session
-     * execs droiddeck-desktop (Plasma, KWin nested through kwin_wayland_wrapper)
-     * on wayland-0, which Dextop's compositor serves. The socket shim's
-     * LD_PRELOAD stays, so the environment is not cleared with env -i.
-     */
-    private val droidDeckDesktopLauncher = """
-        #!/bin/sh
-        unset DISPLAY DBUS_SESSION_BUS_ADDRESS MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER
-        export HOME=/root USER=root PATH=/usr/local/bin:/usr/bin:/bin TERM=xterm-256color LANG=C.UTF-8
-        export XDG_RUNTIME_DIR=/tmp/runtime-root XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wayland-0
-        export GAMESCOPE_FORCE_GENERAL_QUEUE=1 MESA_LOADER_DRIVER_OVERRIDE=zink GALLIUM_DRIVER=zink LIBGL_KOPPER_DRI2=true
-        [ -f ${LinuxCatalog.TURNIP_ICD} ] && export VK_ICD_FILENAMES=${LinuxCatalog.TURNIP_ICD}
-        export MESA_DISK_CACHE_DATABASE=1 GLIBC_TUNABLES=glibc.pthread.rseq=0:glibc.malloc.top_pad=16777216
-        export BL_WIDTH=${'$'}{DEXTOP_WIDTH:-1280} BL_HEIGHT=${'$'}{DEXTOP_HEIGHT:-720} BL_FPS=0 BL_REFRESH=60
-        mkdir -p "${'$'}XDG_RUNTIME_DIR" && chmod 700 "${'$'}XDG_RUNTIME_DIR"
-        exec /usr/local/bin/droiddeck-session lxqt
-    """.trimIndent() + "\n"
-
-    private val droidDeckDesktopEntry = listOf(
-        "[Desktop Entry]", "Type=Application", "Name=DroidDeck Desktop", "Exec=$DROIDDECK_DESKTOP_LAUNCHER",
-        "Icon=plasma", "NoDisplay=true",
-    ).joinToString("\n", postfix = "\n")
-
-    /** Writes the launcher and its entry from outside the guest; staged before every session. */
-    fun writeDroidDeckDesktop(root: java.io.File) {
-        java.io.File(root, DROIDDECK_DESKTOP_LAUNCHER.removePrefix("/")).apply {
-            parentFile?.mkdirs()
-            writeText(droidDeckDesktopLauncher)
-            setExecutable(true, false)
-        }
-        java.io.File(root, "root/.local/share/applications/$DROIDDECK_DESKTOP_ENTRY").apply {
-            parentFile?.mkdirs()
-            writeText(droidDeckDesktopEntry)
-        }
-    }
-
-    fun droidDeckDesktopScript(): String = buildString {
-        appendLine("set -e")
-        appendLine("cat >$DROIDDECK_DESKTOP_LAUNCHER <<'DEXTOP_DESKTOP'")
-        append(droidDeckDesktopLauncher)
-        appendLine("DEXTOP_DESKTOP")
-        appendLine("chmod 755 $DROIDDECK_DESKTOP_LAUNCHER")
-        appendLine("mkdir -p /root/.local/share/applications")
-        appendLine("cat >/root/.local/share/applications/$DROIDDECK_DESKTOP_ENTRY <<'DEXTOP_ENTRY'")
-        append(droidDeckDesktopEntry)
-        appendLine("DEXTOP_ENTRY")
-    }
-
-    /**
-     * DroidDeck's runtime builds Mesa with Turnip for KGSL; Dextop's Turnip
-     * manifest points at that driver instead of installing a GPU package.
-     */
-    fun runtimeTurnipScript(): String = """
-        set -e
-        for driver in /usr/lib/libvulkan_freedreno.so /usr/lib/aarch64-linux-gnu/libvulkan_freedreno.so; do
-            [ -f "${'$'}driver" ] || continue
-            mkdir -p ${'$'}(dirname ${LinuxCatalog.TURNIP_ICD})
-            printf '{"file_format_version": "1.0.0", "ICD": {"library_path": "%s", "api_version": "1.4.0"}}\n' "${'$'}driver" >${LinuxCatalog.TURNIP_ICD}
-            exit 0
-        done
-        echo "The runtime has no Turnip driver; using VirGL"
-    """.trimIndent() + "\n"
 }

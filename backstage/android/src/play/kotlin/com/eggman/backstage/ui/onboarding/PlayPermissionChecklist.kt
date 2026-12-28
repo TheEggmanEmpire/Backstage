@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.eggman.backstage.overlay.Overlay
+import com.eggman.backstage.ui.BackstageCard
 
 /** Onboarding / permission checklist, re-evaluated every time the screen resumes. */
 @Composable
@@ -75,7 +75,7 @@ fun PlayPermissionChecklist(modifier: Modifier = Modifier) {
 
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items.forEach { item ->
-            Card(Modifier.fillMaxWidth()) {
+            BackstageCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (item.done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null,
                         Modifier.size(22.dp), tint = if (item.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)

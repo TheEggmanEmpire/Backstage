@@ -61,6 +61,7 @@ import com.eggman.backstage.host.hidden
 import com.eggman.backstage.shell.ShellLifecycle
 import com.eggman.backstage.tools.HiddenScreensTool
 import com.eggman.backstage.ui.theme.BackstageTheme
+import com.eggman.backstage.ui.theme.MatchSystemBars
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -82,8 +83,10 @@ class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
         setContent {
             BackstageTheme {
                 val shown = owner
-                if (shown == null) AppPicker(::finish) { app -> AppScreens.open(app.label, app.packageName); finish() }
-                else key(shown, opened) { FullScreen(shown) }
+                if (shown == null) {
+                    MatchSystemBars()
+                    AppPicker(::finish) { app -> AppScreens.open(app.label, app.packageName); finish() }
+                } else key(shown, opened) { FullScreen(shown) }
             }
         }
     }

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -51,6 +50,7 @@ import com.eggman.backstage.rules.DeviceEvents
 import com.eggman.backstage.rules.NotificationRule
 import com.eggman.backstage.rules.RuleApproval
 import com.eggman.backstage.rules.WordMatch
+import com.eggman.backstage.ui.BackstageCard
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -194,7 +194,7 @@ private fun AutomationRow(
     name: String, detail: String, problem: String?, last: AutomationStore.Run?, enabled: Boolean,
     toggle: (Boolean) -> Unit, edit: () -> Unit, delete: () -> Unit, testLabel: String, test: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    BackstageCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

@@ -2887,7 +2887,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get linuxSetupIntro =>
-      'Crie um espaço de trabalho Linux à sua medida. Escolha um ambiente de trabalho, o idioma, o método de introdução e as aplicações.';
+      'Crie um espaço de trabalho Linux à sua medida. Escolha o idioma, o método de introdução e as aplicações.';
 
   @override
   String get linuxSetupExisting =>
@@ -2919,7 +2919,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get linuxSetupDoneDetail =>
-      'Abra o ambiente de trabalho no separador Linux ou inicie aplicações Linux individuais a partir do Plasma. No Fcitx 5, use Ctrl+Espaço para mudar de método de introdução.';
+      'Abra as suas aplicações no separador Linux.';
 
   @override
   String get linuxSetupNext => 'Continuar';
@@ -3042,10 +3042,6 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get linuxSetupSteamDetail =>
       'Steam da Valve (ARM64). Obtido da Valve na primeira utilização; o Steam instala o Proton e o FEX.';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'O runtime do DroidDeck já inclui o próprio ambiente KDE Plasma (KWin, Xwayland), fontes e métodos de entrada; por isso as etapas de IceWM, idioma e entrada são ignoradas.';
 
   @override
   String get linuxSetupStorage =>
@@ -3215,7 +3211,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get linuxGpuTurnipSetup =>
-      'Ative os gráficos 3D na configuração do contentor (a compilação demora cerca de 30 minutos). Até lá é usado o VirGL.';
+      'Repare o contentor para o utilizar. Até lá é usado o VirGL.';
 
   @override
   String get linuxSetupPhaseGpu => 'A compilar o controlador da GPU (Turnip)';
@@ -3311,6 +3307,44 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get nativeShortcutStartDisplay => 'Iniciar Dextop';
+
+  @override
+  String get androidDisplayTileLabel => 'Ecrã Dextop';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting =>
+      'O ponteiro virtual parou. A ligar novamente…';
+
+  @override
+  String get nativeVirtualPointerRecovered =>
+      'O ponteiro virtual voltou a ligar-se';
+
+  @override
+  String get uiRunningVirtualPointerStopped =>
+      'Em execução · Ponteiro virtual parado (a ligar novamente)';
+
+  @override
+  String get uiGestureFingerCount => 'Número de dedos do gesto';
+
+  @override
+  String get uiGestureThreeFingers => 'Três dedos';
+
+  @override
+  String get uiGestureFourFingers => 'Quatro dedos';
+
+  @override
+  String get uiPenDirectInput => 'Entrada direta com caneta';
+
+  @override
+  String get uiPenDirectInputHint =>
+      'A S Pen ou outra caneta atua onde toca em todos os modos; os dedos continuam a ser um touchpad';
+
+  @override
+  String get uiFloatingMenuButton => 'Botão de menu';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      'Tocar no ecrã com um dedo mostra, durante alguns segundos, um botão que abre o menu. Arraste-o para qualquer lado; solte-o perto de uma margem para o fixar nela';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -6196,7 +6230,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get linuxSetupIntro =>
-      'Crie um espaço de trabalho Linux do seu jeito. Escolha uma área de trabalho, o idioma, o método de entrada e os apps.';
+      'Crie um espaço de trabalho Linux do seu jeito. Escolha o idioma, o método de entrada e os apps.';
 
   @override
   String get linuxSetupExisting =>
@@ -6227,8 +6261,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get linuxSetupDone => 'Seu espaço de trabalho Linux está pronto';
 
   @override
-  String get linuxSetupDoneDetail =>
-      'Abra a área de trabalho na guia Linux ou inicie apps Linux individuais pelo Plasma. No Fcitx 5, use Ctrl+Espaço para alternar o método de entrada.';
+  String get linuxSetupDoneDetail => 'Abra os seus apps na aba Linux.';
 
   @override
   String get linuxSetupNext => 'Continuar';
@@ -6351,10 +6384,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get linuxSetupSteamDetail =>
       'Steam da Valve (ARM64). Baixado da Valve no primeiro uso; o Steam instala o Proton e o FEX.';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'O runtime do DroidDeck já inclui o próprio ambiente KDE Plasma (KWin, Xwayland), fontes e métodos de entrada; por isso as etapas de IceWM, idioma e entrada são puladas.';
 
   @override
   String get linuxSetupStorage =>
@@ -6523,7 +6552,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get linuxGpuTurnipSetup =>
-      'Ative os gráficos 3D na configuração do contêiner (a compilação leva cerca de 30 minutos). Até lá é usado o VirGL.';
+      'Repare o contêiner para usá-lo. Até lá é usado o VirGL.';
 
   @override
   String get linuxSetupPhaseGpu => 'Compilando o driver da GPU (Turnip)';
@@ -6619,4 +6648,42 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get nativeShortcutStartDisplay => 'Iniciar Dextop';
+
+  @override
+  String get androidDisplayTileLabel => 'Tela Dextop';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting =>
+      'O ponteiro virtual parou. Reconectando…';
+
+  @override
+  String get nativeVirtualPointerRecovered =>
+      'O ponteiro virtual foi reconectado';
+
+  @override
+  String get uiRunningVirtualPointerStopped =>
+      'Em execução · Ponteiro virtual parado (reconectando)';
+
+  @override
+  String get uiGestureFingerCount => 'Número de dedos do gesto';
+
+  @override
+  String get uiGestureThreeFingers => 'Três dedos';
+
+  @override
+  String get uiGestureFourFingers => 'Quatro dedos';
+
+  @override
+  String get uiPenDirectInput => 'Entrada direta com caneta';
+
+  @override
+  String get uiPenDirectInputHint =>
+      'A S Pen ou outra caneta atua onde toca em todos os modos; os dedos continuam sendo um touchpad';
+
+  @override
+  String get uiFloatingMenuButton => 'Botão de menu';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      'Tocar na tela com um dedo mostra, por alguns segundos, um botão que abre o menu. Arraste-o para qualquer lugar; solte-o perto de uma borda para prendê-lo nela';
 }

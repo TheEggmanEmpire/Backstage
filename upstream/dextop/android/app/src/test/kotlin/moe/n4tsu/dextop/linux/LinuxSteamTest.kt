@@ -85,6 +85,29 @@ class LinuxSteamTest {
         }
     }
 
+    @Test fun updatesAccountHomeClientAndDeckModeWithoutTouchingRootHome() {
+        val root = Files.createTempDirectory("steam-account-migration").toFile()
+        try {
+            File(root, "etc/dextop/username").apply { parentFile.mkdirs(); writeText("alice\n") }
+            val client = File(root, "home/alice/.local/share/Steam/steamrtarm64/steam")
+            client.parentFile.mkdirs()
+            client.writeText("existing account client")
+            File(root, "usr/bin/gamescope").apply { parentFile.mkdirs(); writeText("gamescope") }
+            val updater = File(root, "usr/local/bin/dextop-steam-install")
+            updater.parentFile.mkdirs()
+            updater.writeText("old updater")
+            LinuxSteam.stage(root)
+            LinuxSteam.stage(root)
+            assertEquals("existing account client", client.readText())
+            assertTrue("--sync" in updater.readText())
+            assertEquals(LinuxSteam.launcherScript, File(root, LinuxSteam.LAUNCHER.removePrefix("/")).readText())
+            assertTrue(File(root, "usr/local/bin/steam").toPath().let(java.nio.file.Files::isSymbolicLink))
+            assertTrue(File(root, "home/alice/.local/share/applications/dextop-steam.desktop").isFile)
+            assertTrue(File(root, "home/alice/.local/share/applications/${LinuxSteam.STEAM_MODE_ENTRY}").isFile)
+            assertFalse(File(root, "root/.local/share/applications").exists())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun registersExistingClientWithoutReinstallingOrChangingItsData() {
         val root = Files.createTempDirectory("steam-migration").toFile()
         try {
@@ -126,15 +149,16 @@ class LinuxSteamTest {
         assertFalse("-cef-disable-gpu" in script)
         assertTrue("export MESA_VK_WSI_DEBUG=sw LIBGL_KOPPER_DRI2=true" in script)
         assertFalse("s/^export LIBGL_KOPPER_DISABLE=true" in script)
-        assertTrue("flock -n 9" in script)
+        assertTrue("flock -n -E 73 9" in script)
         assertTrue("steam_updates\" -ge 3" in script)
         assertFalse("-skipinitialbootstrap" in script)
         assertFalse("--sync steamdeck_publicbeta" in script)
     }
 
-    @Test fun bothLaunchersLeaveUpdateApplicationToSteam() {
+    @Test fun bothLaunchersOnlyRepairMissingVerificationMetadata() {
         for (script in listOf(LinuxSteam.launcherScript, LinuxSteam.installScript(apt = true) { "" })) {
-            assertFalse("/usr/local/bin/dextop-steam-install --sync" in script)
+            assertTrue("/usr/local/bin/dextop-steam-install --sync" in script)
+            assertTrue("_linuxarm64.installed\" ]; then" in script)
             assertFalse("-skipinitialbootstrap" in script)
             assertTrue("steam_updates=0" in script)
             assertTrue("steam_ran\" -lt 60" in script)

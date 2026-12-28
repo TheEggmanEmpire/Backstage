@@ -5,12 +5,20 @@ class HomeScreen extends StatefulWidget {
     required this.themeMode,
     required this.onThemeModeChanged,
     this.desktopWindow = false,
+    this.linuxOnly = false,
+    this.onStartSetup,
     super.key,
   });
 
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeModeChanged;
   final bool desktopWindow;
+
+  /// Dextop's setup was skipped for Linux only: the desktop features stay locked.
+  final bool linuxOnly;
+
+  /// Opens Dextop's full setup from the Linux-only home.
+  final VoidCallback? onStartSetup;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -134,7 +142,7 @@ class _MultiTouchUpgradeFlowState extends State<_MultiTouchUpgradeFlow> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       if (step > 0) ...[
-                        OutlinedButton.icon(
+                        M3EButton.outlined(
                           onPressed: () async {
                             await channel.invokeMethod<void>('hideOverlayDemo');
                             gesturePointers.clear();
@@ -142,16 +150,14 @@ class _MultiTouchUpgradeFlowState extends State<_MultiTouchUpgradeFlow> {
                             setState(() => step = 0);
                             await applyOrientation();
                           },
-                          icon: const Icon(Icons.arrow_back_rounded),
-                          label: Text(
-                            localText(context, '戻る', 'Back'),
-                          ),
+                          icon: const Icon(M3EIcons.arrow_back_rounded),
+                          label: Text(localText(context, 'uiBack')),
                         ),
                         const SizedBox(width: 16),
                       ],
                       Text('${step + 1} / 2'),
                       const SizedBox(width: 24),
-                      FilledButton.icon(
+                      M3EButton.filled(
                         onPressed: () async {
                           if (step == 0) {
                             await channel.invokeMethod<void>('hideOverlayDemo');
@@ -165,12 +171,12 @@ class _MultiTouchUpgradeFlowState extends State<_MultiTouchUpgradeFlow> {
                         },
                         icon: Icon(
                           horizontal
-                              ? Icons.arrow_forward_rounded
-                              : Icons.check_rounded,
+                              ? M3EIcons.arrow_forward_rounded
+                              : M3EIcons.check_rounded,
                         ),
                         label: Text(
                           horizontal
-                              ? (localText(context, '次へ', 'Next'))
+                              ? (localText(context, 'uiNext'))
                               : copy.close,
                         ),
                       ),
@@ -318,7 +324,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     1920,
     1080,
     240,
-    Icons.smartphone_rounded,
+    M3EIcons.smartphone_rounded,
     id: 'device',
     isDevice: true,
   );
@@ -331,10 +337,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   var secure = false;
   String mirrorBackend = 'virtual_display';
   String castMode = 'simple';
-  String windowManager = 'system';
+  String windowManager = 'dextop_book';
   bool experimentalWindowManagerEnabled = false;
   var loading = true;
   var active = false;
+  var inputDegraded = false;
   var autoConnected = false;
   var autoActive = false;
   var autoMode = '';
@@ -343,6 +350,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   var stopStatusPollActive = false;
   var shizukuInstalled = false;
   var shizukuRunning = false;
+  var embeddedReconnecting = false;
   var shizukuGranted = false;
   var privilegeTransitionDialogVisible = false;
   String privilegeProvider = 'stellar';
@@ -355,6 +363,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? latestReleaseUrl;
   String? releaseCheckError;
   DateTime? releaseCheckedAt;
+
+  /// GitHub builds only: also offer pre-releases (betas) as updates.
+  var receivePreReleases = false;
   AppUpdateInfo? playUpdateInfo;
   // Product flavors live on the Android side. A Gradle BuildConfig field is
   // not a Dart --define, so String.fromEnvironment would always fall back to
@@ -388,6 +399,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (widget.linuxOnly) {
+      page = 1;
+      desktopSettingsSection = 'about';
+    }
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _initializeDeviceProfile(),
@@ -413,6 +428,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       setState(() {
         secure = preferences.getBool('secure_display') ?? false;
+        receivePreReleases = preferences.getBool(_preReleasesKey) ?? false;
         final savedOrientation = preferences.getString('home_orientation_mode');
         orientationMode = switch (savedOrientation) {
           'automatic' => _HomeOrientationMode.automatic,
@@ -431,7 +447,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         experimentalWindowManagerEnabled =
             preferences.getBool('experimental_dextop_window_manager') ?? false;
         windowManager = effectiveWindowManager(
-          preferences.getString('window_manager') ?? 'system',
+          preferences.getString('window_manager') ?? 'dextop_book',
           experimentalWindowManagerEnabled,
         );
         workspaceMagnificationPercent =
@@ -476,15 +492,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     await preferences.setString('mirror_backend', value);
   }
 
-  /// Plasma v2 is always available; the v1 shell needs the experimental switch.
+  /// Retired Plasma choices use Book. Preserve an explicitly selected Android desktop.
   static String effectiveWindowManager(
     String value,
     bool experimentalEnabled,
-  ) => switch (value) {
-    'dextop_plasma_v2' || 'dextop_book' => value,
-    'dextop_plasma' => experimentalEnabled ? value : 'system',
-    _ => 'system',
-  };
+  ) => value == 'system' ? 'system' : 'dextop_book';
 
   Future<void> setWindowManager(String value) async {
     final preferences = await SharedPreferences.getInstance();
@@ -515,12 +527,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       'desktop_workspace_magnification_percent',
       normalized,
     );
+    await _applyMagnificationLive();
   }
 
   Future<void> setMagnifyWindowsWithDisplay(bool value) async {
     mutate(() => magnifyWindowsWithDisplay = value);
     final preferences = await SharedPreferences.getInstance();
     await preferences.setBool('desktop_magnify_windows_with_display', value);
+    await _applyMagnificationLive();
+  }
+
+  /// A running desktop takes a new magnification in place: starting it again
+  /// with the same settings resizes its display instead of rebuilding it.
+  Future<void> _applyMagnificationLive() async {
+    if (!active || autoActive) return;
+    try {
+      await bridge.start(
+        profile,
+        resolveHomePortrait(),
+        secure,
+        decorations: effectiveDecorations,
+        workspaceMagnificationPercent: workspaceMagnificationPercent,
+        magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+      );
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    }
   }
 
   bool get effectiveDecorations => manufacturer.toLowerCase() != 'samsung';
@@ -535,10 +567,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) => loadHomeAppIcons());
     }
-    if (mounted) await _consumeTileAction();
+    // The desktop cannot start before Dextop's setup: tiles and shortcuts wait for it.
+    if (mounted && !widget.linuxOnly) await _consumeTileAction();
     if (mounted) {
       homeInitialized = true;
-      await _consumeShortcutAction();
+      if (!widget.linuxOnly) await _consumeShortcutAction();
     }
     if (mounted) await _showMultiTouchUpgradeNoticeIfNeeded();
   }
@@ -563,18 +596,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final l = AppLocalizations.of(context);
     final title = l.appUpdatedTitle(currentVersion);
     final message = l.appUpdatedMessage;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.system_update_rounded),
-        title: Text(title),
-        content: Text(message),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(AppLocalizations.of(context).close),
-          ),
-        ],
+    await M3EDialog.show<void>(
+      context,
+      dialog: Builder(
+        builder: (dialogContext) => M3EDialog(
+          icon: const Icon(M3EIcons.system_update_rounded),
+          title: title,
+          content: Text(message),
+          actions: [
+            M3EButton.filled(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(AppLocalizations.of(context).close),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -635,11 +670,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     try {
       final status = await bridge.status();
       final current = '${status['appVersion'] ?? ''}'.trim();
-      if (current.isEmpty) throw const FormatException('Missing app version');
+      if (current.isEmpty) {
+        throw FormatException(currentUiText('uiMissingAppVersion'));
+      }
+      final preferences = await SharedPreferences.getInstance();
+      final preReleases = preferences.getBool(_preReleasesKey) ?? false;
       client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+      // releases/latest never returns pre-releases; the list does.
       final request = await client.getUrl(
         Uri.parse(
-          'https://api.github.com/repos/NarYuki/Dextop/releases/latest',
+          preReleases
+              ? 'https://api.github.com/repos/NarYuki/Dextop/releases?per_page=30'
+              : 'https://api.github.com/repos/NarYuki/Dextop/releases/latest',
         ),
       );
       request.headers
@@ -650,21 +692,30 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         const Duration(seconds: 8),
       );
       if (response.statusCode != HttpStatus.ok) {
-        throw HttpException('GitHub API returned ${response.statusCode}');
+        throw HttpException(
+          inlineFormat(currentUiText('uiGitHubAPIReturned0'), [
+            response.statusCode,
+          ]),
+        );
       }
-      final payload = jsonDecode(await response.transform(utf8.decoder).join());
-      if (payload is! Map) {
-        throw const FormatException('Invalid GitHub response');
+      final decoded = jsonDecode(await response.transform(utf8.decoder).join());
+      final Map? payload = decoded is List
+          ? _newestRelease(decoded)
+          : decoded is Map
+          ? decoded
+          : null;
+      if (payload == null) {
+        throw FormatException(currentUiText('uiInvalidGitHubResponse'));
       }
       final latest = '${payload['tag_name'] ?? ''}'.replaceFirst(
         RegExp(r'^[vV]'),
         '',
       );
       if (latest.isEmpty) {
-        throw const FormatException('Missing release version');
+        throw FormatException(currentUiText('uiMissingReleaseVersion'));
       }
       final url = '${payload['html_url'] ?? ''}';
-      final newer = _isNewerVersion(latest, current);
+      final newer = isNewerRelease(latest, current);
       if (!mounted) return;
       mutate(() {
         fetchedReleaseVersion = latest;
@@ -736,42 +787,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Future<void> _showUpdateDialog() async {
     if (!updateAvailable) return;
     final l = AppLocalizations.of(context);
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.system_update_alt_rounded),
-        title: Text(
-          isPlayDistribution
+    await M3EDialog.show<void>(
+      context,
+      dialog: Builder(
+        builder: (dialogContext) => M3EDialog(
+          icon: const Icon(M3EIcons.system_update_alt_rounded),
+          title: isPlayDistribution
               ? currentLocalizations().playUpdateAvailableTitle
               : l.updateAvailableTitle,
-        ),
-        content: Text(
-          isPlayDistribution
-              ? currentLocalizations().playUpdateAvailableDescription
-              : '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(l.close),
+          content: Text(
+            isPlayDistribution
+                ? currentLocalizations().playUpdateAvailableDescription
+                : '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
           ),
-          if (latestReleaseUrl != null)
-            FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                bridge.openUrl(latestReleaseUrl!);
-              },
-              child: Text(l.openOnGitHub),
+          actions: [
+            M3EButton.text(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(l.close),
             ),
-          if (isPlayDistribution && playUpdateInfo != null)
-            FilledButton(
-              onPressed: () async {
-                Navigator.pop(dialogContext);
-                await _startPlayStoreUpdate();
-              },
-              child: Text(currentLocalizations().updateNow),
-            ),
-        ],
+            if (latestReleaseUrl != null)
+              M3EButton.filled(
+                onPressed: () {
+                  Navigator.pop(dialogContext);
+                  bridge.openUrl(latestReleaseUrl!);
+                },
+                child: Text(l.openOnGitHub),
+              ),
+            if (isPlayDistribution && playUpdateInfo != null)
+              M3EButton.filled(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  await _startPlayStoreUpdate();
+                },
+                child: Text(currentLocalizations().updateNow),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -792,27 +843,28 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  bool _isNewerVersion(String candidate, String current) {
-    List<int> parts(String value) {
-      final normalized = value.split('-').first.split('+').first;
-      return normalized
-          .split('.')
-          .map(
-            (part) =>
-                int.tryParse(RegExp(r'\d+').stringMatch(part) ?? '0') ?? 0,
-          )
-          .toList();
-    }
+  static const _preReleasesKey = 'update_receive_prereleases';
 
-    final latestParts = parts(candidate);
-    final currentParts = parts(current);
-    final length = max(latestParts.length, currentParts.length);
-    for (var index = 0; index < length; index++) {
-      final latestPart = index < latestParts.length ? latestParts[index] : 0;
-      final currentPart = index < currentParts.length ? currentParts[index] : 0;
-      if (latestPart != currentPart) return latestPart > currentPart;
+  /// The newest published release in a GitHub release list, pre-releases included.
+  Map? _newestRelease(List releases) {
+    Map? newest;
+    for (final release in releases) {
+      if (release is! Map || release['draft'] == true) continue;
+      final tag = '${release['tag_name'] ?? ''}';
+      if (tag.isEmpty) continue;
+      if (newest == null || isNewerRelease(tag, '${newest['tag_name']}')) {
+        newest = release;
+      }
     }
-    return false;
+    return newest;
+  }
+
+  Future<void> _setReceivePreReleases(bool value) async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_preReleasesKey, value);
+    if (!mounted) return;
+    mutate(() => receivePreReleases = value);
+    await _checkForUpdates();
   }
 
   Future<void> _consumeTileAction() async {
@@ -837,6 +889,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _drainShortcutActions() async {
     if (!mounted ||
+        widget.linuxOnly ||
         !homeInitialized ||
         loading ||
         stopping ||
@@ -898,9 +951,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _showShortcutMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    M3ESnackbar.show(context, message: message);
   }
 
   @override
@@ -935,7 +986,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       landscapeWidth,
       landscapeHeight,
       deviceDensity,
-      Icons.smartphone_rounded,
+      M3EIcons.smartphone_rounded,
       id: 'device',
       isDevice: true,
     );
@@ -1055,12 +1106,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {
         active = value['active'] == true;
+        inputDegraded = value['inputDegraded'] == true;
         autoConnected = value['autoConnected'] == true;
         autoActive = value['autoActive'] == true;
         autoMode = value['autoMode'] as String? ?? '';
         carCompanionInstalled = value['carCompanionInstalled'] == true;
         if (!carCompanionInstalled && desktopSettingsSection == 'auto') {
-          desktopSettingsSection = 'display';
+          desktopSettingsSection = widget.linuxOnly ? 'about' : 'display';
         }
         stopping = value['stopping'] == true;
         // Keyboard theme editing changes the native laptop overlay while it
@@ -1068,6 +1120,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         // the settings entry is also disabled below for the whole session.
         shizukuInstalled = value['shizukuInstalled'] == true;
         shizukuRunning = value['shizukuRunning'] == true;
+        embeddedReconnecting = value['embeddedReconnecting'] == true;
         shizukuGranted = value['shizukuGranted'] == true;
         privilegeProvider = '${value['privilegeProvider'] ?? 'stellar'}';
         privilegeProviderName =
@@ -1098,6 +1151,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   void _schedulePrivilegeTransition(Map<String, dynamic> value) {
+    // Linux only runs with app permissions: nothing asks for privilege until setup.
+    if (widget.linuxOnly) return;
     if (privilegeTransitionDialogVisible || !mounted) return;
     final required =
         value['externalPrivilegeAuthorizationRequired'] == true ||
@@ -1130,37 +1185,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (providers.isEmpty) return;
     final needsChoice = value['privilegeProviderSelectionRequired'] == true;
     final selectedId = needsChoice
-        ? await showDialog<String>(
-            context: context,
+        ? await M3EDialog.show<String>(
+            context,
             barrierDismissible: false,
-            builder: (dialogContext) => PopScope(
+            dialog: PopScope(
               canPop: false,
-              child: AlertDialog(
-                icon: const Icon(Icons.admin_panel_settings_rounded),
-                title: Text(l.setupProviderChoiceTitle),
-                content: Text(l.setupProviderChoiceDescription),
-                actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-                actions: [
-                  Column(
+              child: Builder(
+                builder: (dialogContext) => M3EDialog(
+                  icon: const Icon(M3EIcons.admin_panel_settings_rounded),
+                  title: l.setupProviderChoiceTitle,
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children:
-                        providers
-                            .expand(
-                              (provider) => [
-                                FilledButton(
-                                  onPressed: () => Navigator.pop(
-                                    dialogContext,
-                                    '${provider['id']}',
-                                  ),
-                                  child: Text('${provider['name']}'),
-                                ),
-                                const SizedBox(height: 10),
-                              ],
-                            )
-                            .toList()
-                          ..removeLast(),
+                    children: [
+                      Text(l.setupProviderChoiceDescription),
+                      const SizedBox(height: 18),
+                      for (var i = 0; i < providers.length; i++) ...[
+                        if (i > 0) const SizedBox(height: 10),
+                        M3EButton.filled(
+                          size: M3EButtonSize.md,
+                          onPressed: () => Navigator.pop(
+                            dialogContext,
+                            '${providers[i]['id']}',
+                          ),
+                          child: Text('${providers[i]['name']}'),
+                        ),
+                      ],
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           )
@@ -1192,11 +1245,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final value = await bridge.sessionState();
       if (!mounted) return;
       final nextActive = value['active'] == true;
+      final nextInputDegraded = value['inputDegraded'] == true;
       final nextAutoActive = value['autoActive'] == true;
       final nextAutoMode = value['autoMode'] as String? ?? '';
       final nextAutoConnected = value['autoConnected'] == true;
       final nextStopping = value['stopping'] == true;
       if (active == nextActive &&
+          inputDegraded == nextInputDegraded &&
           autoActive == nextAutoActive &&
           autoMode == nextAutoMode &&
           autoConnected == nextAutoConnected &&
@@ -1205,6 +1260,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
       setState(() {
         active = nextActive;
+        inputDegraded = nextInputDegraded;
         autoActive = nextAutoActive;
         autoMode = nextAutoMode;
         autoConnected = nextAutoConnected;
@@ -1417,53 +1473,78 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     if (wideLayout) {
-      // A desktop window draws its own title bar: no status bar space above the pages.
+      final extended = MediaQuery.sizeOf(context).width >= 1200;
       return Scaffold(
+        backgroundColor: colors.surface,
         body: MediaQuery.removePadding(
           context: context,
-          removeTop: true,
+          removeTop: widget.desktopWindow,
           child: Row(
             children: [
-              LayoutBuilder(
-                builder: (context, constraints) => NavigationRail(
-                  extended: MediaQuery.sizeOf(context).width >= 1000,
-                  selectedIndex: page,
-                  onDestinationSelected: selectPage,
-                  leading: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 20),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(9),
-                      child: Image.asset(
-                        'assets/dextop_icon.png',
-                        width: 36,
-                        height: 36,
-                        fit: BoxFit.cover,
-                      ),
+              NavigationRail(
+                backgroundColor: colors.surfaceContainerLow,
+                extended: extended,
+                minWidth: 76,
+                minExtendedWidth: 184,
+                labelType: extended
+                    ? NavigationRailLabelType.none
+                    : NavigationRailLabelType.all,
+                useIndicator: true,
+                indicatorColor: colors.secondaryContainer,
+                indicatorShape: const StadiumBorder(),
+                selectedIconTheme: IconThemeData(
+                  color: colors.onSecondaryContainer,
+                ),
+                unselectedIconTheme: IconThemeData(
+                  color: colors.onSurfaceVariant,
+                ),
+                selectedLabelTextStyle: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurface,
+                  fontWeight: FontWeight.w700,
+                ),
+                unselectedLabelTextStyle: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+                selectedIndex: page,
+                onDestinationSelected: selectPage,
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      'assets/dextop_icon.png',
+                      width: 34,
+                      height: 34,
+                      fit: BoxFit.cover,
                     ),
                   ),
-                  destinations: [
-                    NavigationRailDestination(
-                      icon: const Icon(Icons.space_dashboard_outlined),
-                      selectedIcon: const Icon(Icons.space_dashboard_rounded),
-                      label: Text(currentLocalizations().home),
-                    ),
-                    NavigationRailDestination(
-                      icon: const PenguinIcon(),
-                      selectedIcon: const PenguinIcon(filled: true),
-                      label: Text(
-                        currentLocalizations().nativePlasmaCategoryLinux,
-                      ),
-                    ),
-                    NavigationRailDestination(
-                      icon: _settingsNavigationIcon(Icons.tune_outlined),
-                      selectedIcon: _settingsNavigationIcon(Icons.tune_rounded),
-                      label: Text(currentLocalizations().settings),
-                    ),
-                  ],
                 ),
+                destinations: [
+                  NavigationRailDestination(
+                    icon: const Icon(M3EIcons.space_dashboard_outlined),
+                    selectedIcon: const Icon(M3EIcons.space_dashboard_rounded),
+                    label: Text(currentLocalizations().home),
+                  ),
+                  NavigationRailDestination(
+                    icon: const PenguinIcon(),
+                    selectedIcon: const PenguinIcon(filled: true),
+                    label: Text(
+                      currentLocalizations().nativePlasmaCategoryLinux,
+                    ),
+                  ),
+                  NavigationRailDestination(
+                    icon: _settingsNavigationIcon(M3EIcons.tune_outlined),
+                    selectedIcon: _settingsNavigationIcon(
+                      M3EIcons.tune_rounded,
+                    ),
+                    label: Text(currentLocalizations().settings),
+                  ),
+                ],
               ),
-              const VerticalDivider(width: 1),
+              const M3EDivider(axis: M3EDividerAxis.vertical),
               Expanded(child: pageContent()),
             ],
           ),
@@ -1471,24 +1552,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       );
     }
     return Scaffold(
+      backgroundColor: colors.surface,
       body: pageContent(),
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: M3ENavigationBar(
         selectedIndex: page,
         onDestinationSelected: selectPage,
+        autoLayout: true,
         destinations: [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded),
+          M3ENavigationBarDestination(
+            icon: const Icon(M3EIcons.home_outlined),
+            selectedIcon: const Icon(M3EIcons.home_rounded),
             label: currentLocalizations().home,
           ),
-          NavigationDestination(
+          M3ENavigationBarDestination(
             icon: const PenguinIcon(),
             selectedIcon: const PenguinIcon(filled: true),
             label: currentLocalizations().nativePlasmaCategoryLinux,
           ),
-          NavigationDestination(
-            icon: _settingsNavigationIcon(Icons.tune_outlined),
-            selectedIcon: _settingsNavigationIcon(Icons.tune_rounded),
+          M3ENavigationBarDestination(
+            icon: const Icon(M3EIcons.tune_outlined),
+            selectedIcon: const Icon(M3EIcons.tune_rounded),
+            badgeDot: updateAvailable,
             label: currentLocalizations().settings,
           ),
         ],
@@ -1511,8 +1595,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       0 => overview(),
       1 => LinuxPage(
         key: const ValueKey('linux'),
-        onSwitchToPlasmaV2: () => setWindowManager('dextop_plasma_v2'),
-        onSetupPrivilege: _showEmbeddedPrivilegeSetup,
+        onSwitchToPlasmaV2: () => setWindowManager('dextop_book'),
+        // Linux only: privilege comes with Dextop's full setup, started from Home.
+        onSetupPrivilege: widget.linuxOnly ? null : connect,
+        privilegeConnectionLabel: privilegeConnectionLabel,
       ),
       _ => settings(),
     },
@@ -1527,10 +1613,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     });
   }
 
-  Widget _settingsNavigationIcon(IconData icon) => Badge(
-    isLabelVisible: updateAvailable,
-    smallSize: 8,
-    backgroundColor: Colors.red,
-    child: Icon(icon),
-  );
+  Widget _settingsNavigationIcon(IconData icon) =>
+      M3EBadge(showDot: updateAvailable, child: Icon(icon));
 }

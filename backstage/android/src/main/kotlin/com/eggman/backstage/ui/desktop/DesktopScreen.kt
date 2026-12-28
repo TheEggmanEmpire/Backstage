@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -38,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.host.DesktopHost.Presentation
+import com.eggman.backstage.ui.PrimaryButton
 import com.eggman.backstage.ui.Section
 import com.eggman.backstage.ui.ToggleRow
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -69,7 +69,7 @@ fun DesktopScreen(modifier: Modifier = Modifier) {
     }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Desktop", style = MaterialTheme.typography.titleLarge)
+        Text("Desktop", style = MaterialTheme.typography.headlineMedium)
         if (!status.hostAvailable) {
             Section("Desktop not available", "This build runs without Dextop. The agent is gated to the DeX desktop by default; switch the target to Phone to use it on the phone screen.") {}
             return@Column
@@ -83,7 +83,7 @@ fun DesktopScreen(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.error,
             )
             if (!status.active) {
-                Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                PrimaryButton(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
                     busy = true
                     scope.launch {
                         val g = withContext(Dispatchers.Default) { AgentAccess.host()?.startDesktop(Presentation.FULL) }

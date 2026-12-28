@@ -24,29 +24,40 @@ internal class LinuxAppSession(
     val containerId: String,
     val display: Int,
     private val process: Process,
-    /** Null for a Wayland-only display (DroidDeck's runtime: KWin brings its own Xwayland). */
+    /** The X connection used by the application's window manager. */
     private val xClient: X11Client?,
     private val events: (JSONObject) -> Unit,
 ) {
-    private val x: X11Client get() = checkNotNull(xClient) { "Wayland-only display has no X server" }
+    private val x: X11Client get() = checkNotNull(xClient) { moe.n4tsu.dextop.localText("uiWaylandOnlyDisplayHasNoXServer") }
 
     companion object {
         private const val TAG = "DextopLinuxApps"
         /** The name Linux sees for Dextop's window manager and compositor. */
         const val WM_NAME = "Dextop Fusion"
         private const val DEFAULT_FRAME_INTERVAL_NS = 16_666_667L
+        /** How long a program has to close or ask before its window comes back. */
+        private const val CLOSE_ANSWER_MS = 4_000L
+        /** A second close within this long ends a program that did not close. */
+        private const val CLOSE_FORCE_MS = 60_000L
 
         fun start(
             proot: LinuxProot, containerId: String, display: Int, width: Int, height: Int, dpi: Int,
-            waylandOnly: Boolean = false, requireWayland: Boolean = false, xwayland: Boolean = false, events: (JSONObject) -> Unit,
+            requireWayland: Boolean = false, xwayland: Boolean = false, keyring: ByteArray? = null, events: (JSONObject) -> Unit,
         ): LinuxAppSession {
-            val host = if (xwayland) LinuxXwaylandHost.start(containerId, display, width, height) else null
+            // The X server of this display takes connections only with the container's cookie.
+            LinuxXAuth.prepare(containerId, display)
+            val host = if (xwayland) startXwaylandHost(containerId, display, width, height) else null
             var startedProcess: Process? = null
             try {
-                val script = if (waylandOnly) LinuxCatalog.waylandAppsScript(display) else LinuxCatalog.appsScript(display, width, height, dpi, xwayland)
-                val process = proot.guest(containerId, script).redirectErrorStream(true).start()
+                val script = LinuxCatalog.appsScript(display, width, height, dpi, xwayland)
+                val process = proot.guest(containerId, script,
+                    extraEnvironment = if (keyring != null) listOf("DEXTOP_KEYRING_STDIN=1") else emptyList())
+                    .redirectErrorStream(true).start()
                 startedProcess = process
-                process.outputStream.close()
+                // The keyring password goes through this pipe only (the script reads it first).
+                try {
+                    process.outputStream.use { stream -> if (keyring != null) { stream.write(keyring); stream.write(10) } }
+                } finally { keyring?.fill(0) }
                 val startupReady = java.util.concurrent.atomic.AtomicBoolean(false)
                 Thread {
                     // Destroying the process interrupts this read; that must not crash the service.
@@ -55,39 +66,37 @@ internal class LinuxAppSession(
                         Log.i(TAG, "[$display] $it")
                     } }
                 }.apply { isDaemon = true; start() }
-                if (waylandOnly) return LinuxAppSession(containerId, display, process, null, events).also {
-                    it.screenWidth = width
-                    it.screenHeight = height
-                    it.waylandFocused = true
-                    it.startWayland(width, height, proot.nativeLibraryDir)
-                    check(it.wayland != null) { LinuxRuntime.terminate(process); "Wayland compositor did not start" }
-                }
                 val deadline = SystemClock.uptimeMillis() + 15_000
+                var lastConnectError = "no attempt"
                 var client: X11Client? = null
                 while (SystemClock.uptimeMillis() < deadline && (client == null || !startupReady.get())) {
-                    check(process.isAlive) { "X server exited (exit ${process.exitValue()})" }
-                    if (client == null) client = runCatching { X11Client.connect(display) }.getOrNull()
+                    check(process.isAlive) { moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiXServerExitedExit0"), process.exitValue()) }
+                    if (client == null) client = runCatching { X11Client.connect(display) }
+                        .onFailure { lastConnectError = it.message ?: it.javaClass.simpleName }.getOrNull()
                     if (client == null || !startupReady.get()) SystemClock.sleep(150)
                 }
                 if (client == null || !startupReady.get()) {
                     client?.close()
                     LinuxRuntime.terminate(process)
-                    error("X display :$display did not start")
+                    error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiXDisplay0DidNotStart"), display) + (if (client == null) "connection: $lastConnectError"
+                        else "the session did not report ready") + ")")
                 }
                 check(client.compositeOpcode >= 0 && client.damageOpcode >= 0) {
                     client.close()
                     LinuxRuntime.terminate(process)
-                    "X server lacks Composite or DAMAGE"
+                    moe.n4tsu.dextop.localText("uiXServerLacksCompositeOrDAMAGE")
                 }
+                // Before any program starts: whether they may hand pixels over in shared memory.
+                if (!xwayland) LinuxGuestShm.selfTest(containerId, client, display)
                 return LinuxAppSession(containerId, display, process, client, events).also {
                     it.screenWidth = width
                     it.screenHeight = height
                     it.xwaylandHost = host
                     it.begin()
                     it.startWayland(width, height, proot.nativeLibraryDir)
-                    check(!requireWayland || it.wayland?.running == true) {
+                    if (requireWayland && it.wayland?.running != true) {
                         it.stop()
-                        "The selected Wayland compositor did not start; see the Linux session log"
+                        throw LinuxWaylandUnavailable()
                     }
                 }
             } catch (error: Throwable) {
@@ -105,7 +114,7 @@ internal class LinuxAppSession(
         fun isWayland(id: Int) = id and WAYLAND_ID == WAYLAND_ID
     }
 
-    /** The X screen's size, which DroidDeck's desktop takes for KWin's output. */
+    /** The application display's X screen size. */
     @Volatile var screenWidth = 0; private set
     @Volatile var screenHeight = 0; private set
     @Volatile private var frameIntervalNanos = DEFAULT_FRAME_INTERVAL_NS
@@ -123,6 +132,8 @@ internal class LinuxAppSession(
     private val waylandPointerPositions = ConcurrentHashMap<Int, Pair<Int, Int>>()
     /** Keyboard input goes to Wayland while a Wayland window is the active one. */
     @Volatile private var waylandFocused = false
+    /** The X window last given the focus ([activate]); 0 for none. */
+    @Volatile private var xFocus = 0
 
     private fun startWayland(width: Int, height: Int, nativeLibraryDir: String) {
         statusTray = LinuxStatusNotifier(display, LinuxPaths.rootfs(containerId), events)
@@ -140,6 +151,9 @@ internal class LinuxAppSession(
     }
 
     private val waylandPointerCaptured = ConcurrentHashMap.newKeySet<Int>()
+    /** Wayland windows Plasma shows full screen or maximized (their xdg_toplevel states). */
+    private val waylandFullscreen = ConcurrentHashMap.newKeySet<Int>()
+    private val waylandMaximized = ConcurrentHashMap.newKeySet<Int>()
     private fun onWaylandEvent(event: JSONObject) {
         // Text a Wayland application copied: shared like X's CLIPBOARD.
         if (event.optString("type") == "clipboard") {
@@ -159,6 +173,14 @@ internal class LinuxAppSession(
         val xid = WAYLAND_ID or event.optInt("id")
         val popup = event.optBoolean("popup")
         val type = event.optString("type")
+        // Full screen as for X11 windows (_NET_WM_STATE_FULLSCREEN): granted at once, Plasma fills the screen.
+        if (type == "fullscreen") {
+            val enabled = event.optBoolean("enabled")
+            if (enabled) waylandFullscreen.add(xid) else waylandFullscreen.remove(xid)
+            wayland?.setState(xid and WAYLAND_ID.inv(), waylandMaximized.contains(xid), enabled)
+            events(JSONObject().put("xid", xid).put("type", "fullscreen").put("enabled", enabled))
+            return
+        }
         if (type in setOf("move", "moveresize", "minimize", "maximize")) {
             val control = JSONObject().put("xid", xid).put("type", if (type == "move") "moveresize" else type)
             if (type == "maximize") control.put("action", event.optInt("action", 2))
@@ -182,6 +204,8 @@ internal class LinuxAppSession(
         if (type == "unmap") {
             waylandBounds.remove(xid)
             waylandPointerCaptured.remove(xid)
+            waylandFullscreen.remove(xid)
+            waylandMaximized.remove(xid)
         }
         val translated = JSONObject()
             .put("type", type).put("xid", xid).put("popup", popup)
@@ -193,7 +217,7 @@ internal class LinuxAppSession(
             .put("x", left).put("y", top).put("w", width).put("h", height)
         when (type) {
             "map" -> waylandWindows[xid] = translated.toString()
-            "unmap" -> waylandWindows.remove(xid)
+            "unmap" -> { waylandWindows.remove(xid); closeRequests.remove(xid) }
             else -> waylandWindows.computeIfPresent(xid) { _, snapshot ->
                 val cached = JSONObject(snapshot)
                 translated.keys().forEach { key -> if (key != "type") cached.put(key, translated.get(key)) }
@@ -227,6 +251,7 @@ internal class LinuxAppSession(
         var icon = ""
         var transientFor = 0
         var dialog = false
+        var fixedSize = false
     }
 
     private val windows = ConcurrentHashMap<Int, Win>()
@@ -253,6 +278,7 @@ internal class LinuxAppSession(
     /** The window that has the keyboard (X id, or a Wayland id with WAYLAND_ID). */
     private var atomWindowType = 0
     private var atomDialog = 0
+    private var atomNormalHints = 0
 
     val alive get() = running && process.isAlive
 
@@ -289,6 +315,7 @@ internal class LinuxAppSession(
         atomTakeFocus = x.internAtom("WM_TAKE_FOCUS")
         atomWindowType = x.internAtom("_NET_WM_WINDOW_TYPE")
         atomDialog = x.internAtom("_NET_WM_WINDOW_TYPE_DIALOG")
+        atomNormalHints = x.internAtom("WM_NORMAL_HINTS")
         val supported = intArrayOf(atomNetState, atomMaxH, atomMaxV, atomFullscreen, atomMoveResize, atomClose, atomActive, atomNetWmIcon)
         val bytes = ByteBuffer.allocate(supported.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         supported.forEach(bytes::putInt)
@@ -403,6 +430,13 @@ internal class LinuxAppSession(
                     window.wmClass = readClass(window.id)
                     events(JSONObject().put("type", "class").put("xid", window.id).put("class", window.wmClass))
                 }
+                if (atom == atomNormalHints && !window.popup) {
+                    window.fixedSize = readFixedSize(window.id)
+                    val bounds = window.bounds
+                    events(JSONObject().put("type", "configure").put("geometryOnly", true)
+                        .put("xid", window.id).put("popup", false).put("fixedSize", window.fixedSize)
+                        .put("x", bounds.left).put("y", bounds.top).put("w", bounds.width()).put("h", bounds.height()))
+                }
             }
         }
     }
@@ -428,6 +462,7 @@ internal class LinuxAppSession(
         val bounds = x.geometry(id) ?: return
         val window = Win(id, popup)
         window.bounds.set(bounds)
+        xwaylandHost?.ensureInputExtent(bounds.right, bounds.bottom)
         window.alpha = x.depth(id) == 32
         window.damage = x.damageCreate(id)
         window.pixmap = x.nameWindowPixmap(id)
@@ -436,6 +471,7 @@ internal class LinuxAppSession(
             window.wmClass = readClass(id)
             window.decorated = readDecorated(id)
             window.icon = readIcon(id)
+            window.fixedSize = readFixedSize(id)
         }
         windows[id] = window
         val transientFor = if (popup) 0 else x.propertyAtoms(id, X11Client.ATOM_WM_TRANSIENT_FOR).firstOrNull() ?: 0
@@ -445,6 +481,7 @@ internal class LinuxAppSession(
             .put("type", "map").put("xid", id).put("popup", popup)
             .put("title", window.title).put("class", window.wmClass).put("transientFor", transientFor)
             .put("dialog", window.dialog)
+            .put("fixedSize", window.fixedSize)
             .put("decorated", window.decorated)
             .put("icon", window.icon)
             .put("fullscreen", !popup && atomFullscreen in x.propertyAtoms(id, atomNetState))
@@ -453,6 +490,8 @@ internal class LinuxAppSession(
     }
 
     private fun forget(id: Int) {
+        promptWindows.remove(id)
+        closeRequests.remove(id)
         val window = windows.remove(id) ?: return
         synchronized(renderLock) {
             if (window.surfaceHandle != 0L) LinuxFrameBridge.nativeDetach(window.surfaceHandle)
@@ -493,6 +532,7 @@ internal class LinuxAppSession(
         if (bounds == window.bounds) return
         val resized = bounds.width() != window.bounds.width() || bounds.height() != window.bounds.height()
         window.bounds.set(bounds)
+        xwaylandHost?.ensureInputExtent(bounds.right, bounds.bottom)
         if (resized) {
             val old = window.pixmap
             window.pixmap = x.nameWindowPixmap(window.id)
@@ -503,6 +543,7 @@ internal class LinuxAppSession(
             markDirty(window, Rect(0, 0, bounds.width(), bounds.height()))
         }
         events(JSONObject().put("type", "configure").put("geometryOnly", true).put("xid", window.id).put("popup", window.popup)
+            .put("fixedSize", window.fixedSize)
             .put("x", bounds.left).put("y", bounds.top).put("w", bounds.width()).put("h", bounds.height()))
     }
 
@@ -510,6 +551,8 @@ internal class LinuxAppSession(
         x.property(id, atomNetWmName, atomUtf8)?.let { return String(it.third, Charsets.UTF_8) }
         return x.property(id, X11Client.ATOM_WM_NAME)?.let { String(it.third, Charsets.ISO_8859_1) }.orEmpty()
     }
+
+    private fun readFixedSize(id: Int): Boolean = X11SizeHints.fixedSize(x.propertyAtoms(id, atomNormalHints))
 
     private fun readIcon(id: Int): String = runCatching {
         val (_, format, bytes) = x.property(id, atomNetWmIcon, 6, LinuxWindowIcon.MAX_PROPERTY_BYTES)
@@ -720,15 +763,50 @@ internal class LinuxAppSession(
     }
 
     private var pointerGrabs: LinuxPointerGrabs? = null
+
+    /** Whether each window is a dialog or a password prompter, which never get pointer capture. */
+    private val promptWindows = ConcurrentHashMap<Int, Boolean>()
+    private val PROMPTERS = listOf("gcr-prompter", "gnome-keyring", "pinentry", "polkit", "ssh-askpass", "kwalletd", "seahorse")
+
+    private fun isPrompt(client: X11Client, id: Int): Boolean = runCatching {
+        val type = client.propertyAtoms(id, client.internAtom("_NET_WM_WINDOW_TYPE"))
+        val dialog = client.internAtom("_NET_WM_WINDOW_TYPE_DIALOG")
+        val wmClass = client.property(id, X11Client.ATOM_WM_CLASS)?.third?.toString(Charsets.UTF_8).orEmpty().lowercase()
+        dialog in type || PROMPTERS.any { it in wmClass }
+    }.getOrDefault(false)
     fun pointerCaptureRequested(id: Int): Boolean {
         if (isWayland(id)) return id in waylandPointerCaptured
         // Flush RECORD's buffered disconnect notification even when rendering is idle.
         val client = xClient ?: return false
+        // Password prompts (the keyring's, polkit's, pinentry) grab the pointer and keyboard so
+        // nothing else reads the typing; they want the pointer free, unlike a game.
+        if (promptWindows.getOrPut(id) { isPrompt(client, id) }) return false
         val focus = client.inputFocus() // also flushes earlier X requests
-        return pointerGrabs?.requestedFor(id, client.root, focus, client::parentWindow) { grab ->
+        val grabbed = pointerGrabs?.requestedFor(id, client.root, focus, client::parentWindow) { grab ->
             client.windowAttributes(grab)?.let { !it.inputOutput && it.mapState == 2 && it.overrideRedirect } == true
         } == true
+        return grabbed && client.pointerCursorHidden()
     }
+    /** Restore a real hidden application window without relying on its single-instance IPC. */
+    fun restoreHiddenApplication(startupClass: String): Boolean {
+        val client = xClient ?: return false
+        if (startupClass.isBlank()) return false
+        val dialog = client.internAtom("_NET_WM_WINDOW_TYPE_DIALOG")
+        val candidate = client.childWindows(client.root).filter { id ->
+            val attributes = client.windowAttributes(id)
+            val geometry = client.geometry(id)
+            attributes?.inputOutput == true && !attributes.overrideRedirect && attributes.mapState == 0 &&
+                geometry != null && geometry.width() >= 80 && geometry.height() >= 60 &&
+                readClass(id).equals(startupClass, ignoreCase = true) &&
+                dialog !in client.propertyAtoms(id, atomWindowType)
+        }.maxByOrNull { id -> client.geometry(id)?.let { it.width().toLong() * it.height() } ?: 0L } ?: return false
+        // A WM's own MapWindow bypasses MapRequest: register the restored surface as well.
+        manage(candidate)
+        client.raise(candidate)
+        client.sync()
+        return true
+    }
+
     fun relativePointer(id: Int, action: Int, dx: Int, dy: Int, button: Int) {
         if (isWayland(id)) { wayland?.pointer(id and WAYLAND_ID.inv(), action + 10, dx, dy, button); return }
         xClient?.let { x ->
@@ -741,6 +819,7 @@ internal class LinuxAppSession(
             // Leaving a Linux app must send FocusOut so Wine can release ClipCursor/grabs.
             wayland?.activate(0)
             waylandFocused = false
+            xFocus = 0
             xClient?.let { it.setInputFocus(it.root) }
             return
         }
@@ -750,6 +829,7 @@ internal class LinuxAppSession(
         if (!windows.containsKey(id)) return
         x.raise(id)
         x.setInputFocus(id)
+        xFocus = id
         // As a window manager does: clients with WM_TAKE_FOCUS (Wine, Java) take the keyboard
         // when asked, and toolkits learn the active window from the root.
         if (atomTakeFocus in x.propertyAtoms(id, atomProtocols)) x.clientMessage(id, atomProtocols, intArrayOf(atomTakeFocus, 0))
@@ -758,7 +838,11 @@ internal class LinuxAppSession(
     }
 
     fun setWindowState(id: Int, maximized: Boolean, minimized: Boolean) {
-        if (isWayland(id)) { wayland?.setState(id and WAYLAND_ID.inv(), maximized); return }
+        if (isWayland(id)) {
+            if (maximized) waylandMaximized.add(id) else waylandMaximized.remove(id)
+            wayland?.setState(id and WAYLAND_ID.inv(), maximized, waylandFullscreen.contains(id))
+            return
+        }
         if (xClient == null || !windows.containsKey(id)) return
         val hidden = x.internAtom("_NET_WM_STATE_HIDDEN")
         val states = x.propertyAtoms(id, atomNetState).filterNot { it == atomMaxH || it == atomMaxV || it == hidden }.toMutableList()
@@ -772,12 +856,71 @@ internal class LinuxAppSession(
             ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(if (minimized) 3 else 1).putInt(0).array())
     }
 
-    /** Asks the client to close [id] (WM_DELETE_WINDOW), or disconnects it when it does not support that. */
+    /** When each window was last asked to close, for [close]. */
+    private val closeRequests = ConcurrentHashMap<Int, Long>()
+    private val closeChecksHolder = lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { Thread(it, "DextopLinuxClose").apply { isDaemon = true } }
+    }
+    private val closeChecks by closeChecksHolder
+
+    /**
+     * Asks the client to close [id] the way a desktop does (WM_DELETE_WINDOW), so a program with
+     * unsaved work can ask about it in a dialog of its own. Its Android window is already gone,
+     * so a window that is still there once the program has answered (the user cancelled) or that
+     * neither closed nor asked within [CLOSE_ANSWER_MS] is shown again. Closing the same window
+     * again within [CLOSE_FORCE_MS] ends a program that did not close: it is disconnected. A
+     * client that cannot be asked is disconnected at once.
+     */
     fun close(id: Int) {
-        if (isWayland(id)) { wayland?.close(id and WAYLAND_ID.inv()); return }
+        val now = android.os.SystemClock.elapsedRealtime()
+        val previous = closeRequests[id]
+        closeRequests.entries.removeAll { now - it.value > CLOSE_FORCE_MS }
+        if (isWayland(id)) {
+            val surface = id and WAYLAND_ID.inv()
+            wayland?.close(surface)
+            closeRequests[id] = now
+            scheduleCloseCheck(id, now)
+            return
+        }
         if (!windows.containsKey(id)) return
-        if (atomDelete in x.propertyAtoms(id, atomProtocols)) x.clientMessage(id, atomProtocols, intArrayOf(atomDelete, 0))
-        else x.killClient(id)
+        if (previous != null && now - previous < CLOSE_FORCE_MS) {
+            Log.i(TAG, "[$display] window 0x${id.toString(16)} closed again; ending its client")
+            closeRequests.remove(id)
+            x.killClient(id)
+            return
+        }
+        if (atomDelete in x.propertyAtoms(id, atomProtocols)) {
+            x.clientMessage(id, atomProtocols, intArrayOf(atomDelete, 0))
+            closeRequests[id] = now
+            scheduleCloseCheck(id, now)
+        } else x.killClient(id)
+    }
+
+    private fun scheduleCloseCheck(id: Int, requested: Long) {
+        runCatching { closeChecks.schedule({ closeCheck(id, requested) }, CLOSE_ANSWER_MS, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    }
+
+    /** The program's answer to a close request: gone, still asking (a dialog of its own), or kept. */
+    private fun closeCheck(id: Int, requested: Long) {
+        if (!running || closeRequests[id] != requested) return
+        val asking = if (isWayland(id)) waylandWindows.values.any { JSONObject(it).optInt("transientFor") == id }
+            else windows.values.any { !it.popup && it.transientFor == id }
+        if (asking) {
+            // Its question is open: look again once it has been answered.
+            if (android.os.SystemClock.elapsedRealtime() - requested < CLOSE_FORCE_MS) scheduleCloseCheck(id, requested)
+            return
+        }
+        val event = (if (isWayland(id)) waylandWindows[id]?.let { JSONObject(it).put("type", "map") }
+            else windows[id]?.let { window ->
+                val b = window.bounds
+                JSONObject().put("type", "map").put("xid", window.id).put("popup", false)
+                    .put("title", window.title).put("class", window.wmClass).put("transientFor", window.transientFor)
+                    .put("dialog", window.dialog).put("decorated", window.decorated).put("icon", window.icon)
+                    .put("fullscreen", atomFullscreen in x.propertyAtoms(window.id, atomNetState))
+                    .put("x", b.left).put("y", b.top).put("w", b.width()).put("h", b.height())
+            }) ?: return
+        Log.i(TAG, "[$display] window 0x${id.toString(16)} stayed open after its close request; showing it again")
+        events(event.put("reopened", true))
     }
 
     /** Pointer input at ([localX], [localY]) inside window [id]; [action] 0 move, 1 press, 2 release. */
@@ -805,6 +948,29 @@ internal class LinuxAppSession(
         else windows[id]?.popup ?: false
 
     fun scroll(dx: Int, dy: Int) { wayland?.takeIf { waylandFocused }?.scroll(dx, dy) ?: xClient?.let { input.scroll(dx, dy) } }
+
+    /**
+     * Wheel steps over window [id] at ([localX], [localY]), as on a desktop: the window under the
+     * pointer scrolls whether or not it has the focus, and the focus stays where it is.
+     */
+    fun scrollAt(id: Int, localX: Int, localY: Int, dx: Int, dy: Int) {
+        if (isWayland(id)) {
+            // The compositor sends wheel steps to the surface the pointer is over.
+            waylandPointerPositions[id] = localX to localY
+            wayland?.pointer(id and WAYLAND_ID.inv(), 0, localX, localY, 0)
+            wayland?.scroll(dx, dy)
+            return
+        }
+        if (xClient == null) return
+        val window = windows[id] ?: return
+        // X windows can overlap in the root (each shows in its own Android window): the target
+        // comes up for the steps, and the focused window goes back on top after them.
+        val focused = xFocus
+        if (focused != id) x.raise(id)
+        input.pointer(0, window.bounds.left + localX, window.bounds.top + localY, 0)
+        input.scroll(dx, dy)
+        if (focused != id && focused != 0 && windows.containsKey(focused)) x.raise(focused)
+    }
     fun key(evdevCode: Int, down: Boolean) { wayland?.takeIf { waylandFocused }?.key(evdevCode, down) ?: xClient?.let { input.key(evdevCode, down) } }
     fun text(text: String) { wayland?.takeIf { waylandFocused }?.text(text) ?: xClient?.let { input.text(text) } }
 
@@ -832,6 +998,7 @@ internal class LinuxAppSession(
                 .put("type", "map").put("xid", window.id).put("popup", window.popup)
                 .put("title", window.title).put("class", window.wmClass).put("transientFor", window.transientFor)
                 .put("dialog", window.dialog)
+                .put("fixedSize", window.fixedSize)
                 .put("decorated", window.decorated)
                 .put("icon", window.icon)
                 .put("fullscreen", !window.popup && atomFullscreen in x.propertyAtoms(window.id, atomNetState))
@@ -842,7 +1009,9 @@ internal class LinuxAppSession(
 
     fun stop() {
         if (!running) return
+        LinuxXAuth.forget(display)
         running = false
+        if (closeChecksHolder.isInitialized()) closeChecks.shutdownNow()
         pointerGrabs?.stop()
         synchronized(renderLock) {
             windows.values.forEach {

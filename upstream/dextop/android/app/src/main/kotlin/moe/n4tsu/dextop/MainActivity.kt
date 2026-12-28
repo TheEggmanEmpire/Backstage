@@ -17,6 +17,9 @@ import android.util.Log
 import android.util.DisplayMetrics
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.toArgb
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
@@ -110,7 +113,7 @@ open class MainActivity : FlutterActivity() {
         MirrorService.stopActive()
         pendingResult.error(
             "start_timeout",
-            "Dextop did not finish creating and attaching the display in time",
+            moe.n4tsu.dextop.localText("uiDextopDidNotFinishCreatingAndAttachingTheDisplayInTime"),
             null
         )
     }
@@ -155,13 +158,19 @@ open class MainActivity : FlutterActivity() {
     private fun applyDefaultWindowManager() {
         val preferences = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
         if (preferences.contains("flutter.window_manager")) return
-        val value = DesktopEnvironmentRegistry.current().defaultWindowManager
-        if (value != "system") preferences.edit().putString("flutter.window_manager", value).apply()
+        preferences.edit().putString("flutter.window_manager", DesktopEnvironmentRegistry.current().defaultWindowManager).apply()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         applyDefaultWindowManager()
+        // Settings show the per-brand default until the user changes it.
+        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).let { prefs ->
+            if (!prefs.contains("flutter.floating_menu_button")) {
+                prefs.edit().putBoolean("flutter.floating_menu_button", floatingMenuButtonDefault()).apply()
+            }
+        }
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) moe.n4tsu.dextop.linux.LinuxBootReceiver.startConfigured(this, "app opened")
         // Flutter draws its own focus indicators. Android's legacy theme otherwise
         // outlines the focused, full-screen FlutterView in yellow-green.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -172,6 +181,14 @@ open class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         applySessionSystemBars()
+    }
+
+    override fun onMultiWindowModeChanged(
+        isInMultiWindowMode: Boolean,
+        newConfig: android.content.res.Configuration,
+    ) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        flutterChannel?.invokeMethod("windowModeChanged", null)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -266,6 +283,7 @@ open class MainActivity : FlutterActivity() {
         // asks the user to set the access up again.
         embeddedRestoreInProgress = true
         OperationLog.i(this, "EmbeddedPrivilege", "restoring stored pairing reason=$reason")
+        notifyFlutterPrivilegeStatus()
         moe.n4tsu.dextop.privilege.EmbeddedPrivilegeKeeper.ensure(this, reason) { outcome ->
             embeddedRestoreInProgress = false
             embeddedRestoreNeedsSetup = outcome == moe.n4tsu.dextop.privilege.EmbeddedPrivilegeKeeper.Outcome.REJECTED
@@ -277,7 +295,7 @@ open class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (DextopShortcuts.isStartDisplayAction(intent.action)) {
+        if (DextopShortcuts.isStartDisplayAction(this, intent)) {
             // A shortcut tapped while the app is already in the foreground gets
             // no lifecycle callback, so forward the action to Flutter directly.
             runOnUiThread { flutterChannel?.invokeMethod("shortcutAction", null) }
@@ -309,6 +327,7 @@ open class MainActivity : FlutterActivity() {
                 "sessionState" -> result.success(mapOf(
                     "autoMode" to CardexRelayService.activeMode(),
                     "active" to MirrorService.isActive(),
+                    "inputDegraded" to MirrorService.isInputDegraded(),
                     "stopping" to MirrorService.isStopping(),
                     "autoConnected" to AndroidAutoMirrorActivity.isAutoConnected(),
                     "autoActive" to (
@@ -319,9 +338,18 @@ open class MainActivity : FlutterActivity() {
                 ))
                 "launchContext" -> {
                     val launchDisplayId = display?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+                    val sdk31 = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
                     result.success(mapOf(
                         "displayId" to launchDisplayId,
+                        // Material You: the wallpaper-derived accent and full OS dynamic scheme.
+                        "accentColor" to (if (sdk31) getColor(android.R.color.system_accent1_500) else null),
+                        "dynamicLight" to (if (sdk31) dynamicColorSchemeMap(dark = false) else null),
+                        "dynamicDark" to (if (sdk31) dynamicColorSchemeMap(dark = true) else null),
                         "externalDisplay" to (launchDisplayId != android.view.Display.DEFAULT_DISPLAY),
+                        // A freeform/multi-window window has its own caption bar and
+                        // never sits under the status bar, yet Android still reports
+                        // the status-bar inset to it.
+                        "windowed" to isInMultiWindowMode,
                         "desktopWindow" to (
                             MirrorService.isActive() &&
                                 launchDisplayId != android.view.Display.DEFAULT_DISPLAY
@@ -354,7 +382,7 @@ open class MainActivity : FlutterActivity() {
                 "laptopKeyboardTheme" -> {
                     val themeId = call.argument<String>("themeId")
                     if (themeId.isNullOrBlank()) {
-                        result.error("invalid_theme", "A keyboard theme id is required", null)
+                        result.error("invalid_theme", moe.n4tsu.dextop.localText("uiAKeyboardThemeIdIsRequired"), null)
                     } else {
                         MirrorService.updateLaptopTheme(themeId)
                         result.success(null)
@@ -397,13 +425,37 @@ open class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "externalDisplayState" -> result.success(MirrorService.externalDisplayState(this))
-                "setExternalDisplay" -> MirrorService.setExternalDisplay(call.argument<String>("mode") ?: "off") { outcome ->
-                    result.success(outcome)
+                "setExternalDisplay" -> {
+                    val mode = call.argument<String>("mode") ?: "off"
+                    if (mode !in setOf("off", "external", "mirror", "extend")) {
+                        result.error("INVALID_DISPLAY_MODE", moe.n4tsu.dextop.localText("uiUnknownDisplayMode"), null)
+                    } else {
+                        getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).edit()
+                            .putString("flutter.external_display_mode", mode).apply()
+                        MirrorService.setExternalDisplay(mode) { outcome ->
+                            result.success(if (outcome == "no_session") "ok" else outcome)
+                        }
+                    }
                 }
                 "plasmaSettingsChanged" -> {
                     MirrorService.reloadPlasmaSettings()
                     result.success(null)
                 }
+                "bookSettings" -> result.success(moe.n4tsu.dextop.plasma.BookStore.appearance(this))
+                "setBookSetting" -> runCatching {
+                    val key = call.argument<String>("key") ?: error(moe.n4tsu.dextop.localText("uiASettingKeyIsRequired"))
+                    val store = moe.n4tsu.dextop.plasma.BookStore
+                    if (key == "display_scale") {
+                        val value = call.argument<Int>("value") ?: error(moe.n4tsu.dextop.localText("uiAScaleIsRequired"))
+                        require(value in setOf(0, 100, 125, 150, 175, 200))
+                        store.setDisplayScale(this, value)
+                        MirrorService.displayScaleChanged()
+                    } else {
+                        require(key in store.appearanceFlags)
+                        store.setFlag(this, key, call.argument<Boolean>("value") ?: error(moe.n4tsu.dextop.localText("uiABooleanIsRequired")))
+                    }
+                    store.appearance(this)
+                }.onSuccess(result::success).onFailure { result.error("BOOK_SETTING", it.message, null) }
                 "activeWindowManager" -> result.success(MirrorService.activeWindowManager())
                 "start" -> startDisplay(call.arguments as? Map<*, *>, result)
                 "currentDeviceDisplayProfile" -> {
@@ -459,7 +511,8 @@ open class MainActivity : FlutterActivity() {
                     result.error("SAMSUNG_SETTINGS_READ", it.message, null)
                 }
                 "displayTopology" -> Thread {
-                    val state = DisplayTopologyController(this).read()
+                    // An extended Dextop desktop is arranged by Dextop itself, not Android's topology.
+                    val state = MirrorService.extendedDisplayArrangement() ?: DisplayTopologyController(this).read()
                     runOnUiThread { result.success(state) }
                 }.start()
                 "displayModeDisplays" -> Thread {
@@ -472,9 +525,9 @@ open class MainActivity : FlutterActivity() {
                 }.start()
                 "setDisplayEnvironmentSetting" -> Thread {
                     runCatching {
-                        val id = call.argument<String>("id") ?: error("A setting id is required")
+                        val id = call.argument<String>("id") ?: error(moe.n4tsu.dextop.localText("uiASettingIdIsRequired"))
                         val enabled = call.argument<Boolean>("enabled")
-                            ?: error("A boolean value is required")
+                            ?: error(moe.n4tsu.dextop.localText("uiABooleanValueIsRequired"))
                         DisplayEnvironmentSettings(this).write(id, enabled)
                     }.onSuccess { state ->
                         runOnUiThread { result.success(state) }
@@ -486,11 +539,11 @@ open class MainActivity : FlutterActivity() {
                 }.start()
                 "setVirtualPointerProfile" -> runCatching {
                     val profile = call.argument<String>("profile")
-                        ?: error("A virtual pointer profile is required")
+                        ?: error(moe.n4tsu.dextop.localText("uiAVirtualPointerProfileIsRequired"))
                     val normalized = profile.lowercase().let {
                         when (it) {
                             "touchpad", "mouse", "software" -> it
-                            else -> error("Unknown virtual pointer profile: $profile")
+                            else -> error(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUnknownVirtualPointerProfile0"), profile))
                         }
                     }
                     MirrorService.setVirtualPointerProfile(normalized)
@@ -498,10 +551,17 @@ open class MainActivity : FlutterActivity() {
                 }.onSuccess(result::success).onFailure {
                     result.error("VIRTUAL_POINTER_PROFILE_WRITE", it.message, null)
                 }
-                "setDisplayTopology" -> Thread {
+                "setDisplayTopology" -> if (MirrorService.extendedDisplayArrangement() != null) {
+                    val positions = call.argument<Map<*, *>>("positions") ?: emptyMap<Any, Any>()
+                    MirrorService.arrangeExtendedDisplays(positions) { applied ->
+                        val state = MirrorService.extendedDisplayArrangement()
+                        if (applied && state != null) result.success(state)
+                        else result.error("DISPLAY_TOPOLOGY_WRITE", moe.n4tsu.dextop.localText("uiTheExtendedDesktopCouldNotBeArranged"), null)
+                    }
+                } else Thread {
                     runCatching {
                         val positions = call.argument<Map<*, *>>("positions")
-                            ?: error("Display positions are required")
+                            ?: error(moe.n4tsu.dextop.localText("uiDisplayPositionsAreRequired"))
                         DisplayTopologyController(this).rearrange(positions)
                     }.onSuccess { state ->
                         runOnUiThread { result.success(state) }
@@ -512,9 +572,15 @@ open class MainActivity : FlutterActivity() {
                         }
                     }
                 }.start()
+                "setExtendedDisplayScale" -> MirrorService.setExtendedDisplayScale(
+                    call.argument<Int>("displayId") ?: -1, call.argument<Int>("percent") ?: 100,
+                ) { applied ->
+                    if (applied) result.success(null)
+                    else result.error("display_setting", moe.n4tsu.dextop.localText("uiTheExtendedDesktopIsNotRunning"), null)
+                }
                 "setDisplayDensity", "setDisplayRotation", "displayPhysicalDensity" -> Thread {
                     runCatching {
-                        val displayId = call.argument<Int>("displayId") ?: error("A display id is required")
+                        val displayId = call.argument<Int>("displayId") ?: error(moe.n4tsu.dextop.localText("uiADisplayIdIsRequired"))
                         val controller = DisplayTopologyController(this)
                         when (call.method) {
                             "setDisplayDensity" -> controller.setDensity(displayId, call.argument<Int>("dpi") ?: 0)
@@ -527,13 +593,13 @@ open class MainActivity : FlutterActivity() {
                 "setDisplayPreferredMode" -> Thread {
                     runCatching {
                         val displayId = call.argument<Int>("displayId")
-                            ?: error("A display id is required")
+                            ?: error(moe.n4tsu.dextop.localText("uiADisplayIdIsRequired"))
                         val width = call.argument<Int>("width")
-                            ?: error("A display width is required")
+                            ?: error(moe.n4tsu.dextop.localText("uiADisplayWidthIsRequired"))
                         val height = call.argument<Int>("height")
-                            ?: error("A display height is required")
+                            ?: error(moe.n4tsu.dextop.localText("uiADisplayHeightIsRequired"))
                         val refreshRate = (call.argument<Number>("refreshRate")
-                            ?: error("A refresh rate is required")).toFloat()
+                            ?: error(moe.n4tsu.dextop.localText("uiARefreshRateIsRequired"))).toFloat()
                         DisplayTopologyController(this).setPreferredMode(
                             displayId = displayId,
                             width = width,
@@ -554,7 +620,7 @@ open class MainActivity : FlutterActivity() {
                     }
                 }.start()
                 "setSamsungDesktopSetting" -> runCatching {
-                    val id = call.argument<String>("id") ?: error("A setting id is required")
+                    val id = call.argument<String>("id") ?: error(moe.n4tsu.dextop.localText("uiASettingIdIsRequired"))
                     SamsungDesktopSettings(this).write(id, call.argument<Any>("value"))
                     SamsungDesktopSettings(this).read()
                 }.onSuccess(result::success).onFailure {
@@ -578,6 +644,7 @@ open class MainActivity : FlutterActivity() {
                     "model" to Build.MODEL,
                     "device" to Build.DEVICE,
                     "product" to Build.PRODUCT,
+                    "salesCode" to deviceSalesCode(),
                     "android" to Build.VERSION.RELEASE,
                     "sdk" to Build.VERSION.SDK_INT,
                     "incremental" to Build.VERSION.INCREMENTAL,
@@ -619,12 +686,13 @@ open class MainActivity : FlutterActivity() {
                 "repairAndroid" -> repairAndroid(result)
                 "restartApp" -> restartApp(result)
                 "consumeTileAction" -> {
-                    val requested = intent?.action == DextopTileService.ACTION_OPEN_LAST_WORKSPACE
-                    if (requested) intent?.action = null
+                    val tile = intent?.action == DextopTileService.ACTION_OPEN_LAST_WORKSPACE
+                    val requested = tile && DextopIntentToken.isGenuine(this, intent)
+                    if (tile) intent?.action = null
                     result.success(requested)
                 }
                 "consumeShortcutAction" -> {
-                    if (DextopShortcuts.isStartDisplayAction(intent?.action)) {
+                    if (DextopShortcuts.isStartDisplayAction(this, intent)) {
                         // The extra survives the action reset; a later resume
                         // must not start the session a second time.
                         val closesAfterStart = DextopShortcuts.closesAfterStart(intent)
@@ -645,7 +713,7 @@ open class MainActivity : FlutterActivity() {
                     if (channel == null) {
                         result.error(
                             "channel_unavailable",
-                            "The Flutter channel is not ready",
+                            moe.n4tsu.dextop.localText("uiTheFlutterChannelIsNotReady"),
                             null,
                         )
                     } else {
@@ -667,9 +735,9 @@ open class MainActivity : FlutterActivity() {
                     runOnUiThread {
                         startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, "Dextop diagnostic report")
+                            putExtra(Intent.EXTRA_SUBJECT, moe.n4tsu.dextop.localText("uiDextopDiagnosticReport"))
                             putExtra(Intent.EXTRA_TEXT, report)
-                        }, "Share diagnostic report"))
+                        }, moe.n4tsu.dextop.localText("uiShareDiagnosticReport")))
                         result.success(null)
                     }
                 }.start()
@@ -714,7 +782,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun pairEmbeddedPrivilege(code: String, result: MethodChannel.Result) {
         if (!DistributionPrivilegeBootstrap.included) {
-            result.error("embedded_unavailable", "The built-in access service is unavailable", null)
+            result.error("embedded_unavailable", moe.n4tsu.dextop.localText("uiTheBuiltInAccessServiceIsUnavailable"), null)
             return
         }
         distributionScope.launch {
@@ -736,7 +804,7 @@ open class MainActivity : FlutterActivity() {
 
     private fun startEmbeddedPrivilege(result: MethodChannel.Result) {
         if (!DistributionPrivilegeBootstrap.included) {
-            result.error("embedded_unavailable", "The built-in access service is unavailable", null)
+            result.error("embedded_unavailable", moe.n4tsu.dextop.localText("uiTheBuiltInAccessServiceIsUnavailable"), null)
             return
         }
         distributionScope.launch {
@@ -818,6 +886,7 @@ open class MainActivity : FlutterActivity() {
         val status = mapOf(
             "autoMode" to CardexRelayService.activeMode(),
             "active" to MirrorService.isActive(),
+            "inputDegraded" to MirrorService.isInputDegraded(),
             "stopping" to MirrorService.isStopping(),
             "autoConnected" to AndroidAutoMirrorActivity.isAutoConnected(),
             "autoActive" to (
@@ -834,6 +903,9 @@ open class MainActivity : FlutterActivity() {
             "embeddedPrivilegeIncluded" to DistributionPrivilegeBootstrap.included,
             "embeddedPrivilegeSelected" to useEmbedded,
             "embeddedPrivilegePaired" to embeddedPairingStored,
+            // A stored pairing being restored: not a reason to ask the user to set it up.
+            "embeddedReconnecting" to (useEmbedded && !granted && embeddedPairingStored && !embeddedRestoreNeedsSetup &&
+                (embeddedRestoreInProgress || moe.n4tsu.dextop.privilege.EmbeddedPrivilegeKeeper.reconnecting)),
             "embeddedPairingState" to DistributionPrivilegeBootstrap.pairingState(),
             "privilegeProviderSelectionRequired" to
                 (!useEmbedded && providers.size > 1 && providers.none { it.packageName == savedProvider }),
@@ -964,6 +1036,8 @@ open class MainActivity : FlutterActivity() {
     @Suppress("DEPRECATION")
     private fun installedPrivilegeProviders(): List<PrivilegeProvider> {
         val flags = PackageManager.GET_PERMISSIONS
+        // Asked first: with Sui present its binder also serves a manager that is installed but not started.
+        val sui = moe.n4tsu.dextop.privilege.SuiProvider.available(applicationContext)
         return runCatching { packageManager.getInstalledPackages(flags) }
             .getOrDefault(emptyList())
             .asSequence()
@@ -989,8 +1063,18 @@ open class MainActivity : FlutterActivity() {
                 )
             }
             .distinctBy { it.packageName }
-            .sortedWith(compareBy<PrivilegeProvider> { it.kind == "stellar" }.thenBy { it.displayName })
             .toList()
+            .let { installed ->
+                // Sui has no manager package; without this entry Dextop asks for Shizuku to be installed (#32).
+                if (sui && installed.none { it.kind == "shizuku" }) {
+                    installed + PrivilegeProvider(
+                        moe.n4tsu.dextop.privilege.SuiProvider.ID,
+                        moe.n4tsu.dextop.privilege.SuiProvider.NAME,
+                        "shizuku",
+                    )
+                } else installed
+            }
+            .sortedWith(compareBy<PrivilegeProvider> { it.kind == "stellar" }.thenBy { it.displayName })
     }
 
     private fun selectedPrivilegeProvider(providers: List<PrivilegeProvider>): PrivilegeProvider? {
@@ -1011,8 +1095,6 @@ open class MainActivity : FlutterActivity() {
     private fun isStellarInstalled(): Boolean = runCatching {
         packageManager.getPackageInfo(STELLAR_PACKAGE, 0)
     }.isSuccess
-
-    private fun isShizukuInstalled(): Boolean = installedPrivilegeProviders().any { it.kind == "shizuku" }
 
     private fun refreshBinderAvailability(
         provider: PrivilegeProvider? = null,
@@ -1043,7 +1125,7 @@ open class MainActivity : FlutterActivity() {
         val providers = installedPrivilegeProviders()
         val selected = providers.firstOrNull { it.packageName == provider }
         if (selected == null) {
-            result.error("provider_unavailable", "The selected privilege provider is not installed", null)
+            result.error("provider_unavailable", moe.n4tsu.dextop.localText("uiTheSelectedPrivilegeProviderIsNotInstalled"), null)
             return
         }
         getSharedPreferences("dextop_privilege_provider", MODE_PRIVATE)
@@ -1061,7 +1143,7 @@ open class MainActivity : FlutterActivity() {
         if (AndroidAutoMirrorActivity.ownsAutoSession()) {
             result.error(
                 "auto_session_active",
-                "Stop the Android Auto Dextop session before starting Dextop on this phone",
+                moe.n4tsu.dextop.localText("uiStopTheAndroidAutoDextopSessionBeforeStartingDextopOnThisPhone"),
                 null
             )
             return
@@ -1094,7 +1176,7 @@ open class MainActivity : FlutterActivity() {
             return
         }
         if (pendingStartResult != null) {
-            result.error("start_busy", "A Dextop start is already in progress", null)
+            result.error("start_busy", moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"), null)
             return
         }
         Log.i(logTag, "startDisplay ${width}x$height/$density decorations=$decorations secure=$secure")
@@ -1120,7 +1202,7 @@ open class MainActivity : FlutterActivity() {
     private fun stopDisplay(result: MethodChannel.Result) {
         Log.i(logTag, "stopDisplay")
         permissionHandler.removeCallbacks(startTimeout)
-        pendingStartResult?.error("start_cancelled", "Dextop startup was cancelled", null)
+        pendingStartResult?.error("start_cancelled", moe.n4tsu.dextop.localText("uiDextopStartupWasCancelled"), null)
         pendingStartResult = null
         MirrorService.stopActive()
         restoreOrientation()
@@ -1305,7 +1387,7 @@ open class MainActivity : FlutterActivity() {
             val command = PrivilegedAccess(logTag).execute(
                 "settings", "put", "global", "overlay_display_devices", value
             )
-            check(command.succeeded) { command.error.ifBlank { "settings command failed" } }
+            check(command.succeeded) { command.error.ifBlank { moe.n4tsu.dextop.localText("uiSettingsCommandFailed") } }
         }.onSuccess {
             onSuccess()
             result.success(null)
@@ -1332,7 +1414,7 @@ open class MainActivity : FlutterActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
             if (pendingWirelessDebuggingResult != null) {
-                result.error("notification_permission_busy", "Notification permission is already being requested", null)
+                result.error("notification_permission_busy", moe.n4tsu.dextop.localText("uiNotificationPermissionIsAlreadyBeingRequested"), null)
                 return
             }
             pendingWirelessDebuggingResult = result
@@ -1358,7 +1440,7 @@ open class MainActivity : FlutterActivity() {
             return
         }
         if (pendingNotificationPermissionResult != null || pendingWirelessDebuggingResult != null) {
-            result.error("notification_permission_busy", "Notification permission is already being requested", null)
+            result.error("notification_permission_busy", moe.n4tsu.dextop.localText("uiNotificationPermissionIsAlreadyBeingRequested"), null)
             return
         }
         pendingNotificationPermissionResult = result
@@ -1382,7 +1464,7 @@ open class MainActivity : FlutterActivity() {
         val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         if (!granted) {
-            result.error("notification_permission_required", "Notification permission is required for pairing", null)
+            result.error("notification_permission_required", moe.n4tsu.dextop.localText("uiNotificationPermissionIsRequiredForPairing"), null)
             return
         }
         DistributionPrivilegeBootstrap.showPairingNotification(applicationContext)
@@ -1398,70 +1480,10 @@ open class MainActivity : FlutterActivity() {
             return
         }
         if (hasStoredPairing) {
+            // The settings open at once; the stored pairing reconnects in the background
+            // (switching Wireless debugging on, restarting it when it advertises nothing).
             DistributionPrivilegeBootstrap.dismissPairingNotification(applicationContext)
-            val enabledByApp = hasSecureSettingsPermission() && runCatching {
-                val alreadyEnabled = Settings.Global.getInt(
-                    contentResolver,
-                    "adb_wifi_enabled",
-                    0,
-                ) == 1
-                if (!alreadyEnabled) {
-                    Settings.Global.putInt(contentResolver, "adb_wifi_enabled", 1)
-                }
-                Settings.Global.getInt(contentResolver, "adb_wifi_enabled", 0) == 1
-            }.onFailure {
-                OperationLog.w(
-                    this,
-                    "EmbeddedPrivilege",
-                    "app-side wireless debugging enable failed: ${it.javaClass.simpleName}",
-                )
-            }.getOrDefault(false)
-            if (enabledByApp) {
-                distributionScope.launch {
-                    val connected = runCatching {
-                        withTimeoutOrNull(4_000) {
-                            DistributionPrivilegeBootstrap.canConnect(applicationContext)
-                        }
-                    }.onFailure {
-                        Log.w(logTag, "Embedded Binder connection failed after app-side enable", it)
-                    }.getOrDefault(false) ?: false
-                    runOnUiThread {
-                        if (connected) {
-                            distributionScope.launch {
-                                val started = runCatching {
-                                    DistributionPrivilegeBootstrap.connectAndStart(applicationContext).started
-                                }.getOrDefault(false)
-                                runOnUiThread {
-                                    if (started) {
-                                        DistributionPrivilegeBootstrap.dismissPairingNotification(applicationContext)
-                                        rememberPrivilegeMode("embedded")
-                                        notifyFlutterPrivilegeStatus()
-                                        result.success(null)
-                                    } else {
-                                        DistributionPrivilegeBootstrap.dismissPairingNotification(applicationContext)
-                                        openSystemWirelessDebuggingSettings(result)
-                                    }
-                                }
-                            }
-                        } else {
-                            DistributionPrivilegeBootstrap.dismissPairingNotification(applicationContext)
-                            OperationLog.w(
-                                this@MainActivity,
-                                "EmbeddedPrivilege",
-                                "app-side enable did not produce a Binder; opening system settings",
-                            )
-                            openSystemWirelessDebuggingSettings(result)
-                        }
-                    }
-                }
-                return
-            }
-            OperationLog.w(
-                this,
-                "EmbeddedPrivilege",
-                "app-side wireless debugging enable unavailable; opening system settings",
-            )
-            DistributionPrivilegeBootstrap.dismissPairingNotification(applicationContext)
+            restoreEmbeddedPrivilegeIfPossible("wireless_debugging_button")
         }
         openSystemWirelessDebuggingSettings(result)
     }
@@ -1483,7 +1505,7 @@ open class MainActivity : FlutterActivity() {
         } else {
             result.error(
                 "settings_unavailable",
-                "Wireless debugging settings are unavailable on this device",
+                moe.n4tsu.dextop.localText("uiWirelessDebuggingSettingsAreUnavailableOnThisDevice"),
                 null,
             )
         }
@@ -1570,7 +1592,7 @@ open class MainActivity : FlutterActivity() {
         } else {
             result.error(
                 "notification_permission_denied",
-                "Notification permission is required to enter the pairing code while Wireless debugging is open",
+                moe.n4tsu.dextop.localText("uiNotificationPermissionIsRequiredToEnterThePairingCodeWhileWirelessDebuggingIsOpen"),
                 null,
             )
         }
@@ -1586,8 +1608,16 @@ open class MainActivity : FlutterActivity() {
             val command = PrivilegedAccess(logTag).execute(
                 "pm", "grant", packageName, Manifest.permission.WRITE_SECURE_SETTINGS
             )
+            // OxygenOS, ColorOS and HyperOS withhold this permission from the shell until a
+            // developer option is turned on; the raw stack trace does not say so (#24).
+            val grantPermission = "android.permission.GRANT_RUNTIME_PERMISSIONS"
+            val blockedByDevice = grantPermission in command.error || grantPermission in command.output
             check(command.succeeded) {
-                command.error.ifBlank { "WRITE_SECURE_SETTINGS grant failed" }
+                if (blockedByDevice) {
+                    moe.n4tsu.dextop.localText("uiGrantBlockedByPermissionMonitoring")
+                } else {
+                    command.error.ifBlank { moe.n4tsu.dextop.localText("uiWRITESECURESETTINGSGrantFailed") }
+                }
             }
             Log.i(logTag, "grantSecureSettings complete")
         }
@@ -1607,14 +1637,66 @@ open class MainActivity : FlutterActivity() {
                 contentResolver,
                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
                 services.joinToString(":")
-            )) { "Unable to enable Dextop accessibility service" }
+            )) { moe.n4tsu.dextop.localText("uiUnableToEnableDextopAccessibilityService") }
         }
         check(Settings.Secure.putInt(
             contentResolver,
             Settings.Secure.ACCESSIBILITY_ENABLED,
             1
-        )) { "Unable to enable Android accessibility services" }
+        )) { moe.n4tsu.dextop.localText("uiUnableToEnableAndroidAccessibilityServices") }
         Log.i(logTag, "Dextop accessibility service enabled for GitHub distribution")
+    }
+
+    private fun dynamicColorSchemeMap(dark: Boolean): Map<String, Int>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        val scheme = if (dark) dynamicDarkColorScheme(this) else dynamicLightColorScheme(this)
+        return mapOf(
+            "primary" to scheme.primary.toArgb(),
+            "onPrimary" to scheme.onPrimary.toArgb(),
+            "primaryContainer" to scheme.primaryContainer.toArgb(),
+            "onPrimaryContainer" to scheme.onPrimaryContainer.toArgb(),
+            "primaryFixed" to scheme.primaryFixed.toArgb(),
+            "primaryFixedDim" to scheme.primaryFixedDim.toArgb(),
+            "onPrimaryFixed" to scheme.onPrimaryFixed.toArgb(),
+            "onPrimaryFixedVariant" to scheme.onPrimaryFixedVariant.toArgb(),
+            "secondary" to scheme.secondary.toArgb(),
+            "onSecondary" to scheme.onSecondary.toArgb(),
+            "secondaryContainer" to scheme.secondaryContainer.toArgb(),
+            "onSecondaryContainer" to scheme.onSecondaryContainer.toArgb(),
+            "secondaryFixed" to scheme.secondaryFixed.toArgb(),
+            "secondaryFixedDim" to scheme.secondaryFixedDim.toArgb(),
+            "onSecondaryFixed" to scheme.onSecondaryFixed.toArgb(),
+            "onSecondaryFixedVariant" to scheme.onSecondaryFixedVariant.toArgb(),
+            "tertiary" to scheme.tertiary.toArgb(),
+            "onTertiary" to scheme.onTertiary.toArgb(),
+            "tertiaryContainer" to scheme.tertiaryContainer.toArgb(),
+            "onTertiaryContainer" to scheme.onTertiaryContainer.toArgb(),
+            "tertiaryFixed" to scheme.tertiaryFixed.toArgb(),
+            "tertiaryFixedDim" to scheme.tertiaryFixedDim.toArgb(),
+            "onTertiaryFixed" to scheme.onTertiaryFixed.toArgb(),
+            "onTertiaryFixedVariant" to scheme.onTertiaryFixedVariant.toArgb(),
+            "error" to scheme.error.toArgb(),
+            "onError" to scheme.onError.toArgb(),
+            "errorContainer" to scheme.errorContainer.toArgb(),
+            "onErrorContainer" to scheme.onErrorContainer.toArgb(),
+            "surface" to scheme.surface.toArgb(),
+            "onSurface" to scheme.onSurface.toArgb(),
+            "onSurfaceVariant" to scheme.onSurfaceVariant.toArgb(),
+            "surfaceDim" to scheme.surfaceDim.toArgb(),
+            "surfaceBright" to scheme.surfaceBright.toArgb(),
+            "surfaceContainerLowest" to scheme.surfaceContainerLowest.toArgb(),
+            "surfaceContainerLow" to scheme.surfaceContainerLow.toArgb(),
+            "surfaceContainer" to scheme.surfaceContainer.toArgb(),
+            "surfaceContainerHigh" to scheme.surfaceContainerHigh.toArgb(),
+            "surfaceContainerHighest" to scheme.surfaceContainerHighest.toArgb(),
+            "inverseSurface" to scheme.inverseSurface.toArgb(),
+            "onInverseSurface" to scheme.inverseOnSurface.toArgb(),
+            "inversePrimary" to scheme.inversePrimary.toArgb(),
+            "surfaceTint" to scheme.surfaceTint.toArgb(),
+            "outline" to scheme.outline.toArgb(),
+            "outlineVariant" to scheme.outlineVariant.toArgb(),
+            "scrim" to scheme.scrim.toArgb(),
+        )
     }
 
 }

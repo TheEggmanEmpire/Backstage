@@ -51,7 +51,7 @@ fun LicensesScreen(modifier: Modifier = Modifier) {
     val revision = com.eggman.backstage.BuildConfig.SOURCE_REVISION
     val sourceUrl = com.eggman.backstage.BuildConfig.SOURCE_URL
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Open-source licenses", style = MaterialTheme.typography.titleLarge)
+        Text("Open-source licenses", style = MaterialTheme.typography.headlineMedium)
         Section("Backstage", Licenses.APP_LICENSE) {
             Text(Licenses.COPYRIGHT, style = MaterialTheme.typography.bodyMedium)
             Text(Licenses.APP_NOTICE, style = MaterialTheme.typography.bodySmall)

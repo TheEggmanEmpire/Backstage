@@ -86,10 +86,26 @@ ensure_cache() {
   # bare branch name (update-upstream.sh main) would otherwise resolve to the clone-time commit forever.
   for attempt in 1 2 3; do
     git -C "$CACHE" fetch -q --tags --force --prune "$UPSTREAM_URL" \
-      '+refs/heads/*:refs/heads/*' '+refs/heads/*:refs/remotes/upstream/*' && return 0
+      '+refs/heads/*:refs/heads/*' '+refs/heads/*:refs/remotes/upstream/*' && { ensure_pinned_commit; return 0; }
     warn "fetch failed (attempt $attempt)"; sleep $((attempt * 5))
   done
   die "could not fetch $UPSTREAM_URL"
+}
+
+# Upstream may rewrite its history: the pinned commit is then on no branch or tag, but still served by its id.
+# The ref keeps it in the mirror.
+ensure_pinned_commit() {
+  local commit attempt
+  commit="$(sed -n 's/^UPSTREAM_COMMIT=//p' "$ROOT/upstream/UPSTREAM.env" 2>/dev/null | tr -d '\r')"
+  [ -n "$commit" ] || return 0
+  if ! git -C "$CACHE" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    for attempt in 1 2 3; do
+      git -C "$CACHE" fetch -q "$UPSTREAM_URL" "$commit" && break
+      warn "fetching the pinned commit failed (attempt $attempt)"; sleep $((attempt * 5))
+    done
+    git -C "$CACHE" cat-file -e "$commit^{commit}" 2>/dev/null || die "the pinned commit $commit is not available from $UPSTREAM_URL"
+  fi
+  git -C "$CACHE" update-ref refs/backstage/pinned "$commit"
 }
 
 # Version of a tree's pubspec (e.g. 2.0.0+39).

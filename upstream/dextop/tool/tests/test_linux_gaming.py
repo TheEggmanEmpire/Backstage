@@ -1,13 +1,19 @@
+import gzip
+import hashlib
 import importlib.machinery
 import io
 import os
 import signal
+import subprocess
+import time
 import sys
 import tarfile
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+import urllib.error
+import urllib.request
 from unittest.mock import patch
 
 RESOURCES = Path(__file__).resolve().parents[2] / 'android/app/src/main/resources/moe/n4tsu/dextop/linux'
@@ -18,6 +24,42 @@ def load(name, path):
 
 
 class GamingTest(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'Linux flock and symlinks')
+    def test_sdk_lease_preserves_link_until_game_exit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ready = root/'ready'
+            release = root/'release'
+            env = dict(os.environ, HOME=tmp)
+            launcher = ('import importlib.machinery,os,sys; '
+                        f'm=importlib.machinery.SourceFileLoader("sdk_test", {str(RESOURCES / "dextop-gaming")!r}).load_module(); '
+                        'sys.exit(m.sdk_launch([sys.executable,"-c",sys.argv[2]],dict(os.environ),sys.argv[1]))')
+            game = f'import time; from pathlib import Path; Path({str(ready)!r}).touch();\nwhile not Path({str(release)!r}).exists(): time.sleep(.02)'
+            first = subprocess.Popen([sys.executable, '-c', launcher, 'x86_64', game], env=env,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                end = time.monotonic()+5
+                while not ready.exists() and time.monotonic() < end:
+                    time.sleep(.02)
+                self.assertTrue(ready.exists())
+                target = (root/'.steam/sdk64').resolve()
+                same = subprocess.run([sys.executable, '-c', launcher, 'x86_64', 'pass'], env=env, capture_output=True, timeout=5)
+                self.assertEqual(same.returncode, 0, same.stderr)
+                other = subprocess.run([sys.executable, '-c', launcher, 'aarch64', 'pass'], env=env, capture_output=True, timeout=5)
+                self.assertNotEqual(other.returncode, 0)
+                self.assertIn(b'other Proton architecture', other.stderr)
+                self.assertEqual((root/'.steam/sdk64').resolve(), target)
+                release.touch()
+                first.communicate(timeout=5)
+                other = subprocess.run([sys.executable, '-c', launcher, 'aarch64', 'pass'], env=env, capture_output=True, timeout=5)
+                self.assertEqual(other.returncode, 0, other.stderr)
+                self.assertEqual((root/'.steam/sdk64').resolve().name, 'linuxarm64')
+            finally:
+                release.touch()
+                if first.poll() is None:
+                    first.terminate()
+                first.communicate(timeout=5)
+
     def setUp(self):
         self.gaming = load('dextop_gaming', RESOURCES / 'dextop-gaming')
         self.compat = load('upstream_steam_compat', RESOURCES / 'droiddeck/linuxfs/usr/local/bin/steam-compatibility')
@@ -75,6 +117,91 @@ class GamingTest(unittest.TestCase):
         self.assertIn('enable-memfd = no', config)
         self.assertNotIn('PULSE_CLIENTCONFIG', source)
 
+    def respond(self, table):
+        def opened(url, timeout=None):
+            answer = table[url]
+            # A list answers one call after another, the last one from then on.
+            if isinstance(answer, list):
+                answer = answer.pop(0) if len(answer) > 1 else answer[0]
+            if isinstance(answer, int):
+                raise urllib.error.HTTPError(url, answer, 'gone', {}, None)
+            return io.BytesIO(answer)
+        return opened
+
+    def test_a_deleted_fex_build_is_replaced_by_the_listed_one(self):
+        package = b'fex package'
+        listed = 'pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2612-1~n_arm64.deb'
+        index = gzip.compress((
+            'Package: other\nFilename: pool/x.deb\n\n'
+            f'Package: fex-emu-armv8.0\nVersion: 2612-1~n\nFilename: {listed}\n'
+            f'SHA256: {hashlib.sha256(package).hexdigest()}\n').encode())
+        table = {self.gaming.FEX_URL: 404, self.gaming.FEX_INDEX: index,
+                 f'{self.gaming.FEX_REPOSITORY}/{listed}': package}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(urllib.request, 'urlopen', self.respond(table)), patch.object(sys, 'stderr', io.StringIO()):
+            target = Path(tmp) / 'fex.deb'
+            self.gaming.download_fex(str(target))
+            self.assertEqual(target.read_bytes(), package)
+
+    def test_a_replaced_fex_build_must_match_its_listed_digest(self):
+        listed = 'pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2612-1~n_arm64.deb'
+        index = gzip.compress(f'Package: fex-emu-armv8.0\nVersion: 2612-1~n\nFilename: {listed}\nSHA256: {"0" * 64}\n'.encode())
+        table = {self.gaming.FEX_URL: 404, self.gaming.FEX_INDEX: index,
+                 f'{self.gaming.FEX_REPOSITORY}/{listed}': b'tampered'}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(urllib.request, 'urlopen', self.respond(table)), patch.object(sys, 'stderr', io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError, 'SHA-256 mismatch'):
+                self.gaming.download_fex(str(Path(tmp) / 'fex.deb'))
+
+    def test_fex_errors_other_than_not_found_are_reported(self):
+        # Both the PPA host and Launchpad's file server stay unavailable.
+        files = self.gaming.FEX_FILES + self.gaming.FEX_URL.rsplit('/', 1)[1]
+        with patch.object(urllib.request, 'urlopen', self.respond({self.gaming.FEX_URL: 503, files: 503})), \
+                patch.object(self.gaming.time, 'sleep'), patch.object(sys, 'stderr', io.StringIO()), \
+                self.assertRaises(urllib.error.HTTPError):
+            self.gaming.download_fex('/nonexistent')
+
+    def test_a_busy_fex_repository_is_retried(self):
+        package = b'fex package'
+        table = {self.gaming.FEX_URL: [503, 503, package]}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.gaming, 'FEX_SHA256', hashlib.sha256(package).hexdigest()), \
+                patch.object(urllib.request, 'urlopen', self.respond(table)), \
+                patch.object(self.gaming.time, 'sleep') as slept, patch.object(sys, 'stderr', io.StringIO()):
+            target = Path(tmp) / 'fex.deb'
+            self.gaming.download_fex(str(target))
+            self.assertEqual(target.read_bytes(), package)
+            self.assertEqual(slept.call_count, 2)
+
+    def test_fex_comes_from_launchpads_file_server_while_the_ppa_host_is_down(self):
+        package = b'fex package'
+        files = self.gaming.FEX_FILES + self.gaming.FEX_URL.rsplit('/', 1)[1]
+        table = {self.gaming.FEX_URL: 503, files: package}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.gaming, 'FEX_SHA256', hashlib.sha256(package).hexdigest()), \
+                patch.object(urllib.request, 'urlopen', self.respond(table)), \
+                patch.object(self.gaming.time, 'sleep'), patch.object(sys, 'stderr', io.StringIO()):
+            target = Path(tmp) / 'fex.deb'
+            self.gaming.download_fex(str(target))
+            self.assertEqual(target.read_bytes(), package)
+
+    def test_a_missing_fex_build_is_not_retried(self):
+        calls = []
+        def opened(url, timeout=None):
+            calls.append(url)
+            raise urllib.error.HTTPError(url, 404, 'gone', {}, None)
+        with patch.object(urllib.request, 'urlopen', opened), patch.object(self.gaming.time, 'sleep') as slept, \
+                self.assertRaises(urllib.error.HTTPError):
+            self.gaming.fex_open(self.gaming.FEX_URL)
+        self.assertEqual((len(calls), slept.call_count), (1, 0))
+
+    def test_a_pruned_steam_runtime_uses_the_published_stable_digest(self):
+        digest = 'a' * 64
+        table = {self.gaming.RUNTIME_URL: 404,
+                 self.gaming.RUNTIME_LATEST + 'SHA256SUMS': f'{digest} *SteamLinuxRuntime_4.tar.xz\n'.encode(),
+                 self.gaming.RUNTIME_LATEST + 'SteamLinuxRuntime_4.tar.xz': b'runtime'}
+        with patch.object(urllib.request, 'urlopen', self.respond(table)), patch.object(sys, 'stderr', io.StringIO()):
+            source, expected = self.gaming.open_runtime()
+        self.assertEqual((source.read(), expected), (b'runtime', digest))
+
     def test_debian_payload_extraction_does_not_require_dpkg(self):
         with tempfile.TemporaryDirectory() as tmp:
             payload = io.BytesIO()
@@ -108,7 +235,7 @@ class GamingTest(unittest.TestCase):
             self.gaming.STEAM = tmp
             config = Path(tmp) / 'config/config.vdf'
             config.parent.mkdir()
-            original = '"InstallConfigStore" { "Software" { "Valve" { "Steam" { "Unrelated" "keep" "CompatToolMapping" { "0" { "name" "proton_experimental" } "774171" { "name" "proton_experimental" } "42" { "name" "custom-ge" } } } } } }'
+            original = '"InstallConfigStore" { "Software" { "Valve" { "Steam" { "Unrelated" "keep" "CompatToolMapping" { "0" { "name" "proton_experimental" } "774171" { "name" "proton_experimental" } "42" { "name" "proton-ge-custom" } } } } } }'
             config.write_text(original)
             def module(name):
                 return SimpleNamespace(steam_running=lambda: False) if name == 'droiddeck-fex' else self.compat
@@ -118,7 +245,7 @@ class GamingTest(unittest.TestCase):
                 self.gaming.register()
             self.assertEqual(first, config.read_text())
             mapping = self.compat.read_config_mapping(str(config))
-            self.assertEqual(mapping, {'0': self.gaming.TOOL, '774171': self.gaming.TOOL, '42': 'custom-ge'})
+            self.assertEqual(mapping, {'0': self.gaming.TOOL, '774171': self.gaming.TOOL, '42': 'proton-ge-custom'})
             self.assertIn('"keep"', first)
             self.assertEqual(Path(str(config) + '.before-dextop-gaming').read_text(), original)
             # A later manual Proton selection belongs to the user.

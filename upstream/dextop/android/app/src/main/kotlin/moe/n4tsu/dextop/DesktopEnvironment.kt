@@ -61,7 +61,7 @@ internal data class DesktopEnvironment(
      * (a WindowManagerSelection value). Vendors whose own desktop is unusable on
      * Dextop's display start on the Dextop window manager instead.
      */
-    val defaultWindowManager: String = "system",
+    val defaultWindowManager: String = "dextop_book",
     /** Ordered, device-local strategies. Never change the global order for one model. */
     val displayCreationStrategies: List<String> = listOf("overlay_settings"),
     val mirrorStrategies: List<String> = listOf("virtual_display", "window_manager", "surface_control"),
@@ -114,6 +114,10 @@ internal data class DesktopEnvironment(
      * already falls back to.
      */
     val privateApplicationDisplays: Boolean = false,
+    /** Keep hardware mice on the shell when focusing an app's separate display. */
+    val pinPhysicalMouseToDesktop: Boolean = false,
+    /** Avoid focusing the shell before forwarding each on-screen deck key. */
+    val directDeckKeyboardToApp: Boolean = false,
     /**
      * For Plasma v2, render the phone desktop on an app-owned public
      * VirtualDisplay drawn straight into Dextop's Surface instead of an
@@ -192,7 +196,8 @@ internal object DesktopEnvironmentRegistry {
     internal fun samsungDex(autoResizeWithHostDisplay: Boolean = false) = DesktopEnvironment(
         "samsung_dex", "Samsung DeX", true, emptyMap(), false,
         DesktopStartupMode.OEM_MANAGED, DisplayChromeMode.HIDDEN,
-        autoResizeWithHostDisplay = autoResizeWithHostDisplay
+        autoResizeWithHostDisplay = autoResizeWithHostDisplay,
+        defaultWindowManager = "system",
     )
 
     internal fun aospFreeform(identity: DeviceIdentity): DesktopEnvironment {

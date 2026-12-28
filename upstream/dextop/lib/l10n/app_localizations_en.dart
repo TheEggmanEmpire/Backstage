@@ -2725,7 +2725,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get linuxRequiresPrivilege =>
-      'Full privilege needs privileged access such as Shizuku, Stellar or the built-in binder. Start Shizuku or Stellar, or set up the built-in binder.';
+      'Privileged Shell needs privileged access such as Shizuku, Stellar or the built-in binder. Start Shizuku or Stellar, or set up the built-in binder.';
 
   @override
   String get linuxEnable => 'Enable Linux';
@@ -2842,7 +2842,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get linuxSetupIntro =>
-      'Create a Linux workspace that suits you. Choose a desktop, language, input method and applications.';
+      'Create a Linux workspace that suits you. Choose a language, input method and applications.';
 
   @override
   String get linuxSetupExisting =>
@@ -2873,8 +2873,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get linuxSetupDone => 'Your Linux workspace is ready';
 
   @override
-  String get linuxSetupDoneDetail =>
-      'Open the desktop from the Linux tab, or launch individual Linux apps from Plasma. For Fcitx 5, use Ctrl+Space to switch input methods.';
+  String get linuxSetupDoneDetail => 'Open your apps from the Linux tab.';
 
   @override
   String get linuxSetupNext => 'Continue';
@@ -2998,10 +2997,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get linuxSetupSteamDetail =>
       'Valve\'s Steam (ARM64). Fetched from Valve at first use; Steam installs Proton and FEX itself.';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'DroidDeck\'s runtime ships its own KDE Plasma desktop (KWin, Xwayland), fonts and input methods, so the IceWM, language and input steps are skipped.';
 
   @override
   String get linuxSetupStorage =>
@@ -3168,7 +3163,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get linuxGpuTurnipSetup =>
-      'Turn on 3D graphics in the container setup to use it (the build takes about 30 minutes). Until then VirGL is used.';
+      'Repair the container to use it. Until then VirGL is used.';
 
   @override
   String get linuxSetupPhaseGpu => 'Building the GPU driver (Turnip)';
@@ -3264,4 +3259,41 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get nativeShortcutStartDisplay => 'Start Dextop';
+
+  @override
+  String get androidDisplayTileLabel => 'Dextop Display';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting =>
+      'Virtual pointer stopped. Reconnecting…';
+
+  @override
+  String get nativeVirtualPointerRecovered => 'Virtual pointer reconnected';
+
+  @override
+  String get uiRunningVirtualPointerStopped =>
+      'Running · Virtual pointer stopped (reconnecting)';
+
+  @override
+  String get uiGestureFingerCount => 'Gesture finger count';
+
+  @override
+  String get uiGestureThreeFingers => 'Three fingers';
+
+  @override
+  String get uiGestureFourFingers => 'Four fingers';
+
+  @override
+  String get uiPenDirectInput => 'Direct pen input';
+
+  @override
+  String get uiPenDirectInputHint =>
+      'An S Pen or other stylus works where it touches in every mode, while fingers stay a touchpad';
+
+  @override
+  String get uiFloatingMenuButton => 'Menu button';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      'Touching the screen with a finger shows a button that opens the menu for a few seconds. Drag it anywhere; release it near a side to stick it to the edge';
 }

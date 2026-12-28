@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- **Dextop updated to v2.0.0**, with its redesigned Home, Linux, Settings and setup screens.
+- **One look for the whole app:** the Agent tab, popup chat, bubble, setup and widget screens use the same colours, type, cards and corners as the rest of Backstage. The bottom bar and the side rail stay in place when you change tabs.
+- Chat, History, Automate and Agent settings are a segmented switch. The groups in Agent settings have icons.
+- Colours follow your Android wallpaper theme on every screen.
+- Fixed: the agent's screens ignored the app's Light and Dark setting. They now follow it at once.
+- **Linux:** new Debian containers install from ready-made images, and an interrupted download continues where it stopped. Settings show the storage each container uses and can clear its caches. An encrypted keyring, security keys (FIDO) and an experimental macOS app runtime are available.
+
 ## 1.1.2
 
 - **Hidden screens are now called per-app screens.** Saying "hidden screen" to the agent still works.

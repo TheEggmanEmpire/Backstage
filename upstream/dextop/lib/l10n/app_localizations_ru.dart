@@ -2868,7 +2868,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get linuxSetupIntro =>
-      'Создайте рабочее пространство Linux под себя: выберите рабочий стол, язык, способ ввода и приложения.';
+      'Создайте рабочее пространство Linux под себя: выберите язык, способ ввода и приложения.';
 
   @override
   String get linuxSetupExisting =>
@@ -2899,8 +2899,7 @@ class AppLocalizationsRu extends AppLocalizations {
   String get linuxSetupDone => 'Рабочее пространство Linux готово';
 
   @override
-  String get linuxSetupDoneDetail =>
-      'Откройте рабочий стол на вкладке Linux или запускайте отдельные приложения Linux из Plasma. В Fcitx 5 способы ввода переключаются сочетанием Ctrl+Space.';
+  String get linuxSetupDoneDetail => 'Откройте приложения на вкладке Linux.';
 
   @override
   String get linuxSetupNext => 'Далее';
@@ -3023,10 +3022,6 @@ class AppLocalizationsRu extends AppLocalizations {
   @override
   String get linuxSetupSteamDetail =>
       'Steam от Valve (ARM64). Загружается у Valve при первом запуске; Proton и FEX Steam устанавливает сам.';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'Среда DroidDeck содержит собственный рабочий стол KDE Plasma (KWin, Xwayland), шрифты и методы ввода, поэтому шаги IceWM, языка и ввода пропускаются.';
 
   @override
   String get linuxSetupStorage =>
@@ -3194,7 +3189,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get linuxGpuTurnipSetup =>
-      'Включите 3D-графику в настройке контейнера (сборка займёт около 30 минут). До этого используется VirGL.';
+      'Восстановите контейнер, чтобы использовать его. До этого используется VirGL.';
 
   @override
   String get linuxSetupPhaseGpu => 'Сборка драйвера GPU (Turnip)';
@@ -3289,4 +3284,42 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get nativeShortcutStartDisplay => 'Запустить Dextop';
+
+  @override
+  String get androidDisplayTileLabel => 'Экран Dextop';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting =>
+      'Виртуальный указатель остановлен. Переподключение…';
+
+  @override
+  String get nativeVirtualPointerRecovered =>
+      'Виртуальный указатель переподключён';
+
+  @override
+  String get uiRunningVirtualPointerStopped =>
+      'Работает · Виртуальный указатель остановлен (переподключение)';
+
+  @override
+  String get uiGestureFingerCount => 'Число пальцев для жеста';
+
+  @override
+  String get uiGestureThreeFingers => 'Три пальца';
+
+  @override
+  String get uiGestureFourFingers => 'Четыре пальца';
+
+  @override
+  String get uiPenDirectInput => 'Прямой ввод пером';
+
+  @override
+  String get uiPenDirectInputHint =>
+      'S Pen или другой стилус работает там, где касается, в любом режиме; пальцы остаются тачпадом';
+
+  @override
+  String get uiFloatingMenuButton => 'Кнопка меню';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      'Касание экрана пальцем на несколько секунд показывает кнопку, открывающую меню. Её можно перетащить куда угодно; отпущенная у края, она прикрепляется к нему';
 }

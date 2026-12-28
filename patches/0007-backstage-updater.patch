@@ -5,16 +5,36 @@ Subject: [PATCH] backstage-updater
 
 Share Backstage's rate-limited native release check with Home and open the verified in-app installation flow.
 ---
- lib/home_screen.dart             | 80 ++++++--------------------------
- test/backstage_updater_test.dart | 18 +++++++
- 2 files changed, 32 insertions(+), 66 deletions(-)
+ lib/home_screen.dart             | 101 +++++--------------------------
+ lib/main.dart                    |   1 -
+ lib/settings_screen.dart         |   4 --
+ test/backstage_updater_test.dart |  18 ++++++
+ 4 files changed, 32 insertions(+), 92 deletions(-)
  create mode 100644 test/backstage_updater_test.dart
 
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index 4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0..5e2abca1ab62706e4289884b6b5a3d1e86807644 100644
+index 33c1557996ddd852d82b3233a49a89c7c1a56bbe..140cf31c50a66bbd2a8addab607697fb47807c99 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -627,50 +627,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -363,9 +363,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   String? latestReleaseUrl;
+   String? releaseCheckError;
+   DateTime? releaseCheckedAt;
+-
+-  /// GitHub builds only: also offer pre-releases (betas) as updates.
+-  var receivePreReleases = false;
+   bool get updateAvailable => latestReleaseVersion != null;
+   var secureSettingsGranted = false;
+   String? error;
+@@ -424,7 +421,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     if (mounted) {
+       setState(() {
+         secure = preferences.getBool('secure_display') ?? false;
+-        receivePreReleases = preferences.getBool(_preReleasesKey) ?? false;
+         final savedOrientation = preferences.getString('home_orientation_mode');
+         orientationMode = switch (savedOrientation) {
+           'automatic' => _HomeOrientationMode.automatic,
+@@ -662,66 +658,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          releaseCheckError = null;
        });
      }
@@ -22,13 +42,22 @@ index 4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0..5e2abca1ab62706e4289884b6b5a3d1e
      try {
 -      final status = await bridge.status();
 -      final current = '${status['appVersion'] ?? ''}'.trim();
--      if (current.isEmpty) throw const FormatException('Missing app version');
+-      if (current.isEmpty) {
+-        throw FormatException(currentUiText('uiMissingAppVersion'));
+-      }
+-      final preferences = await SharedPreferences.getInstance();
+-      final preReleases = preferences.getBool(_preReleasesKey) ?? false;
 -      client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+-      // releases/latest never returns pre-releases; the list does.
 -      final request = await client.getUrl(
 -        Uri.parse(
--          'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases/latest',
+-          preReleases
+-              ? 'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases?per_page=30'
+-              : 'https://api.github.com/repos/TheEggmanEmpire/Backstage/releases/latest',
 -        ),
--      );
++      final result = await BackstageShellBridge.invoke<Map>(
++        'checkUpdates', {'manual': manual},
+       );
 -      request.headers
 -        ..set(HttpHeaders.acceptHeader, 'application/vnd.github+json')
 -        ..set(HttpHeaders.userAgentHeader, 'Backstage/$current')
@@ -37,23 +66,30 @@ index 4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0..5e2abca1ab62706e4289884b6b5a3d1e
 -        const Duration(seconds: 8),
 -      );
 -      if (response.statusCode != HttpStatus.ok) {
--        throw HttpException('GitHub API returned ${response.statusCode}');
+-        throw HttpException(
+-          inlineFormat(currentUiText('uiGitHubAPIReturned0'), [
+-            response.statusCode,
+-          ]),
+-        );
 -      }
--      final payload = jsonDecode(await response.transform(utf8.decoder).join());
--      if (payload is! Map) {
--        throw const FormatException('Invalid GitHub response');
+-      final decoded = jsonDecode(await response.transform(utf8.decoder).join());
+-      final Map? payload = decoded is List
+-          ? _newestRelease(decoded)
+-          : decoded is Map
+-          ? decoded
+-          : null;
+-      if (payload == null) {
+-        throw FormatException(currentUiText('uiInvalidGitHubResponse'));
 -      }
 -      final latest = '${payload['tag_name'] ?? ''}'.replaceFirst(
 -        RegExp(r'^[vV]'),
 -        '',
-+      final result = await BackstageShellBridge.invoke<Map>(
-+        'checkUpdates', {'manual': manual},
-       );
+-      );
 -      if (latest.isEmpty) {
--        throw const FormatException('Missing release version');
+-        throw FormatException(currentUiText('uiMissingReleaseVersion'));
 -      }
 -      final url = '${payload['html_url'] ?? ''}';
--      final newer = _isNewerVersion(latest, current);
+-      final newer = isNewerRelease(latest, current);
 +      if (result == null) throw const FormatException('Updater unavailable');
 +      if (result['enabled'] != true) return;
 +      if (result['error'] != null) throw FormatException('${result['error']}');
@@ -76,7 +112,7 @@ index 4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0..5e2abca1ab62706e4289884b6b5a3d1e
          releaseCheckSucceeded = true;
        });
        if (manual && updateAvailable) await _showUpdateDialog();
-@@ -683,12 +655,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -734,12 +686,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          });
        }
      } finally {
@@ -90,47 +126,83 @@ index 4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0..5e2abca1ab62706e4289884b6b5a3d1e
    Future<void> _checkForUpdates({bool manual = false}) =>
        _checkLatestGitHubRelease(manual: manual);
  
-@@ -712,38 +683,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-             FilledButton(
-               onPressed: () {
-                 Navigator.pop(dialogContext);
--                bridge.openUrl(latestReleaseUrl!);
-+                BackstageShellBridge.invoke<bool>('openUpdates');
-               },
--              child: Text(l.openOnGitHub),
-+              child: const Text('Update'),
-             ),
-         ],
-       ),
+@@ -764,9 +715,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+               M3EButton.filled(
+                 onPressed: () {
+                   Navigator.pop(dialogContext);
+-                  bridge.openUrl(latestReleaseUrl!);
++                  BackstageShellBridge.invoke<bool>('openUpdates');
+                 },
+-                child: Text(l.openOnGitHub),
++                child: const Text('Update'),
+               ),
+           ],
+         ),
+@@ -774,30 +725,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      );
    }
  
--  bool _isNewerVersion(String candidate, String current) {
--    List<int> parts(String value) {
--      final normalized = value.split('-').first.split('+').first;
--      return normalized
--          .split('.')
--          .map(
--            (part) =>
--                int.tryParse(RegExp(r'\d+').stringMatch(part) ?? '0') ?? 0,
--          )
--          .toList();
--    }
+-  static const _preReleasesKey = 'update_receive_prereleases';
 -
--    final latestParts = parts(candidate);
--    final currentParts = parts(current);
--    final length = max(latestParts.length, currentParts.length);
--    for (var index = 0; index < length; index++) {
--      final latestPart = index < latestParts.length ? latestParts[index] : 0;
--      final currentPart = index < currentParts.length ? currentParts[index] : 0;
--      if (latestPart != currentPart) return latestPart > currentPart;
+-  /// The newest published release in a GitHub release list, pre-releases included.
+-  Map? _newestRelease(List releases) {
+-    Map? newest;
+-    for (final release in releases) {
+-      if (release is! Map || release['draft'] == true) continue;
+-      final tag = '${release['tag_name'] ?? ''}';
+-      if (tag.isEmpty) continue;
+-      if (newest == null || isNewerRelease(tag, '${newest['tag_name']}')) {
+-        newest = release;
+-      }
 -    }
--    return false;
+-    return newest;
+-  }
+-
+-  Future<void> _setReceivePreReleases(bool value) async {
+-    final preferences = await SharedPreferences.getInstance();
+-    await preferences.setBool(_preReleasesKey, value);
+-    if (!mounted) return;
+-    mutate(() => receivePreReleases = value);
+-    await _checkForUpdates();
 -  }
 -
    Future<void> _consumeTileAction() async {
      if (!mounted || !await bridge.consumeTileAction()) return;
      await loadHomeWorkspaces();
+diff --git a/lib/main.dart b/lib/main.dart
+index 0fffa2dab9ce3c734dce38d52e2275a86a7bafe0..1614dc6ff82c6eb68019418164636656cb2bdb9a 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -20,7 +20,6 @@ import 'package:free_dextop/linux/linux_expressive.dart';
+ import 'package:free_dextop/linux/macos_feature.dart';
+ import 'package:free_dextop/linux/landlock_feature.dart';
+ import 'package:free_dextop/penguin_icon.dart';
+-import 'package:free_dextop/release_version.dart';
+ import 'package:free_dextop/setup_page.dart';
+ import 'package:free_dextop/embedded_binder_setup.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
+index a93b190bf85093863f96543b2ebcb6deaa412634..85251828a3e7573411f9abdfabfab8aab2d5161a 100644
+--- a/lib/settings_screen.dart
++++ b/lib/settings_screen.dart
+@@ -112,8 +112,6 @@ extension _SettingsContent on _HomeScreenState {
+                           onShowUpdate: _showUpdateDialog,
+                           isRunning: active,
+                           onExperimentalFeaturesChanged: _loadHomeSelections,
+-                          receivePreReleases: receivePreReleases,
+-                          onReceivePreReleasesChanged: _setReceivePreReleases,
+                         ),
+                       ),
+                     ),
+@@ -486,8 +484,6 @@ extension _SettingsContent on _HomeScreenState {
+           onOpenDiagnosticLog: () =>
+               mutate(() => desktopSettingsSection = 'diagnostics'),
+           onExperimentalFeaturesChanged: _loadHomeSelections,
+-          receivePreReleases: receivePreReleases,
+-          onReceivePreReleasesChanged: _setReceivePreReleases,
+         ),
+         'samsung' => SamsungDesktopSettingsPage(
+           bridge: bridge,
 diff --git a/test/backstage_updater_test.dart b/test/backstage_updater_test.dart
 new file mode 100644
 index 0000000000000000000000000000000000000000..26d27af62bf2ee5153bcbef5db0d4ec647ca1a59

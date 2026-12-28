@@ -70,7 +70,7 @@ hot_spots() {  # old new
   mapfile -t ps < <(patches)
   for p in "${ps[@]}"; do
     name=$(basename "$p")
-    hits=$(comm -12 <(sed -n 's#^diff --git a/\(.*\) b/.*#\1#p' "$p" | sort -u) <(echo "$changed") | grep. || true)
+    hits=$(comm -12 <(sed -n 's#^diff --git a/\(.*\) b/.*#\1#p' "$p" | sort -u) <(echo "$changed") | grep . || true)
     [ -z "$hits" ] && echo "- \`$name\`: none" || echo "- \`$name\`: $(sed 's/.*/`&`/' <<<"$hits" | paste -sd' ' -)"
   done
 }

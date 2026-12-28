@@ -4,8 +4,22 @@ Date: Wed, 2 Dec 2026 13:50:00 +0000
 Subject: [PATCH] play-desktop-without-accessibility
 
 ---
+ .../moe/n4tsu/dextop/DeviceDiagnostics.kt     |  19 +-
+ .../kotlin/moe/n4tsu/dextop/MainActivity.kt   |  13 +-
+ .../kotlin/moe/n4tsu/dextop/MirrorService.kt  | 442 ++++++++++++++----
+ .../dextop/plasma/CompositedWindowShell.kt    |   4 +-
+ .../moe/n4tsu/dextop/plasma/PlasmaOverlays.kt |   8 +-
+ .../res/values/backstage_desktop_service.xml  |   8 +
+ lib/features_page.dart                        |   2 +
+ lib/home_screen.dart                          |   2 +-
+ lib/play_desktop_start.dart                   |  34 +-
+ lib/settings_screen.dart                      |  20 +-
+ test/play_desktop_start_test.dart             |  42 +-
+ 11 files changed, 425 insertions(+), 169 deletions(-)
+ create mode 100644 android/app/src/main/res/values/backstage_desktop_service.xml
+
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
-index 6bd63335d020e4ede881104c28082d1d23b5c770..bacd33f72f93b8cb610ea8fddc2eddcc625343a9 100644
+index a3c8bd81b2d17d73308b24bc27d1debde9f481b0..e1c78e852f1bb2c80c8c4b7b885615e80b236427 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
 @@ -54,19 +54,20 @@ internal class DeviceDiagnostics(private val context: Context) {
@@ -46,7 +60,7 @@ index 6bd63335d020e4ede881104c28082d1d23b5c770..bacd33f72f93b8cb610ea8fddc2eddcc
          val hasMouse = InputDevice.getDeviceIds().any { id ->
              InputDevice.getDevice(id)?.sources?.and(InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
          }
-@@ -126,7 +127,7 @@ internal class DeviceDiagnostics(private val context: Context) {
+@@ -129,7 +130,7 @@ internal class DeviceDiagnostics(private val context: Context) {
              "secureSettings" to secureSettings,
              "accessibility" to accessibilityCapable,
              "accessibilityEnabled" to accessibility,
@@ -55,7 +69,7 @@ index 6bd63335d020e4ede881104c28082d1d23b5c770..bacd33f72f93b8cb610ea8fddc2eddcc
              "mouse" to hasMouse,
              "keyboard" to hasKeyboard,
              "externalDisplayConnected" to externalDisplays.connected,
-@@ -148,7 +149,7 @@ internal class DeviceDiagnostics(private val context: Context) {
+@@ -151,7 +152,7 @@ internal class DeviceDiagnostics(private val context: Context) {
              "embeddedBinderConnected" to embeddedConnected,
              "embeddedBinderNotifications" to embeddedNotificationsGranted,
              "sdk" to Build.VERSION.SDK_INT
@@ -65,10 +79,10 @@ index 6bd63335d020e4ede881104c28082d1d23b5c770..bacd33f72f93b8cb610ea8fddc2eddcc
  
      fun metrics(inputMode: String, fps: Double): Map<String, Any> {
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd9c343d61 100644
+index 0b6066c50ba8c2faf56d8358a21b4c79e5972c7b..24b50f2533de6a59a9fa01415e65b8a72a57ef77 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -689,7 +689,10 @@ open class MainActivity : FlutterActivity() {
+@@ -757,7 +757,10 @@ open class MainActivity : FlutterActivity() {
                  }
                  "recovery" -> result.success(SessionJournal(this).snapshot())
                  "clearRecovery" -> discardRecovery(result)
@@ -80,7 +94,7 @@ index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd
                  "openWirelessDebugging" -> openWirelessDebuggingSettings(result)
                  "openWirelessDebuggingSettingsOnly" -> openSystemWirelessDebuggingSettings(result)
                  "requestEmbeddedNotificationPermission" -> requestEmbeddedNotificationPermission(result)
-@@ -810,7 +813,7 @@ open class MainActivity : FlutterActivity() {
+@@ -878,7 +881,7 @@ open class MainActivity : FlutterActivity() {
          val notificationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
              checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
          val accessibilityComponent = ComponentName(this, MirrorService::class.java)
@@ -89,7 +103,7 @@ index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd
              contentResolver,
              Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
          ).orEmpty().split(':').any { raw ->
-@@ -1145,10 +1148,6 @@ open class MainActivity : FlutterActivity() {
+@@ -1227,10 +1230,6 @@ open class MainActivity : FlutterActivity() {
                  PhoneRotationController.restoreRecorded(this, PrivilegedAccess(logTag), journal)
              }.onFailure { Log.e(logTag, "discard recovery rotation restoration failed", it) }
              journal.restoreSystemSettings()
@@ -100,7 +114,7 @@ index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd
              runCatching {
                  PrivilegedAccess(logTag).execute(
                      "cmd", "statusbar", "send-disable-flag", "none"
-@@ -1172,7 +1171,7 @@ open class MainActivity : FlutterActivity() {
+@@ -1254,7 +1253,7 @@ open class MainActivity : FlutterActivity() {
  
      private fun repairState(): Map<String, Any> {
          val component = ComponentName(this, MirrorService::class.java)
@@ -110,7 +124,7 @@ index 8fee883a7b301d8f7b6b1b9104b3af4a57548f75..e523e00cdc0b291f447732efb6d0aefd
              Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
          ).orEmpty().split(':').any {
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
-index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97a6961d5d 100644
+index fd01fd8afaa42bc5cde4789c00ab3653fbaee064..24e0629b17930650071edc1ec171679161640690 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
 @@ -3,6 +3,10 @@ package moe.n4tsu.dextop
@@ -132,7 +146,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
  import android.graphics.Canvas
  import android.graphics.Color
  import android.graphics.Matrix
-@@ -102,6 +107,8 @@ import com.google.android.gms.cast.framework.CastSession
+@@ -101,6 +106,8 @@ import com.google.android.gms.cast.framework.CastSession
  import com.google.android.gms.cast.framework.CastContext
  import com.google.android.gms.cast.framework.SessionManagerListener
  import java.util.concurrent.Executors
@@ -141,7 +155,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
  import java.util.concurrent.ConcurrentHashMap
  import java.util.concurrent.atomic.AtomicBoolean
  import java.util.concurrent.atomic.AtomicInteger
-@@ -301,21 +308,37 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -298,21 +305,37 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
      private fun backstageProbeMiniObstacles() {
          if (backstagePresentation != BackstagePresentation.MINI || instance !== this) return
@@ -188,7 +202,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          val screenHeight = runCatching { windowManager?.currentWindowMetrics?.bounds?.height() }.getOrNull()
              ?: resources.displayMetrics.heightPixels
          return BackstageMiniObstacles.from(boxes, screenHeight, Backstage.miniPanelTop)
-@@ -372,7 +395,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -369,7 +392,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
      /** onUnbind/onDestroy: no listener may outlive the service; the sink is closed once the service is gone. */
      private fun backstageReleaseServiceResources(destroyed: Boolean) {
@@ -197,7 +211,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          backstageKeyguardWatchGeneration += 1
          if (backstageDisplayListenerRegistered) {
              runCatching { getSystemService(DisplayManager::class.java).unregisterDisplayListener(backstageDisplayListener) }
-@@ -469,6 +492,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -466,6 +489,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun backstageOnDesktopAttached() {
@@ -205,7 +219,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          backstagePhoneScreenWasOn = backstagePhoneScreenOn()
          if (!backstageDisplayListenerRegistered) {
              runCatching {
-@@ -503,7 +527,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -500,7 +524,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
       */
      private fun backstageBeginBackgroundStart(): BackstagePresentation? {
          backstageBackgroundSession = false
@@ -215,7 +229,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          val target = Backstage.takePendingStartPresentation() ?: return null
          backstageBackgroundSession = true
          backstagePhoneFrontTask = null
-@@ -678,6 +703,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -675,6 +700,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      private fun backstageApplyPresentation(next: BackstagePresentation, reason: String): Boolean {
          val current = backstagePresentation
          if (next == current) return backstageSessionActive()
@@ -223,7 +237,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          backstagePresentationBlocker()?.let { blocker ->
              OperationLog.w(this, "Backstage", "presentation ${current.name} -> ${next.name} refused: $blocker reason=$reason", null)
              return false
-@@ -696,6 +722,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -693,6 +719,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              backstageRecover(current, next)
          }.getOrDefault(false)
          if (applied) {
@@ -231,7 +245,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              OperationLog.i(this, "Backstage", "presentation ${current.name} -> ${next.name} display=$targetDisplayId reason=$reason")
          }
          backstageNotifyListeners()
-@@ -775,7 +802,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -772,7 +799,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val home = backstageInitialTile()
          backstageMiniHome = home
          // The user may be typing (a background start): the tile never appears over the keyboard.
@@ -240,7 +254,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          val shown = backstageAvoidObstacles(home)
          val tile = shown ?: home
          val params = backstageMiniWindowParams(tile, hidden = shown == null)
-@@ -990,7 +1017,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -987,7 +1014,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      private fun backstageCursorWindowParams() = WindowManager.LayoutParams(
          -1,
          -1,
@@ -249,7 +263,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
              WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-@@ -1014,7 +1041,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -1011,7 +1038,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val params = backstageMiniParams ?: WindowManager.LayoutParams(
              tile.width,
              tile.height,
@@ -258,7 +272,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              // NOT_FOCUSABLE implies NOT_TOUCH_MODAL: touches outside the tile reach the phone.
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                  WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-@@ -1986,6 +2013,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -1983,6 +2010,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              pendingStartPresentation.also { pendingStartPresentation = null }
  
          /** The next session is requested for background work (MINI/HIDDEN): see BackstageDisplayFlags.ladder. */
@@ -268,7 +282,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          internal fun pendingStartIsBackground(): Boolean =
              pendingStartPresentation.let { it != null && it != BackstagePresentation.FULL }
  
-@@ -2017,6 +2047,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2014,6 +2044,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              fun onDisconnected(service: AccessibilityService)
          }
  
@@ -289,7 +303,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          @Volatile internal var accessibilityClient: AccessibilityClient? = null
              private set
  
-@@ -2112,7 +2156,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2109,7 +2153,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  }
                  if (!requested) latch.countDown()
              }
@@ -309,18 +323,18 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +        private const val DESKTOP_NOTIFICATION_ID = 4171
 +        private const val ACTION_STOP_DESKTOP = "moe.n4tsu.dextop.action.STOP_DESKTOP"
          private var instance: MirrorService? = null
-         private var pending: Config? = null
-         private var pendingAutoSurface: Surface? = null
-@@ -2275,7 +2325,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+         private var carCompanionInputActive = false
+ 
+@@ -2287,7 +2337,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  return
              }
              val running = instance
 -            if (running?.stopping == true) {
 +            if (running?.stopping == true || running?.playStopRequested == true) {
-                 completion(Result.failure(IllegalStateException("Dextop is still finishing its previous session")))
+                 completion(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopIsStillFinishingItsPreviousSession"))))
                  return
              }
-@@ -2311,6 +2361,29 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2323,6 +2373,29 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  }
                  return
              }
@@ -350,24 +364,24 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              val component = ComponentName(context, MirrorService::class.java).flattenToString()
              val current = Settings.Secure.getString(
                  context.contentResolver,
-@@ -2360,24 +2433,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2372,24 +2445,6 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  }
                  return
              }
 -            if (!enabled) {
 -                completion(Result.failure(IllegalStateException(
--                    "Enable Dextop in Android Accessibility settings before starting"
+-                    moe.n4tsu.dextop.localText("uiEnableDextopInAndroidAccessibilitySettingsBeforeStarting")
 -                )))
 -                return
 -            }
 -            val connected = instance
 -            if (connected == null) {
 -                completion(Result.failure(IllegalStateException(
--                    "Dextop Accessibility is enabled but not connected. Open Accessibility settings and reconnect Dextop"
+-                    moe.n4tsu.dextop.localText("uiDextopAccessibilityIsEnabledButNotConnectedOpenAccessibilitySettingsAndReconnectDextop")
 -                )))
 -                return
 -            }
--            pendingStartResult?.invoke(Result.failure(IllegalStateException("A Dextop start is already in progress")))
+-            pendingStartResult?.invoke(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"))))
 -            pendingStartResult = completion
 -            pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
 -            pendingAutoSurface = autoSurface?.takeIf { autoOnly }
@@ -375,16 +389,16 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          }
  
          private fun completeStart(value: Result<Map<String, Any>>) {
-@@ -2550,7 +2605,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2565,7 +2620,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          fun showLaptopDemo(context: Context) {
              pendingDemo = true
              pendingLaptopDemo = true
--            instance?.showDemoWindow()
+-            instance?.showDemoWindow() ?: enableForDemo(context)
 +            showPendingDemo(context)
          }
  
          fun setPendingLaptopPreviewTheme(themeId: String?) {
-@@ -2579,6 +2634,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2595,6 +2650,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          fun setOverlayHiddenForSettings(hidden: Boolean) {
              instance?.root?.post {
                  instance?.root?.visibility = if (hidden) View.GONE else View.VISIBLE
@@ -392,7 +406,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              }
          }
  
-@@ -2769,7 +2825,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -2812,7 +2868,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          fun measuredFps(): Double = instance?.performanceHud?.fps() ?: 0.0
  
          fun stopActive() {
@@ -406,7 +420,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          }
  
          /** Called by the physical cover-display button activity. */
-@@ -2979,7 +3040,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -3022,7 +3083,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  "home" -> GLOBAL_ACTION_HOME
                  else -> return false
              }
@@ -416,17 +430,33 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          }
  
          fun cardexWorkspaces(): String = instance?.workspaceJson()?.toString() ?: "[]"
-@@ -3002,7 +3064,32 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -3045,7 +3107,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
          fun showOverlayDemo(context: Context) {
              pendingDemo = true
--            instance?.showDemoWindow()
+-            instance?.showDemoWindow() ?: enableForDemo(context)
 +            showPendingDemo(context)
-+        }
-+
-+            private fun showPendingDemo(context: Context) {
+         }
+ 
+         /**
+@@ -3064,8 +3126,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+                 Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+             ).orEmpty().split(':').filter { it.isNotBlank() }.toMutableSet()
+             runCatching {
+-                enabledForDemo = true
++                // Only a service this call turns on is turned off again after the demo: the agent uses it too.
+                 if (services.add(component)) {
++                    enabledForDemo = true
+                     Settings.Secure.putString(
+                         context.contentResolver,
+                         Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+@@ -3080,6 +3143,31 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             }.onFailure { Log.w("DextopMirror", "enabling accessibility for the demo failed", it) }
+         }
+ 
++        private fun showPendingDemo(context: Context) {
 +            if (!playDistribution) {
-+                instance?.showDemoWindow()
++                instance?.showDemoWindow() ?: enableForDemo(context)
 +                return
 +            }
 +            if (!Settings.canDrawOverlays(context)) {
@@ -447,10 +477,12 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +                pendingLaptopDemo = false
 +                Log.w("BackstageDesktop", "desktop preview could not start", it)
 +            }
-         }
- 
++        }
++
          fun hideOverlayDemo() {
-@@ -4087,7 +4174,88 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             instance?.hideDemoWindow()
+             releaseDemoService()
+@@ -4196,7 +4284,88 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
      }
  
@@ -539,7 +571,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          if (serviceDestroyed) {
              Log.w(logTag, "Ignoring accessibility connection delivered after service destruction")
              return
-@@ -4113,8 +4281,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4222,8 +4391,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          runCatching { physicalInputRouter.restore() }
          experimentalMultiTouch = true
          instance = this
@@ -557,7 +589,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          inputManager = getSystemService(InputManager::class.java).also {
              it.registerInputDeviceListener(inputDeviceListener, null)
          }
-@@ -4142,10 +4317,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4251,10 +4427,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              )
              screenReceiverRegistered = true
          }
@@ -573,7 +605,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              // Restore only settings owned by an interrupted Dextop transaction.
              // Never delete an arbitrary overlay configured by the user or another app.
              if (sessionJournal.snapshot()["transactionOpen"] == true) {
-@@ -4159,7 +4336,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4268,7 +4446,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -582,7 +614,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          if (!active || targetDisplayId < 0 || event == null) return
          if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
              event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
-@@ -4683,24 +4860,21 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4795,24 +4973,21 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
      }
  
@@ -617,7 +649,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          var selected: Rect? = null
          for (candidate in candidates) {
              val current = selected
-@@ -4717,6 +4891,67 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4829,6 +5004,67 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
      }
  
@@ -685,7 +717,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
      override fun onInterrupt() = Unit
  
      override fun onConfigurationChanged(newConfig: Configuration) {
-@@ -4741,7 +4976,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4853,7 +5089,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }, 120L)
      }
  
@@ -696,7 +728,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          if (backstageDetached()) return false
          if (active && moe.n4tsu.dextop.plasma.PlasmaVolumeKeys.handle(this, event)) {
              if (event.action == KeyEvent.ACTION_DOWN) plasmaShell?.onVolumeChanged()
-@@ -4751,6 +4988,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4873,6 +5111,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      override fun onMotionEvent(event: MotionEvent) {
@@ -707,7 +739,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          // Events emitted by our uinput device already travel through
          // InputReader/InputDispatcher (and therefore display topology). Do
          // not feed them back through Dextop's target-display injector or they
-@@ -4799,6 +5040,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -4921,6 +5163,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      override fun onDestroy() {
@@ -721,19 +753,19 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +            getSystemService(DisplayManager::class.java).unregisterDisplayListener(displayListener)
 +        }
          serviceDestroyed = true
+         clearPrivilegedInputRecovery()
          backstageReleaseServiceResources(destroyed = true)
-         stopPlasmaShell(restoreWindows = false)
-@@ -5125,7 +5375,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -5251,7 +5502,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              .getString("flutter.android_auto_shell", "dextop") == "dextop"
          if (!active || (autoOnlySession && !carShell) || targetDisplayId < 0) return false
          val selection = moe.n4tsu.dextop.plasma.WindowManagerSelection.current(this)
 -        val wantPlasma = carShell || selection != moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM
 +        val wantPlasma = (!playDistribution || Settings.canDrawOverlays(this)) &&
 +            (carShell || selection != moe.n4tsu.dextop.plasma.WindowManagerSelection.SYSTEM)
-         val wantBook = !carShell && selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_BOOK
-         val wantV2 = carShell || wantBook || selection == moe.n4tsu.dextop.plasma.WindowManagerSelection.DEXTOP_PLASMA_V2
+         val wantBook = !carShell
+         val wantV2 = true
          val existing = plasmaShell
-@@ -5151,7 +5402,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -5279,7 +5531,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                      fullscreenAppDisplays = true,
                      passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
                      maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
@@ -741,8 +773,8 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                      privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
                  )
-             } else if (wantBook) {
-@@ -5160,7 +5411,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             } else {
+@@ -5288,7 +5540,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                      fullscreenAppDisplays = desktopEnvironment.fullscreenApplicationDisplays,
                      passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
                      maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
@@ -750,17 +782,8 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                      privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
                  )
-             } else if (wantV2) {
-@@ -5169,7 +5420,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
-                     fullscreenAppDisplays = carShell || desktopEnvironment.fullscreenApplicationDisplays,
-                     passiveShellFocus = desktopEnvironment.passivePlasmaShellFocus,
-                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
--                    applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
-+                    applicationOverlay = !playDistribution && desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
-                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
-                 )
-             } else {
-@@ -5214,7 +5465,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             }).also {
+@@ -5331,7 +5583,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
                  .getString("flutter.android_auto_shell", "dextop") == "dextop"
          } else moe.n4tsu.dextop.plasma.WindowManagerSelection.isPlasma(this)
@@ -768,8 +791,8 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 +        return if (plasmaSelected && (!playDistribution || Settings.canDrawOverlays(this))) {
              applyWindowManagerSelection(reason)
          } else {
-             launchHome()
-@@ -5313,7 +5564,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             launchHome().also {
+@@ -5514,7 +5766,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val params = WindowManager.LayoutParams(
              -1,
              -1,
@@ -778,7 +801,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-@@ -5381,7 +5632,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -5591,7 +5843,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val cursorParams = WindowManager.LayoutParams(
              -1,
              -1,
@@ -787,7 +810,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-@@ -9065,6 +9316,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9248,6 +9500,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      }
  
      private fun focusedLaptopEditor(): AccessibilityNodeInfo? {
@@ -795,7 +818,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          val preferred = windows.asSequence()
              .filter { targetDisplayId < 0 || it.displayId == targetDisplayId }
              .mapNotNull { it.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
-@@ -9590,7 +9842,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9773,7 +10026,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
  
      private fun showDemoWindow() {
          if (active) return
@@ -804,7 +827,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          pendingDemo = false
          demoMode = true
          val bounds = windowManager?.currentWindowMetrics?.bounds
-@@ -9688,7 +9940,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9871,7 +10124,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val params = WindowManager.LayoutParams(
              -1,
              -1,
@@ -813,7 +836,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-@@ -9711,11 +9963,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9894,11 +10147,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
      }
  
@@ -827,7 +850,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
      }
  
      private fun demoExplanation(message: String) {
-@@ -9791,6 +10044,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -9974,6 +10228,16 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  toggleWorkspacePanel()
              })
          addCustomControls(panel, overlayButtonOrder())
@@ -844,7 +867,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          panel.addView(
              actionButton(
                  if (overlayLayoutEditing) R.drawable.ic_chevron else R.drawable.ic_edit,
-@@ -10000,7 +10263,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -10183,7 +10447,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              apps.put(packageName)
              bounds.put(packageName, JSONArray(listOf(rect.left, rect.top, rect.right, rect.bottom)))
          }
@@ -853,7 +876,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              windows.orEmpty().forEach { window ->
                  if (Build.VERSION.SDK_INT >= 30 && window.displayId != targetDisplayId) return@forEach
                  val packageName = window.root?.packageName?.toString() ?: return@forEach
-@@ -10458,7 +10721,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -10641,7 +10905,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              val detach = Runnable {
                  pauseDisableSelfRunnable = null
                  if (pausedForAndroid && !active && !stopping) {
@@ -862,7 +885,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
                  } else {
                      Log.i(
                          logTag,
-@@ -11548,6 +11811,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11731,6 +11995,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          }
          routePhysicalMouseToDextop = mouse ?: routePhysicalMouseToDextop
          routePhysicalKeyboardToDextop = keyboard ?: routePhysicalKeyboardToDextop
@@ -870,7 +893,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          getSharedPreferences(PREFS, MODE_PRIVATE).edit()
              .putBoolean(KEY_ROUTE_MOUSE, routePhysicalMouseToDextop)
              .putBoolean(KEY_ROUTE_KEYBOARD, routePhysicalKeyboardToDextop)
-@@ -11648,7 +11912,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -11870,7 +12135,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              }
              val params = WindowManager.LayoutParams(
                  -1, -1,
@@ -879,7 +902,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
                  WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                      WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
                      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
-@@ -12738,7 +13002,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13291,7 +13556,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          val params = WindowManager.LayoutParams(
              WindowManager.LayoutParams.MATCH_PARENT,
              WindowManager.LayoutParams.MATCH_PARENT,
@@ -888,7 +911,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                      WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-@@ -13114,6 +13378,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13674,6 +13939,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          suspendedConfig = Config(targetWidth, targetHeight, density, secureDisplay, showSystemDecorations)
          suspendedKeyboardDeckStyle = keyboardDeckStyle.takeIf { laptopModeActive }
          suspendedForLockScreen = true
@@ -896,7 +919,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          stopHostDisplayMonitor()
          setPhoneNavigationDisabled(false)
          releasePhoneRotation()
-@@ -13260,6 +13525,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13821,6 +14087,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  animate().alpha(1f).setDuration(240).start()
              }
              panel.visibility = View.VISIBLE
@@ -904,7 +927,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
              updateVirtualCursorVisibility()
              refreshPrivilegedInputConfig("menu_opened")
              panel.alpha = 0f
-@@ -13304,6 +13570,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -13865,6 +14132,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                  setOverlayFocusable(false)
                  panel.visibility = View.GONE
                  menuScrim?.visibility = View.GONE
@@ -912,7 +935,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
                  // Keep direct routing enabled after the closing animation. The
                  // transparent overlay hierarchy must never regain input while
                  // it is hidden.
-@@ -15620,6 +15887,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -16232,6 +16500,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      private fun stop() {
          if (stopping) return
          stopping = true
@@ -923,9 +946,9 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
          backstageResetPresentation("stop")
          if (coverDisplayController.state().backButtonsActive) {
              coverDisplayController.stopBackButtonMode { }
-@@ -15780,31 +16051,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+@@ -16395,31 +16667,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          AutoSplitPlacement.clear()
-         completeStart(Result.failure(IllegalStateException("Dextop was stopped before startup completed")))
+         completeStart(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopWasStoppedBeforeStartupCompleted"))))
          Log.i(logTag, "stopped; cleanup ready for a new session")
 -    }
 -
@@ -946,7 +969,7 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
 -                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
 -                    remaining.joinToString(":")
 -                )
--            ) { "Unable to detach the Dextop accessibility service" }
+-            ) { moe.n4tsu.dextop.localText("uiUnableToDetachTheDextopAccessibilityService") }
 -            if (remaining.isEmpty()) {
 -                Settings.Secure.putInt(contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
 -            }
@@ -957,10 +980,10 @@ index ba549a55fb8280c538c422f65066ea3a7d2c890e..9284b5baec6dbd8ea3be515e22913d97
  
      private fun removeWindow() {
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
-index 6b41f58dfea41f383b283be296d77ceacc9705e4..8085582cafff0e8498d00cbb5a7313a1d006ac6c 100644
+index 6194a9d1dbfbcc0314c6e0cc7ce35b49d7f45520..202b9f91e6619014852a8e93f2fd943a0f913878 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/plasma/CompositedWindowShell.kt
-@@ -109,9 +109,9 @@ internal abstract class CompositedWindowShell(
+@@ -123,9 +123,9 @@ internal abstract class CompositedWindowShell(
          if (applicationOverlay) {
              android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
          } else {
@@ -1008,10 +1031,10 @@ index 0000000000000000000000000000000000000000..66f8d49c41e90d11237086f213fdfe7e
 +    <string name="backstage_overlay_permission" translatable="false">Allow Backstage to display over other apps for this desktop view.</string>
 +</resources>
 diff --git a/lib/features_page.dart b/lib/features_page.dart
-index 9aec841c9faed2e247191aab23db6a2ae4a08cb2..c46829ff451c9a743aa9f244d46a8e636b78c449 100644
+index 85dae7eb0fa7420ca1600f9fb2c958830c969a3a..d1df857642f321d648c867a752d451ed58b5c5f0 100644
 --- a/lib/features_page.dart
 +++ b/lib/features_page.dart
-@@ -1248,6 +1248,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
+@@ -1425,6 +1425,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
            'secureSettings': currentLocalizations().uiSecureSettingsPermission,
            'accessibility': currentLocalizations().uiAccessibilityServices,
            'overlayWritable': currentLocalizations().uiAccessibilityOverlay,
@@ -1019,7 +1042,7 @@ index 9aec841c9faed2e247191aab23db6a2ae4a08cb2..c46829ff451c9a743aa9f244d46a8e63
            'mouse': currentLocalizations().uiPhysicalMouse,
            'keyboard': currentLocalizations().uiPhysicalKeyboard,
            'secondaryIme': currentLocalizations().uiSecondaryIme,
-@@ -1270,6 +1271,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
+@@ -1447,6 +1448,7 @@ class _DextopFeaturesPageState extends State<DextopFeaturesPage> {
    static final _availabilityDiagnostics = {
      'accessibility',
      'overlayWritable',
@@ -1028,10 +1051,10 @@ index 9aec841c9faed2e247191aab23db6a2ae4a08cb2..c46829ff451c9a743aa9f244d46a8e63
      'virtualDisplay',
      'embeddedBinderIncluded',
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index b75585c10bae18239411f4b9e076ac977e44208e..979a5cb8f062451aa1db184c2fb5a0f4b41cc88a 100644
+index c2ce4218548095ac9d6f20c7a4dc692111fa9920..fbbce658bdcc9dfbeb59de63a61e2f23894c0228 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -1216,7 +1216,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -1253,7 +1253,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
        PlayDesktopStart.run(context, () async {
          await startPhoneDisplay();
          if (mounted) unawaited(refresh());
@@ -1103,36 +1126,36 @@ index f7085d8a754e30f9b0b6a3def742afeeb101b4fd..c33dbd521a2d66781bdc471e55f75c89
        default:
          throw PlatformException(
 diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
-index 28bc1b3f4b3e87abefa3fb879886f44c02a81744..83cfa31af45573ddaff6a8e9897dc5e51253b452 100644
+index 60632c4f344e37a7a0a1f3f0c53c93c42f61344e..41fc9c1699032d78e9eb7d3d899a6c4b4b205f6a 100644
 --- a/lib/settings_screen.dart
 +++ b/lib/settings_screen.dart
-@@ -831,12 +831,20 @@ extension _SettingsContent on _HomeScreenState {
-         Divider(height: 1),
-         _KeepAwakeTile(),
-         Divider(height: 1),
--        actionTile(
--          Icons.accessibility_new_rounded,
--          l.accessibilitySettings,
--          l.accessibilityDescription,
--          bridge.openAccessibility,
--        ),
-+        if (PlayDesktopStart.enabled)
-+          actionTile(
-+            Icons.devices_outlined,
-+            'Backstage companion',
-+            'Set up desktop input and window support',
-+            () => BackstageShellBridge.openAgent(settings: true),
-+          )
-+        else
-+          actionTile(
-+            Icons.accessibility_new_rounded,
-+            l.accessibilitySettings,
-+            l.accessibilityDescription,
-+            bridge.openAccessibility,
-+          ),
-       ]),
-     ],
-   );
+@@ -849,12 +849,20 @@ extension _SettingsContent on _HomeScreenState {
+             headline: l.desktopMode,
+             supportingText: desktopMode,
+           ),
+-          actionTile(
+-            M3EIcons.accessibility_new_rounded,
+-            l.accessibilitySettings,
+-            l.accessibilityDescription,
+-            bridge.openAccessibility,
+-          ),
++          if (PlayDesktopStart.enabled)
++            actionTile(
++              M3EIcons.devices_outlined,
++              'Backstage companion',
++              'Set up desktop input and window support',
++              () => BackstageShellBridge.openAgent(settings: true),
++            )
++          else
++            actionTile(
++              M3EIcons.accessibility_new_rounded,
++              l.accessibilitySettings,
++              l.accessibilityDescription,
++              bridge.openAccessibility,
++            ),
+         ],
+       ),
+       const SizedBox(height: 12),
 diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
 index 5bd410e89fbb398d6f0c35f816d4f112f00b9616..4a89b54590ca605440e8832ffcf687c6ad13de65 100644
 --- a/test/play_desktop_start_test.dart

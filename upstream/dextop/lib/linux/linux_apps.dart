@@ -9,6 +9,7 @@ import 'package:material_3_expressive/material_3_expressive.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'linux_app_mode.dart';
+import 'linux_backups.dart';
 import 'linux_expressive.dart';
 import 'linux_installations.dart';
 import 'linux_installation_icon.dart';
@@ -74,6 +75,7 @@ class LinuxAppList extends ChangeNotifier {
   List<LinuxAppEntry> apps = const [];
   Set<String> shortcuts = const {};
   bool loading = false;
+  bool operationsEnabled = true;
   String? error;
 
   /// Open windows by application key ("container:desktopId").
@@ -82,6 +84,9 @@ class LinuxAppList extends ChangeNotifier {
   List<String> _containers = const [];
   bool _pollingInstallations = false;
   bool _disposed = false;
+  int _modeGeneration = 0;
+  int _loadGeneration = 0;
+  bool _pollingSessions = false;
   final _tileKeys = <String, String>{};
 
   List<AppInstallation> get installations => [
@@ -131,8 +136,14 @@ class LinuxAppList extends ChangeNotifier {
   }
 
   Future<void> refreshInstallations() async {
-    if (!trackInstallations || _pollingInstallations || _disposed) return;
+    if (!operationsEnabled ||
+        !trackInstallations ||
+        _pollingInstallations ||
+        _disposed) {
+      return;
+    }
     _pollingInstallations = true;
+    final generation = _modeGeneration;
     try {
       for (final container in List<String>.of(_containers)) {
         final raw =
@@ -141,7 +152,7 @@ class LinuxAppList extends ChangeNotifier {
               'peek': true,
             }) ??
             const [];
-        if (_disposed) return;
+        if (_disposed || generation != _modeGeneration) return;
         final jobs = raw.cast<Map<Object?, Object?>>();
         final active = <String>{
           for (final job in jobs)
@@ -153,14 +164,14 @@ class LinuxAppList extends ChangeNotifier {
             .forContainer(container)
             .any((item) => !active.contains(item.package))) {
           await loadAll(List<String>.of(_containers));
-          if (_disposed) return;
+          if (_disposed || generation != _modeGeneration) return;
         }
         LinuxInstallations.instance.snapshot(container, jobs);
       }
     } on PlatformException {
       // Retain visible jobs during a transient service disconnect.
     } finally {
-      _pollingInstallations = false;
+      if (generation == _modeGeneration) _pollingInstallations = false;
     }
   }
 
@@ -171,18 +182,25 @@ class LinuxAppList extends ChangeNotifier {
   void track() {
     if (_sessionPoll != null) return;
     LinuxInstallations.instance.addListener(_installationsChanged);
-    _sessionPoll ??= Timer.periodic(const Duration(seconds: 2), (_) {
-      refreshSessions();
+    var sessionTick = 0;
+    _sessionPoll ??= Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (++sessionTick % 4 == 0) refreshSessions();
       refreshInstallations();
     });
     refreshSessions();
   }
 
   Future<void> refreshSessions() async {
+    if (!operationsEnabled || _disposed || _pollingSessions) return;
+    _pollingSessions = true;
+    final generation = _modeGeneration;
     try {
       final list =
-          await _channel.invokeListMethod<Object?>('sessions') ?? const [];
-      if (_disposed) return;
+          await _channel
+              .invokeListMethod<Object?>('sessions')
+              .timeout(const Duration(seconds: 20)) ??
+          const [];
+      if (_disposed || generation != _modeGeneration) return;
       final next = <String, List<LinuxAppSession>>{};
       for (final session in list.cast<Map<Object?, Object?>>().map(
         LinuxAppSession.new,
@@ -195,8 +213,10 @@ class LinuxAppList extends ChangeNotifier {
           next.entries.any((e) => sessions[e.key]?.length != e.value.length);
       sessions = next;
       if (changed) notifyListeners();
-    } on PlatformException {
-      // Plasma windows are not listed; nothing to show.
+    } on Exception {
+      // Keep the last snapshot while disconnected.
+    } finally {
+      if (generation == _modeGeneration) _pollingSessions = false;
     }
   }
 
@@ -210,7 +230,33 @@ class LinuxAppList extends ChangeNotifier {
 
   Future<void> load(String container) => loadAll([container]);
 
+  void showCached(List<LinuxAppEntry> entries) {
+    resetForExecutionMode();
+    operationsEnabled = false;
+    apps = entries;
+    notifyListeners();
+  }
+
+  /// Retire all snapshots and pending replies from the previous execution mode.
+  void resetForExecutionMode() {
+    if (_disposed) return;
+    _modeGeneration++;
+    _loadGeneration++;
+    _containers = const [];
+    apps = const [];
+    sessions = const {};
+    shortcuts = const {};
+    _tileKeys.clear();
+    loading = false;
+    error = null;
+    _pollingSessions = false;
+    _pollingInstallations = false;
+    notifyListeners();
+  }
+
   Future<void> loadAll(List<String> containers) async {
+    if (!operationsEnabled || _disposed) return;
+    final generation = ++_loadGeneration;
     _containers = List.of(containers);
     loading = true;
     notifyListeners();
@@ -218,33 +264,45 @@ class LinuxAppList extends ChangeNotifier {
     try {
       for (final container in containers) {
         final list =
-            await _channel.invokeListMethod<Object?>('apps', {
-              'id': container,
-            }) ??
+            await _channel
+                .invokeListMethod<Object?>('apps', {'id': container})
+                .timeout(const Duration(seconds: 30)) ??
             const [];
+        if (_disposed || generation != _loadGeneration) return;
         next.addAll(
           list.cast<Map<Object?, Object?>>().map(
             (json) => LinuxAppEntry(json, container),
           ),
         );
       }
+      final nextShortcuts = containers.isEmpty
+          ? <String>{}
+          : ((await _channel
+                        .invokeListMethod<Object?>('shortcuts')
+                        .timeout(const Duration(seconds: 10))) ??
+                    const [])
+                .cast<String>()
+                .toSet();
+      if (_disposed || generation != _loadGeneration) return;
       next.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
       apps = next;
+      shortcuts = nextShortcuts;
       for (final entry in apps) {
         installationOf(entry);
       }
-      shortcuts =
-          ((await _channel.invokeListMethod<Object?>('shortcuts')) ?? const [])
-              .cast<String>()
-              .toSet();
       error = null;
-    } on PlatformException catch (e) {
-      error = e.message;
+    } on Exception catch (e) {
+      if (_disposed || generation != _loadGeneration) return;
+      error = e is PlatformException ? e.message : e.toString();
+    } finally {
+      if (!_disposed && generation == _loadGeneration) {
+        loading = false;
+        notifyListeners();
+      }
     }
-    if (_disposed) return;
-    loading = false;
-    notifyListeners();
-    if (!_pollingInstallations) await refreshInstallations();
+    if (!_disposed && generation == _loadGeneration && !_pollingInstallations) {
+      await refreshInstallations();
+    }
   }
 
   /// Opens [entry] in a new session: in the Plasma desktop when it runs, otherwise as an
@@ -278,31 +336,19 @@ class LinuxAppList extends ChangeNotifier {
 
   /// Removes the package that installed [entry]; false when none was found or apt failed.
   static Future<bool> uninstall(LinuxAppEntry entry) async {
-    final package = await _channel.invokeMethod<String>('appPackage', {
-      'id': entry.container,
-      'desktop': entry.desktopId,
-    });
-    if (package == null || package.isEmpty) return false;
-    final started = await _channel.invokeMethod<bool>('storeRun', {
-      'id': entry.container,
-      'action': 'remove',
-      'packages': [package],
-    });
-    if (started != true) return false;
-    while (true) {
-      await Future<void>.delayed(const Duration(seconds: 2));
-      final jobs =
-          await _channel.invokeListMethod<Object?>('storeJobs', {
+    // An AppImage Dextop unpacked has no package: its files and entry are removed.
+    if (entry.desktopId.startsWith('dextop-appimage-')) {
+      return await _channel.invokeMethod<bool>('removeAppImage', {
             'id': entry.container,
-          }) ??
-          const [];
-      for (final job in jobs.cast<Map<Object?, Object?>>()) {
-        final packages = ((job['packages'] as List?) ?? const [])
-            .cast<String>();
-        if (!packages.contains(package) || job['state'] == 'running') continue;
-        return job['state'] == 'done';
-      }
+            'desktopId': entry.desktopId,
+          }) ==
+          true;
     }
+    return await _channel.invokeMethod<bool>('uninstallApp', {
+          'id': entry.container,
+          'desktop': entry.desktopId,
+        }) ==
+        true;
   }
 
   /// Makes and installs the small launcher APK that puts [entry] on the home screen.
@@ -311,7 +357,7 @@ class LinuxAppList extends ChangeNotifier {
     String container,
     LinuxAppEntry entry,
   ) async {
-    String t(String ja, String en) => linuxText(context, ja, en);
+    String t(String key) => linuxText(context, key);
     try {
       final silent = await _silentInstall(context);
       if (silent == null || !context.mounted) return;
@@ -326,19 +372,10 @@ class LinuxAppList extends ChangeNotifier {
       M3ESnackbar.show(
         context,
         message: status == 'permission'
-            ? t(
-                '「不明なアプリのインストール」を許可してから、もう一度追加してください',
-                'Allow installing unknown apps, then add it again',
-              )
+            ? t('uiAllowInstallingUnknownAppsThenAddItAgain')
             : status == 'installed'
-            ? inlineFormat(
-                t('{0} をホーム画面に追加しました', 'Added {0} to the home screen'),
-                [entry.name],
-              )
-            : inlineFormat(
-                t('{0} をホーム画面に追加しています', 'Adding {0} to the home screen'),
-                [entry.name],
-              ),
+            ? inlineFormat(t('uiAdded0ToTheHomeScreen'), [entry.name])
+            : inlineFormat(t('uiAdding0ToTheHomeScreen'), [entry.name]),
       );
     } on PlatformException catch (e) {
       if (context.mounted) {
@@ -359,29 +396,26 @@ class LinuxAppList extends ChangeNotifier {
     if (info['pinned'] == true || !available || mode == 'manual') return false;
     if (mode == 'auto') return true;
     if (!context.mounted) return null;
-    String t(String ja, String en) => linuxText(context, ja, en);
+    String t(String key) => linuxText(context, key);
     final auto = await M3EDialog.show<bool>(
       context,
       dialog: Builder(
         builder: (dialog) => M3EDialog(
           icon: const Icon(M3EIcons.install_mobile_rounded),
-          title: t('ランチャーを自動でインストールしますか？', 'Install launchers automatically?'),
+          title: t('uiInstallLaunchersAutomatically'),
           content: Text(
             t(
-              'Shizuku・Stellar・内蔵バインダで、ホーム画面のランチャーを確認なしでインストールします。'
-                  '「手動」を選ぶと、Android のインストール画面で毎回確認します。あとで Linux の設定から変更できます。',
-              'Dextop installs the small home-screen APK without confirmation through Shizuku, Stellar or its built-in access. '
-                  'With "Manually", Android asks each time. You can change this later in the Linux settings.',
+              'uiDextopInstallsTheSmallHomeScreenAPKWithoutConfirmationThroughShizukuStellarOrItsBuiltInAccessWithMan',
             ),
           ),
           actions: [
             M3EButton.text(
               onPressed: () => Navigator.pop(dialog, false),
-              child: Text(t('手動', 'Manually')),
+              child: Text(t('uiManually')),
             ),
             M3EButton.filled(
               onPressed: () => Navigator.pop(dialog, true),
-              child: Text(t('自動でインストール', 'Install automatically')),
+              child: Text(t('uiInstallAutomatically')),
             ),
           ],
         ),
@@ -527,7 +561,7 @@ class _AppCellState extends State<_AppCell>
   );
   bool pressed = false;
 
-  String t(String ja, String en) => linuxText(context, ja, en);
+  String t(String key) => linuxText(context, key);
 
   @override
   void initState() {
@@ -663,10 +697,10 @@ class _AppCellState extends State<_AppCell>
                 if (installation != null)
                   Text(
                     installation.queued
-                        ? t('待機中', 'Queued')
+                        ? t('uiQueued')
                         : installation.percent < 0
-                        ? t('インストール中', 'Installing')
-                        : '${installation.percent.clamp(0, 100)}%',
+                        ? t('uiInstalling')
+                        : installation.percentLabel,
                     maxLines: 1,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
@@ -697,7 +731,7 @@ class _AppCellState extends State<_AppCell>
       await M3EBottomSheet.show<void>(
         context,
         builder: (sheet) => Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -705,8 +739,8 @@ class _AppCellState extends State<_AppCell>
               const SizedBox(height: 12),
               Text(
                 installation.queued
-                    ? t('インストール待機中', 'Waiting to install')
-                    : t('インストール中', 'Installing'),
+                    ? t('uiWaitingToInstall')
+                    : t('uiInstalling'),
               ),
               if (installation.queued) ...[
                 const SizedBox(height: 16),
@@ -720,7 +754,7 @@ class _AppCellState extends State<_AppCell>
                         });
                     await widget.list.refreshInstallations();
                   },
-                  child: Text(t('キューから削除', 'Remove from queue')),
+                  child: Text(t('uiRemoveFromQueue')),
                 ),
               ],
             ],
@@ -753,10 +787,7 @@ class _AppCellState extends State<_AppCell>
                         ),
                         if (count > 0)
                           Text(
-                            inlineFormat(
-                              t('{0} 個のセッションが開いています', '{0} sessions open'),
-                              [count],
-                            ),
+                            inlineFormat(t('ui0SessionsOpen'), [count]),
                             style: Theme.of(sheet).textTheme.bodySmall,
                           ),
                       ],
@@ -766,46 +797,39 @@ class _AppCellState extends State<_AppCell>
               ),
             ),
             LinuxMenuRow(
-              title: t('開く', 'Open'),
+              title: t('uiOpen'),
               icon: M3EIcons.play_arrow_rounded,
               onTap: () => Navigator.pop(sheet, 'open'),
             ),
             if (count > 0)
               LinuxMenuRow(
-                title: t('新しいセッションで開く', 'Open in a new session'),
+                title: t('uiOpenInANewSession'),
                 icon: M3EIcons.add_to_queue_rounded,
                 onTap: () => Navigator.pop(sheet, 'new'),
               ),
             LinuxMenuRow(
-              title: pinned
-                  ? t('ホーム画面から削除', 'Remove from Home')
-                  : t('ホーム画面に追加', 'Add to Home'),
-              subtitle: pinned
-                  ? null
-                  : t('Androidのアプリとして表示します', 'Shows it like an Android app'),
+              title: pinned ? t('uiRemoveFromHome') : t('uiAddToHome'),
+              subtitle: pinned ? null : t('uiShowsItLikeAnAndroidApp'),
               icon: pinned
                   ? M3EIcons.delete_outline_rounded
                   : M3EIcons.add_to_home_screen_rounded,
               onTap: () => Navigator.pop(sheet, 'home'),
             ),
             LinuxMenuRow(
-              title: t('動作方式', 'How it runs'),
-              subtitle: t(
-                '表示方式・描画方式・OpenGL のバージョン',
-                'Display system, renderer and OpenGL version',
-              ),
+              title: t('uiHowItRuns'),
+              subtitle: t('uiDisplaySystemRendererAndOpenGLVersion'),
               icon: M3EIcons.tune_rounded,
               onTap: () => Navigator.pop(sheet, 'mode'),
             ),
             if (count > 0)
               LinuxMenuRow(
-                title: t('アプリを閉じる', 'Close app'),
-                subtitle: t('開いているウィンドウをすべて閉じます', 'Closes all of its windows'),
+                title: t('uiCloseApp'),
+                subtitle: t('uiClosesAllOfItsWindows'),
                 icon: M3EIcons.close_rounded,
                 onTap: () => Navigator.pop(sheet, 'close'),
               ),
             LinuxMenuRow(
-              title: t('アンインストール', 'Uninstall'),
+              title: t('uiUninstall'),
               icon: M3EIcons.delete_forever_rounded,
               onTap: () => Navigator.pop(sheet, 'uninstall'),
             ),
@@ -850,50 +874,46 @@ class _AppCellState extends State<_AppCell>
       context,
       dialog: Builder(
         builder: (dialog) => M3EDialog(
-          title: inlineFormat(t('{0} をアンインストールしますか？', 'Uninstall {0}?'), [
-            entry.name,
-          ]),
+          title: inlineFormat(t('uiUninstall0'), [entry.name]),
           icon: const Icon(M3EIcons.delete_forever_rounded),
-          content: Text(
-            t(
-              'このアプリのパッケージをコンテナから削除します。',
-              'Removes the app\'s package from the container.',
-            ),
-          ),
+          content: Text(t('uiRemovesTheAppSPackageFromTheContainer')),
           actions: [
             M3EButton.text(
               onPressed: () => Navigator.pop(dialog, false),
-              child: Text(t('キャンセル', 'Cancel')),
+              child: Text(t('uiCancel')),
             ),
             M3EButton.filled(
               onPressed: () => Navigator.pop(dialog, true),
-              child: Text(t('アンインストール', 'Uninstall')),
+              child: Text(t('uiUninstall')),
             ),
           ],
         ),
       ),
     );
     if (ok != true || !context.mounted) return;
-    M3ESnackbar.show(
-      context,
-      message: inlineFormat(t('{0} をアンインストールしています', 'Uninstalling {0}'), [
+    try {
+      final done = await LinuxBackupsUi.duringOperation<bool>(
+        context,
+        t('uiUninstallingTheApp'),
         entry.name,
-      ]),
-    );
-    final done = await LinuxAppList.uninstall(entry);
-    if (!context.mounted) return;
-    M3ESnackbar.show(
-      context,
-      message: done
-          ? inlineFormat(t('{0} をアンインストールしました', '{0} uninstalled'), [
-              entry.name,
-            ])
-          : inlineFormat(
-              t('{0} をアンインストールできませんでした', 'Could not uninstall {0}'),
-              [entry.name],
-            ),
-    );
-    if (done) await widget.onReload();
+        () => LinuxAppList.uninstall(entry),
+      );
+      if (!context.mounted) return;
+      if (!done) {
+        throw StateError(t('uiCouldNotUninstallTheApp'));
+      }
+      await widget.onReload();
+      if (context.mounted) {
+        M3ESnackbar.show(
+          context,
+          message: inlineFormat(t('ui0Uninstalled'), [entry.name]),
+        );
+      }
+    } catch (error) {
+      if (context.mounted) {
+        M3ESnackbar.show(context, message: LinuxBackupsUi.message(error));
+      }
+    }
   }
 }
 
@@ -903,7 +923,7 @@ Future<void> showLinuxSessionPicker(
   LinuxAppEntry entry,
   List<LinuxAppSession> sessions,
 ) {
-  String t(String ja, String en) => linuxText(context, ja, en);
+  String t(String key) => linuxText(context, key);
   return M3EBottomSheet.show<void>(
     context,
     builder: (sheet) {
@@ -920,7 +940,7 @@ Future<void> showLinuxSessionPicker(
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    t('どのウィンドウを開きますか？', 'Which window?'),
+                    t('uiWhichWindow'),
                     style: theme.textTheme.titleLarge,
                   ),
                 ),
@@ -1010,7 +1030,7 @@ Future<void> showLinuxSessionPicker(
                   Navigator.pop(sheet);
                   LinuxAppList.launch(entry.container, entry);
                 },
-                label: Text(t('新しいセッションで開く', 'Open in a new session')),
+                label: Text(t('uiOpenInANewSession')),
               ),
             ),
           ],

@@ -1,6 +1,7 @@
 import 'l10n/inline_text.dart';
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -9,12 +10,18 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'l10n/app_localizations.dart';
 import 'linux/linux_expressive.dart';
+import 'linux/linux_scale_setting.dart';
 import 'linux/linux_widgets.dart';
 import 'linux/linux_store_sources.dart';
 import 'linux/linux_advanced_settings.dart';
+import 'linux/linux_privilege_warning.dart';
 import 'linux/linux_compat.dart';
 import 'linux/linux_resources.dart';
 import 'linux/linux_first_run.dart';
+import 'linux/linux_macos.dart';
+import 'linux/macos_feature.dart';
+import 'linux/linux_integrations.dart';
+import 'linux/linux_desktop_session.dart';
 
 /// Linux settings, stored by the shell-side Linux service: the defaults
 /// (default container and graphics) or, with [containerId], one container's
@@ -39,6 +46,8 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
 
   /// How home-screen launchers are installed ('ask', 'auto' or 'manual').
   String launcherMode = 'ask';
+  /// Container the services page works on; null follows the first one.
+  String? _serviceContainer;
   bool silentAvailable = false;
 
   /// Google Play build: launchers are home-screen shortcuts, with nothing to install.
@@ -48,7 +57,9 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
   bool privilegedLaunchers = false;
 
   /// Whether Android and Linux share the clipboard.
-  bool clipboardSync = true;
+  bool clipboardSync = false;
+  bool keyboardButtonVisible = true;
+  bool macosCompatibilityEnabled = false;
 
   /// Light or dark Linux and Windows apps: 'auto' (as Android), 'light' or 'dark'.
   String colorTheme = 'auto';
@@ -59,7 +70,10 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
   String? _page;
 
   /// 'privileged' or 'android', for the General category's summary.
-  String executionMode = 'privileged';
+  String executionMode = 'android';
+
+  /// False in the Google Play build, whose only execution mode needs no advanced settings.
+  bool privilegedModeOffered = false;
 
   @override
   void initState() {
@@ -82,14 +96,21 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           ? null
           : await _channel.invokeMapMethod<Object?, Object?>('launcherInstall');
       final clipboard = _forContainer
-          ? true
-          : await _channel.invokeMethod<bool>('clipboardSync') ?? true;
+          ? false
+          : await _channel.invokeMethod<bool>('clipboardSync') ?? false;
       final mode = await _channel.invokeMethod<String>('executionMode');
+      final offered = await linuxPrivilegedModeOffered();
+      final keyboardButton =
+          await _channel.invokeMethod<bool>('keyboardButtonVisible') ?? true;
       final appTheme = _forContainer
           ? 'auto'
           : await _channel.invokeMethod<String>('linuxTheme') ?? 'auto';
+      final preferences = await SharedPreferences.getInstance();
+      final macosEnabled =
+          preferences.getBool(macosCompatibilityPreferenceKey) ?? false;
       if (mounted) {
         setState(() {
+          macosCompatibilityEnabled = macosEnabled;
           settings = result;
           containers = list;
           launcherMode = launcher?['mode'] as String? ?? 'ask';
@@ -97,8 +118,10 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           pinnedLaunchers = launcher?['pinned'] == true;
           privilegedLaunchers = launcher?['privilegedOnly'] == true;
           clipboardSync = clipboard;
+          keyboardButtonVisible = keyboardButton;
           colorTheme = appTheme;
-          executionMode = mode ?? 'privileged';
+          executionMode = mode ?? 'android';
+          privilegedModeOffered = offered;
         });
       }
     } on PlatformException catch (exception) {
@@ -129,6 +152,189 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
     } finally {
       if (mounted) setState(() => saving = false);
     }
+  }
+
+  Future<void> _setKeyboardButtonVisible(bool visible) async {
+    setState(() => saving = true);
+    try {
+      final value = await _channel.invokeMethod<bool>(
+        'setKeyboardButtonVisible',
+        {'visible': visible},
+      );
+      if (mounted) {
+        setState(() {
+          keyboardButtonVisible = value ?? visible;
+          error = null;
+        });
+      }
+    } on PlatformException catch (exception) {
+      if (mounted) setState(() => error = exception.message);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _editDns() async {
+    var input = (settings?['dnsServers'] as List? ?? const []).join('\n');
+    String? validation;
+    final result = await showDialog<List<String>>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(linuxText(context, 'uiLinuxDNS')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                linuxText(
+                  context,
+                  'uiEnterUpToThreeIPAddressesOnePerLineLeaveEmptyToUseAndroidDNS',
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                initialValue: input,
+                onChanged: (value) => input = value,
+                minLines: 3,
+                maxLines: 4,
+                keyboardType: TextInputType.multiline,
+                decoration: InputDecoration(
+                  hintText: localText(context, 'ui11112606470047001111'),
+                  errorText: validation,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(linuxText(context, 'uiCancel')),
+            ),
+            TextButton(
+              onPressed: () {
+                final servers = input
+                    .split(RegExp(r'[\s,]+'))
+                    .where((v) => v.isNotEmpty)
+                    .toSet()
+                    .toList();
+                if (servers.length > 3 ||
+                    servers.any((v) => InternetAddress.tryParse(v) == null)) {
+                  setDialogState(
+                    () => validation = linuxText(
+                      context,
+                      'uiEnterUpToThreeValidIPAddresses',
+                    ),
+                  );
+                  return;
+                }
+                Navigator.pop(dialog, servers);
+              },
+              child: Text(linuxText(context, 'uiSave')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result != null && mounted) await _save({'dnsServers': result});
+  }
+
+  Timer? _probePoll;
+
+  /// Runs the device's GPU test, then follows it until it has a result.
+  Future<void> _testGpu() async {
+    await _save({'gpuProbe': true});
+    _probePoll?.cancel();
+    _probePoll = Timer.periodic(const Duration(seconds: 2), (timer) async {
+      try {
+        final result = await _channel.invokeMapMethod<Object?, Object?>(
+          'settings',
+        );
+        if (!mounted) return timer.cancel();
+        setState(() => settings = result);
+        if (result?['gpuProbeRunning'] != true) timer.cancel();
+      } on PlatformException catch (_) {
+        timer.cancel();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _probePoll?.cancel();
+    super.dispose();
+  }
+
+  /// The device test's last result, for Settings > Graphics.
+  Widget _gpuProbeGroup(String Function(String) t) {
+    final running = settings?['gpuProbeRunning'] == true;
+    final chosen = settings?['gpuChosen'] == true;
+    final probe = (settings?['gpuProbe'] as Map?)?.cast<Object?, Object?>();
+    final state = probe?['state'] as String?;
+    String fps(Object? value) =>
+        value is num ? value.toStringAsFixed(value < 10 ? 1 : 0) : '-';
+    final measured = probe?['gpuFps'] != null || probe?['cpuFps'] != null
+        ? inlineFormat(t('uiGPU0FpsCPU1Fps'), [
+            fps(probe?['gpuFps']),
+            fps(probe?['cpuFps']),
+          ])
+        : null;
+    final summary = running
+        ? t('uiTestingAbout30Seconds')
+        : switch (state) {
+            'passed' => t(
+              'uiTheGPUDrewReliablyTheGPUIsRecommendedTheTestSceneIsLightHeavy3DWorkGainsMuchMoreThanThis',
+            ),
+            'slow' => t(
+              'uiTheGPUWasStableButClearlySlowerThanTheProcessorSoftwareRenderingIsRecommended',
+            ),
+            'failed' => t(
+              'uiTheGPUDidNotDrawCorrectlySoftwareRenderingIsRecommended',
+            ),
+            'unavailable' => t('uiTheTestCouldNotRun'),
+            _ => t(
+              'uiNotTestedYetTheSameDrawingRunsOnTheGPUAndTheProcessorTheGPUIsRecommendedWhenItIsStableAndNotSlower',
+            ),
+          };
+    final details = [
+      summary,
+      if (!running && measured != null) measured,
+      if (!running && (probe?['renderer'] as String? ?? '').isNotEmpty)
+        probe!['renderer'] as String,
+      if (!running && (probe?['error'] as String? ?? '').isNotEmpty)
+        probe!['error'] as String,
+      if (!running && !chosen && state != null)
+        t('uiUsingTheRecommendedSetting'),
+    ].join('\n');
+    return LinuxGroup(
+      children: [
+        M3EListItem(
+          supportingMaxLines: null,
+          headline: t('uiTestThisDevice'),
+          supportingText: details,
+          leading: running
+              ? const SizedBox(
+                  width: 24,
+                  height: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2.5),
+                )
+              : const Icon(M3EIcons.speed_rounded),
+          trailing: running
+              ? null
+              : TextButton(
+                  onPressed: saving ? null : _testGpu,
+                  child: Text(state == null ? t('uiTest') : t('uiTestAgain')),
+                ),
+        ),
+        if (chosen && state != null && !running)
+          M3EListItem(
+            supportingMaxLines: null,
+            headline: t('uiUseTheRecommendedSetting'),
+            supportingText: t('uiLetsTheTestResultChooseTheRenderer'),
+            leading: const Icon(M3EIcons.auto_awesome_rounded),
+            onTap: saving ? null : () => _save({'gpuRecommended': true}),
+          ),
+      ],
+    );
   }
 
   Future<void> _setLauncherMode(String mode) async {
@@ -182,45 +388,45 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
       if (value != current && !saving) _save({key: value});
     }
 
-    String t(String ja, String en) => linuxText(context, ja, en);
+    String t(String key) => linuxText(context, key);
     final modeName = executionMode == 'android'
-        ? t('Android（試験的）', 'Android (experimental)')
-        : t('完全特権', 'Full privilege');
+        ? t('uiAndroidExperimental')
+        : t('uiFullPrivilege');
     final gpuName = switch (globalGpu) {
       'virgl' => l.linuxGpuHardware,
       'software' => l.linuxGpuSoftware,
       _ => l.linuxGpuTurnip,
     };
     final themeName = switch (colorTheme) {
-      'light' => t('ライト', 'Light'),
-      'dark' => t('ダーク', 'Dark'),
-      _ => t('自動', 'Automatic'),
+      'light' => t('uiLight'),
+      'dark' => t('uiDark'),
+      _ => t('uiAutomatic'),
     };
 
     List<Widget> general() => [
-      LinuxGroup(
-        children: [
-          M3EListItem(
-            supportingMaxLines: null,
-            headline: linuxText(context, '高度な設定', 'Advanced settings'),
-            supportingText: linuxText(
-              context,
-              'Linux の実行方式と特権アクセス',
-              'Linux execution mode and privileged access',
+      if (privilegedModeOffered)
+        LinuxGroup(
+          children: [
+            M3EListItem(
+              supportingMaxLines: null,
+              headline: linuxText(context, 'uiAdvancedSettings'),
+              supportingText: linuxText(
+                context,
+                'uiLinuxExecutionModeAndPrivilegedAccess',
+              ),
+              leading: const Icon(Icons.admin_panel_settings_rounded),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () async {
+                await Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const LinuxAdvancedSettingsPage(),
+                  ),
+                );
+                if (mounted) _load();
+              },
             ),
-            leading: const Icon(Icons.admin_panel_settings_rounded),
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: () async {
-              await Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const LinuxAdvancedSettingsPage(),
-                ),
-              );
-              if (mounted) _load();
-            },
-          ),
-        ],
-      ),
+          ],
+        ),
       LinuxSection(l.linuxDefaultSection),
       LinuxGroup(
         children: [
@@ -245,8 +451,68 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
             ),
         ],
       ),
+      LinuxSection(linuxText(context, 'uiFileCompatibility')),
+      LinuxGroup(
+        children: [
+          LinuxToggle(
+            value: settings?['hardLinks'] == true,
+            onChanged: saving
+                ? null
+                : (value) => _save({'hardLinks': value}),
+            icon: M3EIcons.link_rounded,
+            title: linuxText(context, 'uiAllowHardLinks'),
+            subtitle: linuxText(context, 'uiAllowHardLinksDescription'),
+          ),
+        ],
+      ),
+    ];
+    List<Widget> network() => [
+      LinuxSection(t('uiLinuxNetworkSettings')),
+      LinuxGroup(
+        children: [
+          M3EListItem(
+            headline: t('uiDNSServers'),
+            supportingText:
+                (settings?['dnsServers'] as List? ?? const []).isEmpty
+                ? t('uiAutomaticAndroidDNS')
+                : (settings!['dnsServers'] as List).join('\n'),
+            supportingMaxLines: null,
+            leading: const Icon(M3EIcons.dns_rounded),
+            onTap: saving ? null : _editDns,
+          ),
+        ],
+      ),
+      Padding(
+        padding: const EdgeInsets.all(8),
+        child: Text(
+          t(
+            'uiAppliesToNameResolutionInsideLinuxAndroidNetworkSettingsStayUnchangedAppsUsingTheirOwnDNSMayBypassTh',
+          ),
+        ),
+      ),
     ];
     List<Widget> display() => [
+      if (!_forContainer) ...[
+        LinuxSection(t('uiKeyboardButton')),
+        LinuxGroup(
+          children: [
+            LinuxToggle(
+              value: keyboardButtonVisible,
+              onChanged: saving ? null : _setKeyboardButtonVisible,
+              icon: M3EIcons.keyboard_rounded,
+              title: t('uiShowPencilButton'),
+              subtitle: t('uiTapToShowTheKeyboardDragToMoveThePositionIsSaved'),
+            ),
+          ],
+        ),
+        LinuxSection(t('uiDisplayScale')),
+        LinuxScaleSetting(
+          value: (settings?['uiScale'] as num?)?.toInt() ?? 100,
+          t: t,
+          enabled: !saving,
+          onChanged: (value) => _save({'uiScale': value}),
+        ),
+      ],
       LinuxSection(
         _forContainer ? l.linuxGpuSection : l.linuxGpuDefaultSection,
       ),
@@ -269,10 +535,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
             icon: M3EIcons.bolt_rounded,
             title: l.linuxGpuTurnip,
             subtitle: !turnipSupported
-                ? t(
-                    'Adreno 6xx〜8xx 専用です。この GPU では使えません',
-                    'For Adreno 6xx–8xx only; not for this GPU',
-                  )
+                ? t('uiForAdreno6xx8xxOnlyNotForThisGPU')
                 : turnipReady
                 ? l.linuxGpuTurnipDescription
                 : '${l.linuxGpuTurnipDescription}\n${l.linuxGpuTurnipSetup}',
@@ -298,6 +561,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           ),
         ],
       ),
+      if (!_forContainer) ...[const SizedBox(height: 12), _gpuProbeGroup(t)],
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
         child: Text(
@@ -310,13 +574,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           style: theme.textTheme.bodySmall,
         ),
       ),
-      LinuxSection(
-        linuxText(
-          context,
-          'Linux・Windows アプリのテーマ',
-          'Theme of Linux and Windows apps',
-        ),
-      ),
+      LinuxSection(linuxText(context, 'uiThemeOfLinuxAndWindowsApps')),
       LinuxGroup(
         children: [
           LinuxChoice<String>(
@@ -324,26 +582,22 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
             groupValue: colorTheme,
             onChanged: _setTheme,
             icon: M3EIcons.brightness_auto_rounded,
-            title: linuxText(context, '自動', 'Automatic'),
-            subtitle: linuxText(
-              context,
-              'Android のダーク・ライト設定に合わせます',
-              "Follows Android's dark or light setting",
-            ),
+            title: linuxText(context, 'uiAutomatic'),
+            subtitle: linuxText(context, 'uiFollowsAndroidSDarkOrLightSetting'),
           ),
           LinuxChoice<String>(
             value: 'light',
             groupValue: colorTheme,
             onChanged: _setTheme,
             icon: M3EIcons.light_mode_rounded,
-            title: linuxText(context, 'ライト', 'Light'),
+            title: linuxText(context, 'uiLight'),
           ),
           LinuxChoice<String>(
             value: 'dark',
             groupValue: colorTheme,
             onChanged: _setTheme,
             icon: M3EIcons.dark_mode_rounded,
-            title: linuxText(context, 'ダーク', 'Dark'),
+            title: linuxText(context, 'uiDark'),
           ),
         ],
       ),
@@ -352,44 +606,40 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
         child: Text(
           linuxText(
             context,
-            '次に起動したアプリから反映されます。開いているアプリは起動し直すと切り替わります。',
-            'Applies to apps started from now on; open apps switch when started again.',
+            'uiAppliesToAppsStartedFromNowOnOpenAppsSwitchWhenStartedAgain',
           ),
           style: theme.textTheme.bodySmall,
         ),
       ),
     ];
     List<Widget> integration() => [
-      LinuxSection(linuxText(context, 'Android との連携', 'Android integration')),
+      LinuxSection(linuxText(context, 'uiAndroidIntegration')),
       LinuxGroup(
         children: [
           LinuxToggle(
             value: clipboardSync,
             onChanged: _setClipboardSync,
             icon: M3EIcons.content_paste_rounded,
-            title: linuxText(context, 'クリップボードを共有', 'Share the clipboard'),
+            title: linuxText(context, 'uiShareTheClipboard'),
             subtitle: linuxText(
               context,
-              'Linux アプリでコピーした文字を Android に、Android でコピーした文字を Linux アプリに渡します',
-              'Text copied in Linux apps goes to Android, and text copied in Android goes to Linux apps',
+              'uiTextCopiedInLinuxAppsGoesToAndroidAndTextCopiedInAndroidGoesToLinuxApps',
             ),
           ),
         ],
       ),
-      LinuxSection(linuxText(context, 'ホーム画面のランチャー', 'Home-screen launchers')),
+      LinuxSection(linuxText(context, 'uiHomeScreenLaunchers')),
       if (privilegedLaunchers)
         LinuxGroup(
           children: [
             M3EListItem(
               headline: linuxText(
                 context,
-                '特権アクセスで自動インストール',
-                'Installed through privileged access',
+                'uiInstalledThroughPrivilegedAccess',
               ),
               supportingText: linuxText(
                 context,
-                'Shizuku・Stellar・内蔵バインダで、ランチャーを確認なしでインストール・削除します。',
-                'Launchers are installed and removed without confirmation through Shizuku, Stellar or the built-in binder.',
+                'uiLaunchersAreInstalledAndRemovedWithoutConfirmationThroughShizukuStellarOrTheBuiltInBinder',
               ),
               supportingMaxLines: null,
               leading: const Icon(M3EIcons.bolt_rounded),
@@ -400,15 +650,10 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
         LinuxGroup(
           children: [
             M3EListItem(
-              headline: linuxText(
-                context,
-                'ショートカットとして追加',
-                'Added as shortcuts',
-              ),
+              headline: linuxText(context, 'uiAddedAsShortcuts'),
               supportingText: linuxText(
                 context,
-                'Linux アプリはホーム画面のショートカットとして追加されます。追加するときはホームアプリが確認します。削除はホーム画面からショートカットを外してください。',
-                'Linux apps are added as home-screen shortcuts; the home app confirms each one. Remove them from the home screen.',
+                'uiLinuxAppsAreAddedAsHomeScreenShortcutsTheHomeAppConfirmsEachOneRemoveThemFromTheHomeScreen',
               ),
               supportingMaxLines: null,
               leading: const Icon(M3EIcons.add_to_home_screen_rounded),
@@ -419,15 +664,10 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
         LinuxGroup(
           children: [
             M3EListItem(
-              headline: linuxText(
-                context,
-                'Android のインストール画面で追加',
-                "Added through Android's installer",
-              ),
+              headline: linuxText(context, 'uiAddedThroughAndroidSInstaller'),
               supportingText: linuxText(
                 context,
-                'ランチャーを追加・削除するたびに、Android のインストール確認画面が表示されます。',
-                'Android asks to confirm each launcher you add or remove.',
+                'uiAndroidAsksToConfirmEachLauncherYouAddOrRemove',
               ),
               supportingMaxLines: null,
               leading: const Icon(M3EIcons.install_mobile_rounded),
@@ -437,40 +677,95 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
       else
         LinuxGroup(
           children: [
-            LinuxChoice<String>(
-              value: 'ask',
-              groupValue: launcherMode,
-              onChanged: _setLauncherMode,
-              icon: M3EIcons.help_outline_rounded,
-              title: linuxText(context, '初回に確認する', 'Ask the first time'),
-            ),
+            // Only the starting state: once another way is chosen it cannot be chosen again.
+            if (launcherMode == 'ask')
+              LinuxChoice<String>(
+                value: 'ask',
+                groupValue: launcherMode,
+                onChanged: _setLauncherMode,
+                icon: M3EIcons.help_outline_rounded,
+                title: linuxText(context, 'uiAskTheFirstTime'),
+              ),
             LinuxChoice<String>(
               value: 'auto',
               groupValue: launcherMode,
+              // Silent installs need privileged access that is set up and running.
+              enabled: silentAvailable || launcherMode == 'auto',
               onChanged: _setLauncherMode,
               icon: M3EIcons.bolt_rounded,
-              title: linuxText(context, '自動でインストール', 'Install automatically'),
-              subtitle: linuxText(
-                context,
-                'Shizuku・Stellar・内蔵バインダで、確認なしでインストールします',
-                'Installs without confirmation through Shizuku, Stellar or the built-in binder',
-              ),
+              title: linuxText(context, 'uiInstallAutomatically'),
+              subtitle: silentAvailable
+                  ? linuxText(
+                      context,
+                      'uiInstallsWithoutConfirmationThroughShizukuStellarOrTheBuiltInBinder',
+                    )
+                  : linuxText(
+                      context,
+                      'uiAvailableOncePrivilegedAccessThroughShizukuStellarOrTheBuiltInBinderIsSetUp',
+                    ),
             ),
             LinuxChoice<String>(
               value: 'manual',
               groupValue: launcherMode,
               onChanged: _setLauncherMode,
               icon: M3EIcons.install_mobile_rounded,
-              title: linuxText(context, '手動でインストール', 'Install manually'),
+              title: linuxText(context, 'uiInstallManually'),
               subtitle: linuxText(
                 context,
-                'Android のインストール確認画面を毎回表示します',
-                'Android asks to confirm each installation',
+                'uiAndroidAsksToConfirmEachInstallation',
               ),
             ),
           ],
         ),
     ];
+    List<Widget> services() {
+      final ids = [for (final c in containers) c['id'] as String];
+      final selected = ids.contains(_serviceContainer)
+          ? _serviceContainer
+          : ids.firstOrNull;
+      return [
+        if (selected != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8, bottom: 12),
+            child: M3EDropdownMenu<String>(
+              singleSelect: true,
+              showChipAnimation: false,
+              items: [
+                for (final container in containers)
+                  M3EDropdownItem(
+                    value: container['id'] as String,
+                    label: container['name'] as String? ??
+                        container['id'] as String,
+                    selected: container['id'] == selected,
+                  ),
+              ],
+              fieldStyle: M3EDropdownFieldStyle(
+                hintText: t('uiContainer'),
+                prefixIcon: const Icon(M3EIcons.folder_rounded),
+              ),
+              onSelectionChanged: (items) {
+                if (items.isEmpty || items.first.value == selected) return;
+                setState(() => _serviceContainer = items.first.value);
+              },
+            ),
+          ),
+        LinuxIntegrationsPanel(
+          // A new container starts every panel over with its own state.
+          key: ValueKey(selected),
+          containers: containers,
+          containerId: selected,
+          features: const {
+            'devices',
+            'ssh',
+            'vnc',
+            'calendar',
+            'services',
+            'printing',
+          },
+        ),
+      ];
+    }
+
     List<Widget> store() => [
       LinuxStoreSourcesPanel(
         containers: containers,
@@ -498,13 +793,21 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
                 groupValue: wm,
                 onChanged: (v) => choose('wm', v, wm),
                 icon: M3EIcons.web_asset_rounded,
-                title: 'Dextop',
+                title: t('uiDextopProduct'),
                 subtitle: l.linuxWmDextopDescription,
               ),
             ],
           );
         },
       ),
+      if (_forContainer)
+        LinuxDesktopSessionSettings(
+          key: ValueKey(widget.containerId),
+          containerId: widget.containerId!,
+          settings: _containerSettings,
+          enabled: !saving,
+          onSave: _save,
+        ),
       LinuxSection(
         _forContainer ? l.linuxGpuSection : l.linuxGpuDefaultSection,
       ),
@@ -527,10 +830,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
             icon: M3EIcons.bolt_rounded,
             title: l.linuxGpuTurnip,
             subtitle: !turnipSupported
-                ? t(
-                    'Adreno 6xx〜8xx 専用です。この GPU では使えません',
-                    'For Adreno 6xx–8xx only; not for this GPU',
-                  )
+                ? t('uiForAdreno6xx8xxOnlyNotForThisGPU')
                 : turnipReady
                 ? l.linuxGpuTurnipDescription
                 : '${l.linuxGpuTurnipDescription}\n${l.linuxGpuTurnipSetup}',
@@ -556,6 +856,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           ),
         ],
       ),
+      if (!_forContainer) ...[const SizedBox(height: 12), _gpuProbeGroup(t)],
       Padding(
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 0),
         child: Text(
@@ -568,6 +869,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           style: theme.textTheme.bodySmall,
         ),
       ),
+      LinuxCompatPanel(containerId: widget.containerId),
     ];
 
     Widget category(String id, IconData icon, String title, String summary) =>
@@ -576,7 +878,6 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           headline: title,
           supportingText: summary,
           leading: Icon(icon),
-          trailing: const Icon(M3EIcons.chevron_right_rounded),
           onTap: () => setState(() => _page = id),
         );
 
@@ -587,57 +888,61 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
           category(
             'general',
             M3EIcons.tune_rounded,
-            t('一般', 'General'),
-            '$modeName · ${t('既定の Linux 環境', 'Default environment')}',
+            t('uiGeneral'),
+            '$modeName · ${t('uiDefaultEnvironment')}',
           ),
           category(
             'display',
             M3EIcons.palette_rounded,
-            t('表示とグラフィックス', 'Display and graphics'),
+            t('uiDisplayAndGraphics'),
             '$gpuName · $themeName',
+          ),
+          category(
+            'network',
+            M3EIcons.dns_rounded,
+            t('uiNetwork'),
+            t('uiLinuxDNS'),
           ),
           category(
             'integration',
             M3EIcons.phone_android_rounded,
-            t('Android との連携', 'Android integration'),
-            t('クリップボード・ホーム画面のランチャー', 'Clipboard and home-screen launchers'),
+            t('uiAndroidIntegrationCategory'),
+            t('uiClipboardAndShortcuts'),
           ),
           category(
-            'compat',
-            M3EIcons.verified_user_rounded,
-            t('互換性と権限', 'Compatibility and permissions'),
-            t(
-              'プロセス数の制限・ストレージ・カメラとマイク・USB 機器',
-              'Process limit, storage, camera and microphone, USB devices',
-            ),
+            'services',
+            M3EIcons.settings_applications_rounded,
+            t('uiSystemAndSharedServices'),
+            t('uiDevicesSSHVNCCalendarsServicesAndPrinting'),
           ),
           category(
             'resources',
             M3EIcons.monitor_heart_rounded,
-            t('リソース', 'Resources'),
-            t(
-              'プロセス・CPU・GPU・ストレージ・ハードウェア・コンテナとドライバの情報',
-              'Processes, CPU, GPU, storage, hardware, containers and drivers',
-            ),
+            t('uiResources'),
+            t('uiProcessesAndPerformance'),
           ),
           category(
             'store',
             M3EIcons.storefront_rounded,
             'Store',
-            t('配布元と準備', 'Sources and their setup'),
+            t('uiSourcesAndTheirSetup'),
           ),
+          if (macosCompatibilityEnabled)
+            category(
+              'macos',
+              M3EIcons.computer_rounded,
+              t('uiMacOSCompatibility4f7a9442'),
+              t('uiCompatibilityRuntimeAndLocalAppRegistration'),
+            ),
         ],
       ),
-      LinuxSection(t('初期化', 'Reset')),
+      LinuxSection(t('uiReset')),
       LinuxGroup(
         children: [
           M3EListItem(
             supportingMaxLines: null,
-            headline: t('Linux を初期化', 'Reset Linux'),
-            supportingText: t(
-              'Linux の全データを削除し、初期セットアップ前の状態に戻します',
-              'Deletes all Linux data, back to before the first setup',
-            ),
+            headline: t('uiResetLinux'),
+            supportingText: t('uiDeletesAllLinuxDataBackToBeforeTheFirstSetup'),
             leading: Icon(
               M3EIcons.restart_alt_rounded,
               color: theme.colorScheme.error,
@@ -651,22 +956,32 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
     final page = _forContainer ? 'container' : _page;
     final title = switch (page) {
       'container' => l.linuxContainerSettings,
-      'general' => t('一般', 'General'),
-      'display' => t('表示とグラフィックス', 'Display and graphics'),
-      'integration' => t('Android との連携', 'Android integration'),
+      'general' => t('uiGeneral'),
+      'display' => t('uiDisplayAndGraphics'),
+      'network' => t('uiNetwork'),
+      'integration' => t('uiAndroidIntegrationCategory'),
       'store' => 'Store',
-      'compat' => t('互換性と権限', 'Compatibility and permissions'),
-      'resources' => t('リソース', 'Resources'),
+      'resources' => t('uiResources'),
+      'services' => t('uiSystemAndSharedServices'),
+      'macos' => t('uiMacOSCompatibility4f7a9442'),
       _ => l.linuxSettingsTitle,
     };
     final content = switch (page) {
       'container' => container(),
       'general' => general(),
       'display' => display(),
-      'integration' => integration(),
+      'network' => network(),
+      'integration' => [
+        ...integration(),
+        LinuxCompatPanel(containerId: widget.containerId, devices: false),
+      ],
       'store' => store(),
-      'compat' => const [LinuxCompatPanel()],
       'resources' => const [LinuxResourcesPanel()],
+      'services' => services(),
+      'macos' =>
+        macosCompatibilityEnabled
+            ? [LinuxMacosPanel(containers: containers)]
+            : hub(),
       _ => hub(),
     };
 
@@ -689,7 +1004,10 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
               : Center(
                   key: ValueKey(page),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
+                    // Resources is a task manager: its graphs and table use the window's width.
+                    constraints: BoxConstraints(
+                      maxWidth: page == 'resources' ? double.infinity : 760,
+                    ),
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 32),
                       children: [
@@ -716,27 +1034,26 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
   }
 
   Future<void> _resetLinux() async {
-    String t(String ja, String en) => linuxText(context, ja, en);
+    String t(String key) => linuxText(context, key);
     final confirmed = await M3EDialog.show<bool>(
       context,
       dialog: Builder(
         builder: (dialogContext) => M3EDialog(
-          title: t('Linux を初期化しますか？', 'Reset Linux?'),
+          title: t('uiResetLinux29825e1a'),
           icon: const Icon(M3EIcons.restart_alt_rounded),
           content: Text(
             t(
-              '両方の実行方式のすべての Linux 環境（中のアプリとファイルを含む）、Linux 設定、Store・アクセス許可・コントローラーの設定まで、Linux の全データを削除します。元に戻せません。',
-              'All Linux data is deleted: every environment of both execution modes with its apps and files, the Linux settings, and the Store, access and controller choices. This cannot be undone.',
+              'uiAllLinuxDataIsDeletedEveryEnvironmentOfBothExecutionModesWithItsAppsAndFilesTheLinuxSettingsAndTheSt',
             ),
           ),
           actions: [
             M3EButton.text(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text(t('キャンセル', 'Cancel')),
+              child: Text(t('uiCancel')),
             ),
             M3EButton.filled(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(t('初期化', 'Reset')),
+              child: Text(t('uiReset')),
             ),
           ],
         ),
@@ -745,10 +1062,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
     if (confirmed != true || !mounted) return;
     setState(() => saving = true);
     // Progress of the reset, shown until it is done: (fraction or null, what runs now).
-    final progress = ValueNotifier<(double?, String)>((
-      null,
-      t('準備しています…', 'Preparing…'),
-    ));
+    final progress = ValueNotifier<(double?, String)>((null, t('uiPreparing')));
     final navigator = Navigator.of(context);
     unawaited(
       showDialog<void>(
@@ -757,7 +1071,7 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
         builder: (dialogContext) => PopScope(
           canPop: false,
           child: M3EDialog(
-            title: t('Linux を初期化しています', 'Resetting Linux'),
+            title: t('uiResettingLinux'),
             icon: const Icon(M3EIcons.restart_alt_rounded),
             content: ValueListenableBuilder<(double?, String)>(
               valueListenable: progress,
@@ -786,33 +1100,27 @@ class _LinuxSettingsPageState extends State<LinuxSettingsPage> {
       for (final (index, container) in list.indexed) {
         progress.value = (
           index / total,
-          inlineFormat(
-            t(
-              'Linux 環境を削除しています（{0}/{1}）\n{2}',
-              'Deleting Linux environments ({0}/{1})\n{2}',
-            ),
-            [index + 1, list.length, container['name'] ?? container['id']],
-          ),
+          inlineFormat(t('uiDeletingLinuxEnvironments012'), [
+            index + 1,
+            list.length,
+            container['name'] ?? container['id'],
+          ]),
         );
         await _channel.invokeMethod<bool>('remove', {'id': container['id']});
       }
       progress.value = (
         list.length / total,
-        t(
-          '設定と、もう一方の実行方式のデータを削除しています',
-          "Deleting the settings and the other execution mode's data",
-        ),
+        t('uiDeletingTheSettingsAndTheOtherExecutionModeSData'),
       );
       final result = await _channel.invokeMapMethod<String, Object?>(
         'resetLinux',
       );
-      progress.value = (1, t('完了しました', 'Done'));
+      progress.value = (1, t('uiDone'));
       if (result?['privilegedLeft'] == true && mounted) {
         M3ESnackbar.show(
           context,
           message: t(
-            '特権アクセスに接続していないため、完全特権方式のデータ（/data/local/tmp/dextop/linux）は削除できませんでした',
-            'Not connected to privileged access, so the full-privilege data (/data/local/tmp/dextop/linux) was not deleted',
+            'uiNotConnectedToPrivilegedAccessSoTheFullPrivilegeDataDataLocalTmpDextopLinuxWasNotDeleted',
           ),
         );
       }

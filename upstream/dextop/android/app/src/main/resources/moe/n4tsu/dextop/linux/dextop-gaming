@@ -5,29 +5,39 @@ The adjacent upstream scripts are pinned in droiddeck/source.env. No Android
 display code is involved. Valve's downloaded game and Proton files stay intact.
 """
 import glob
+import gzip
 import hashlib
 import importlib.machinery
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import sys
 import subprocess
 import tempfile
+import time
 import tarfile
+import urllib.error
 import urllib.request
 
 BASE = '/usr/local/lib/dextop-gaming'
 STEAM = os.path.expanduser('~/.local/share/Steam')
 TOOL = 'dextop-proton-fex'
-FEX_PREFIX = '/opt/dextop-fex-2610/usr'
-FEX_URL = 'https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu/pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2610-1~n_arm64.deb'
-FEX_SHA256 = '7a7caddc1ef36809cdc7f767d3172214ae9800b6678e0e880cd50478b130f08d'
+FEX_PREFIX = '/opt/dextop-fex/usr'
+FEX_REPOSITORY = 'https://ppa.launchpadcontent.net/fex-emu/fex/ubuntu'
+FEX_INDEX = FEX_REPOSITORY + '/dists/noble/main/binary-arm64/Packages.gz'
+# The same files through Launchpad's librarian, which stays up when the PPA host answers 503.
+FEX_FILES = 'https://launchpad.net/~fex-emu/+archive/ubuntu/fex/+files/'
+FEX_URL = FEX_REPOSITORY + '/pool/main/f/fex-emu-armv8.0/fex-emu-armv8.0_2611.1-1~n_arm64.deb'
+FEX_SHA256 = '2ae7b3017bb36b067a29040209996040c45a9b65959bab00879ac8cb88decb78'
 
 RUNTIME_VERSION = '4.0.20260928.262390'
 RUNTIME_HOME = Path('/opt/dextop-runtime') / ('steamrt4-' + RUNTIME_VERSION)
-RUNTIME_URL = 'https://repo.steampowered.com/steamrt4/images/' + RUNTIME_VERSION + '/SteamLinuxRuntime_4.tar.xz'
+RUNTIME_IMAGES = 'https://repo.steampowered.com/steamrt4/images/'
+RUNTIME_URL = RUNTIME_IMAGES + RUNTIME_VERSION + '/SteamLinuxRuntime_4.tar.xz'
+RUNTIME_LATEST = RUNTIME_IMAGES + 'latest-public-stable/'
 RUNTIME_SHA256 = '4f48ea7fb5e4bc170d9f9e1f16cf22e15af4c5b9ebef7f3ad5b87563e11a4f5a'
 RUNTIME_MARKER = Path('/etc/dextop/linux-x86')
 
@@ -45,11 +55,12 @@ def install_runtime():
         with tempfile.TemporaryDirectory(prefix='install-', dir=RUNTIME_HOME.parent) as tmp:
             archive = Path(tmp) / 'runtime.tar.xz'
             digest = hashlib.sha256()
-            with urllib.request.urlopen(RUNTIME_URL, timeout=90) as source, archive.open('wb') as out:
+            response, expected = open_runtime()
+            with response as source, archive.open('wb') as out:
                 while chunk := source.read(1024 * 1024):
                     digest.update(chunk)
                     out.write(chunk)
-            if digest.hexdigest() != RUNTIME_SHA256:
+            if digest.hexdigest() != expected:
                 raise RuntimeError('Steam x86 runtime SHA-256 mismatch')
             unpacked = Path(tmp) / 'unpacked'
             unpacked.mkdir()
@@ -180,23 +191,146 @@ def check_runtime(dd, fex):
     for arch in ('i386', 'x86_64'):
         program = BASE + '/runtime-check-' + arch
         env = linux_environment(dd, fex, os.environ, program)
-        result = subprocess.run([fex['bin'], program], env=env, capture_output=True, text=True)
+        result = subprocess.run([fex['bin'], program], env=env, capture_output=True, text=True, timeout=60)
         if result.returncode:
             raise RuntimeError('Common ' + arch + ' runtime check failed (' +
                                str(result.returncode) + '): ' + result.stderr.strip())
         print('Dextop: ' + arch + ' runtime check passed', file=sys.stderr, flush=True)
 
 
+def sdk_launch(command, env, architecture):
+    """Keep sdk64 stable while games run; refuse concurrent mixed architectures."""
+    import fcntl
+    directory = Path.home() / '.steam'
+    directory.mkdir(parents=True, exist_ok=True)
+    sdk = directory / 'sdk64'
+    target = Path(STEAM) / ('linux64' if architecture == 'x86_64' else 'linuxarm64')
+    with (directory / '.dextop-sdk-guard').open('a+') as guard, (directory / '.dextop-sdk-lease').open('a+') as lease:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fcntl.flock(lease, fcntl.LOCK_SH)
+            if sdk.resolve() != target.resolve():
+                raise RuntimeError('Close games using the other Proton architecture before launching this game.')
+        else:
+            if sdk.exists() and not sdk.is_symlink():
+                raise RuntimeError('Cannot manage ~/.steam/sdk64: it is not a symbolic link.')
+            temporary = directory / ('.sdk64-' + str(os.getpid()))
+            try:
+                temporary.symlink_to(target)
+                temporary.replace(sdk)
+            finally:
+                temporary.unlink(missing_ok=True)
+            fcntl.flock(lease, fcntl.LOCK_SH)
+        fcntl.flock(guard, fcntl.LOCK_UN)
+        child = subprocess.Popen(command, env=env)
+        def forward(number, frame):
+            try:
+                child.send_signal(number)
+            except ProcessLookupError:
+                pass
+        previous = {number: signal.signal(number, forward)
+                    for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        try:
+            result = child.wait()
+        finally:
+            for number, handler in previous.items():
+                signal.signal(number, handler)
+        return result if result >= 0 else 128 - result
+
+
+
+def open_runtime():
+    """The pinned Steam runtime, or the stable one and its published digest once Valve prunes it."""
+    try:
+        return urllib.request.urlopen(RUNTIME_URL, timeout=90), RUNTIME_SHA256
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+    with urllib.request.urlopen(RUNTIME_LATEST + 'SHA256SUMS', timeout=60) as source:
+        lines = source.read().decode()
+    for line in lines.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[1].lstrip('*') == 'SteamLinuxRuntime_4.tar.xz' \
+                and re.fullmatch('[0-9a-f]{64}', fields[0]):
+            print('Dextop: the pinned Steam runtime is gone; using the current stable one', file=sys.stderr, flush=True)
+            return urllib.request.urlopen(RUNTIME_LATEST + 'SteamLinuxRuntime_4.tar.xz', timeout=90), fields[0]
+    raise RuntimeError('The Steam runtime is not listed by its download server')
+
+
+def fex_open(url, attempts=6):
+    """Opens a FEX repository URL. Launchpad's PPA host often answers 503 for a while:
+    retry server errors, rate limits and dropped connections. A 404 is final."""
+    for attempt in range(attempts):
+        try:
+            return urllib.request.urlopen(url, timeout=60)
+        except urllib.error.HTTPError as error:
+            if error.code < 500 and error.code != 429 or attempt == attempts - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == attempts - 1:
+                raise
+        delay = min(2 ** (attempt + 1), 30)
+        print(f'Dextop: the FEX repository is busy; retrying in {delay}s', file=sys.stderr, flush=True)
+        time.sleep(delay)
+
+
+def fex_package(url):
+    """Opens a FEX .deb from the PPA host, or from the librarian when the host stays busy.
+    The SHA-256 is checked either way. A 404 from the PPA host means the build is gone."""
+    try:
+        return fex_open(url, attempts=4)
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            raise
+    except (urllib.error.URLError, TimeoutError, ConnectionError):
+        pass
+    print('Dextop: the FEX repository is unavailable; using Launchpad\'s file server', file=sys.stderr, flush=True)
+    return fex_open(FEX_FILES + url.rsplit('/', 1)[1])
+
+
+def listed_fex():
+    """The newest FEX build its repository lists: the PPA deletes a build when it publishes the next."""
+    with fex_open(FEX_INDEX) as source:
+        index = gzip.decompress(source.read()).decode()
+    best = None
+    for stanza in index.split('\n\n'):
+        fields = dict(line.split(': ', 1) for line in stanza.splitlines() if ': ' in line and not line[0].isspace())
+        if fields.get('Package') != 'fex-emu-armv8.0':
+            continue
+        filename, digest = fields.get('Filename', ''), fields.get('SHA256', '')
+        version = re.match(r'\d+', fields.get('Version', ''))
+        if version and re.fullmatch(r'pool/main/f/fex-emu-armv8\.0/fex-emu-armv8\.0_[0-9A-Za-z.+~-]+_arm64\.deb', filename) \
+                and re.fullmatch('[0-9a-f]{64}', digest) and (best is None or int(version.group()) > best[0]):
+            best = (int(version.group()), FEX_REPOSITORY + '/' + filename, digest)
+    if best is None:
+        raise RuntimeError('FEX is not listed by its package repository')
+    return best[1], best[2]
+
+
+def download_fex(package):
+    url, expected = FEX_URL, FEX_SHA256
+    try:
+        response = fex_package(url)
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        url, expected = listed_fex()
+        print('Dextop: the pinned FEX build is gone; using ' + url.rsplit('/', 1)[1], file=sys.stderr, flush=True)
+        response = fex_package(url)
+    with response as source, open(package, 'wb') as target:
+        shutil.copyfileobj(source, target)
+    if hashlib.sha256(Path(package).read_bytes()).hexdigest() != expected:
+        raise RuntimeError('FEX package SHA-256 mismatch')
+
 
 def current_fex():
     if not os.path.isfile(FEX_PREFIX + '/bin/FEX'):
-        print('Dextop: installing FEX 2610 for Proton 11', file=sys.stderr)
+        print('Dextop: installing FEX for Proton 11', file=sys.stderr)
         with tempfile.TemporaryDirectory(prefix='dextop-fex-') as tmp:
             package = tmp + '/fex.deb'
-            with urllib.request.urlopen(FEX_URL, timeout=60) as source, open(package, 'wb') as target:
-                shutil.copyfileobj(source, target)
-            if hashlib.sha256(Path(package).read_bytes()).hexdigest() != FEX_SHA256:
-                raise RuntimeError('FEX package SHA-256 mismatch')
+            download_fex(package)
             extract_deb(package, tmp + '/unpacked')
             os.makedirs(os.path.dirname(FEX_PREFIX), exist_ok=True)
             os.replace(tmp + '/unpacked/usr', FEX_PREFIX)
@@ -256,8 +390,8 @@ def prepare():
     dd.original_runtime = dd.runtime_platform
     dd.runtime_platform = lambda: runtime(dd)
     dd.fex_install = current_fex
-    dd.CONFIG_DIR = os.path.expanduser('~/.config/dextop-fex-2610')
-    dd.data_dir = lambda env: '/tmp/runtime-root/dextop-fex-2610'
+    dd.CONFIG_DIR = os.path.expanduser('~/.config/dextop-fex')
+    dd.data_dir = lambda env: '/tmp/runtime-root/dextop-fex'
     dd.PRELOADS = BASE + '/preload'
     dd.PRELOAD_NAMES = ('libblsession.so', 'libdextop_unixsock.so', 'libdextop_padgrab.so')
     # Controllers games open are taken from Android, whatever the host preloads.
@@ -266,16 +400,6 @@ def prepare():
     fex = dd.prepare()
     if not fex:
         raise RuntimeError('The common x86 runtime is incomplete; run container setup/repair again.')
-    # ARM64 Steam initializes sdk64 -> linuxarm64. Proton's Linux half is
-    # x86_64 and must load the x86 steamclient, which the client also ships.
-    sdk = os.path.expanduser('~/.steam/sdk64')
-    client = STEAM + '/linux64/steamclient.so'
-    if dd.elf_arch(client) == 'x86_64' and os.path.islink(sdk) and dd.elf_arch(sdk + '/steamclient.so') != 'x86_64':
-        temporary = sdk + '.dextop'
-        if os.path.lexists(temporary):
-            os.unlink(temporary)
-        os.symlink(STEAM + '/linux64', temporary)
-        os.replace(temporary, sdk)
     etc = fex['rootfs'] + '/etc/dextop'
     os.makedirs(etc, exist_ok=True)
     if os.path.isfile('/etc/dextop/socket-namespace'):
@@ -317,7 +441,7 @@ def register():
     changed = False
     current = compat.read_mapping(tokens, block)
     for app, name in dict(current, **{'0': current.get('0', '')}).items():
-        if not name or name.lower().startswith('proton'):
+        if name in ('', 'proton_experimental', 'proton_11', 'proton_10', 'proton_9'):
             compat.set_mapping(tokens, block, app, TOOL)
             changed = True
     if changed:
@@ -367,7 +491,7 @@ def main(args):
         command = [fex['rootfs'] + '/bin/python3', proton, verb] + args
     if not command:
         raise RuntimeError('No executable specified')
-    os.execve(fex['bin'], [fex['bin']] + command, env)
+    return sdk_launch([fex['bin']] + command, env, 'x86_64')
 
 
 def runtime_with(dd):

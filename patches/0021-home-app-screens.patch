@@ -400,7 +400,7 @@ index 0000000000000000000000000000000000000000..8edb97465ca33282363fc3e25a682851
 +  }
 +}
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
-index ada027882ee4ac27891d670f7038cde3508bab4e..741cd6d04aa0328f8a281f6ddb20bd835e846f4a 100644
+index 65fe7e584894e56a7689547e9ee7fe927595d669..546d820fa9d311813b440983d0d387c4e32ee70a 100644
 --- a/lib/backstage_shell.dart
 +++ b/lib/backstage_shell.dart
 @@ -139,9 +139,9 @@ extension _BackstageShell on _HomeScreenState {
@@ -491,7 +491,7 @@ index ada027882ee4ac27891d670f7038cde3508bab4e..741cd6d04aa0328f8a281f6ddb20bd83
        return Padding(
          padding: const EdgeInsets.only(bottom: 16),
 diff --git a/lib/main.dart b/lib/main.dart
-index 5754a7656e13c51415257c7aed472fbb965a827b..00e9e8aa97a71eaae9aff455dd7e7d98a1f88195 100644
+index 8477033f974646606c14f1f583b23dc7dcc11664..ade71079ada152afa1ac3d9b449c33a23fbad351 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
 @@ -3,6 +3,9 @@ import 'dart:convert';
@@ -501,10 +501,10 @@ index 5754a7656e13c51415257c7aed472fbb965a827b..00e9e8aa97a71eaae9aff455dd7e7d98
 +import 'package:flutter/foundation.dart' show Factory;
 +import 'package:flutter/gestures.dart'
 +    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
- import 'package:flutter/material.dart';
  import 'package:flutter/services.dart';
- import 'package:flutter_localizations/flutter_localizations.dart';
-@@ -28,6 +31,7 @@ part 'overlay_entry.dart';
+ import 'package:flutter_localizations/flutter_localizations.dart'
+     hide GlobalMaterialLocalizations;
+@@ -34,6 +37,7 @@ part 'overlay_entry.dart';
  part 'app_shell.dart';
  part 'home_screen.dart';
  part 'home_content.dart';

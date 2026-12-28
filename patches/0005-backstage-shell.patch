@@ -10,17 +10,17 @@ Integrate the agent tab and live desktop player into the app's Home screen. Regi
  assets/backstage_icon.png                     | Bin 0 -> 4434 bytes
  lib/app_info.dart                             |   8 +-
  lib/backstage_shell.dart                      | 500 ++++++++++++++++++
- lib/home_content.dart                         |   5 +-
+ lib/home_content.dart                         |   7 +-
  lib/home_screen.dart                          |  21 +-
  lib/l10n/app_en.arb                           |  18 +-
  lib/l10n/app_localizations_en.dart            |  18 +-
  lib/main.dart                                 |   1 +
- lib/settings_screen.dart                      |   2 +
+ lib/settings_screen.dart                      |  16 +-
  lib/setup_page.dart                           |   2 +-
  pubspec.yaml                                  |   2 +-
  test/backstage_shell_test.dart                | 448 ++++++++++++++++
  test/control_screen_test.dart                 |   4 +-
- 15 files changed, 1015 insertions(+), 35 deletions(-)
+ 15 files changed, 1024 insertions(+), 42 deletions(-)
  create mode 100644 android/app/src/main/kotlin/moe/n4tsu/dextop/BackstageShellHooks.kt
  create mode 100644 assets/backstage_icon.png
  create mode 100644 lib/backstage_shell.dart
@@ -50,26 +50,26 @@ index 0000000000000000000000000000000000000000..c6c8e608db785cc75bcd5bc51b445102
 +    @Volatile @JvmStatic var onEngineCleanup: ((Activity, FlutterEngine) -> Unit)? = null
 +}
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index c367d3580ee6e46fe354f4a6ff30783daabe4619..06ac314cfb79d535ef9afcd09c7eaa86f745a01c 100644
+index 1dbca6ccb195a469c039b01c77ecf6e25a946b9a..407edc9886e296e8a1a09a42fa106ac08512a5f7 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -162,6 +162,7 @@ open class MainActivity : FlutterActivity() {
-     override fun onCreate(savedInstanceState: Bundle?) {
-         applyDefaultWindowManager()
+@@ -170,6 +170,7 @@ open class MainActivity : FlutterActivity() {
+             }
+         }
          super.onCreate(savedInstanceState)
 +        BackstageShellHooks.onIntent?.invoke(this, intent)
+         if (savedInstanceState == null) moe.n4tsu.dextop.linux.LinuxBootReceiver.startConfigured(this, "app opened")
          // Flutter draws its own focus indicators. Android's legacy theme otherwise
          // outlines the focused, full-screen FlutterView in yellow-green.
-         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-@@ -277,6 +278,7 @@ open class MainActivity : FlutterActivity() {
+@@ -295,6 +296,7 @@ open class MainActivity : FlutterActivity() {
      override fun onNewIntent(intent: Intent) {
          super.onNewIntent(intent)
          setIntent(intent)
 +        BackstageShellHooks.onIntent?.invoke(this, intent)
-         if (DextopShortcuts.isStartDisplayAction(intent.action)) {
+         if (DextopShortcuts.isStartDisplayAction(this, intent)) {
              // A shortcut tapped while the app is already in the foreground gets
              // no lifecycle callback, so forward the action to Flutter directly.
-@@ -296,6 +298,7 @@ open class MainActivity : FlutterActivity() {
+@@ -314,6 +316,7 @@ open class MainActivity : FlutterActivity() {
  
      override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
          super.configureFlutterEngine(flutterEngine)
@@ -77,7 +77,7 @@ index c367d3580ee6e46fe354f4a6ff30783daabe4619..06ac314cfb79d535ef9afcd09c7eaa86
          updatePrivilegeRuntimePolicy()
          Shizuku.addRequestPermissionResultListener(permissionListener)
          Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
-@@ -702,6 +705,7 @@ open class MainActivity : FlutterActivity() {
+@@ -770,6 +773,7 @@ open class MainActivity : FlutterActivity() {
      }
  
      override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
@@ -175,44 +175,44 @@ literal 0
 HcmV?d00001
 
 diff --git a/lib/app_info.dart b/lib/app_info.dart
-index e8155171b8fdd3bbe36c20dc9e86ae96d060f654..a363b852e59570864bf7de82975d780effea29e6 100644
+index 16cd7a0e00f0a74d2fc7eead83860560eba16dcb..171ae44b5009cd795aad5b2a9607cf1ce5ec68a4 100644
 --- a/lib/app_info.dart
 +++ b/lib/app_info.dart
-@@ -46,14 +46,14 @@ class AppInfoPage extends StatelessWidget {
-                 ClipRRect(
-                   borderRadius: BorderRadius.all(Radius.circular(24)),
-                   child: Image(
+@@ -54,14 +54,14 @@ class AppInfoPage extends StatelessWidget {
+               ClipRRect(
+                 borderRadius: const BorderRadius.all(Radius.circular(24)),
+                 child: const Image(
+-                  image: AssetImage('assets/dextop_icon.png'),
++                  image: AssetImage(backstageIconAsset),
+                   width: 96,
+                   height: 96,
+                 ),
+               ),
+               const SizedBox(height: 16),
+               Text(
+-                currentLocalizations().appName,
++                backstageAppName,
+                 style: Theme.of(context).textTheme.headlineMedium,
+               ),
+               const SizedBox(height: 6),
+@@ -209,12 +209,12 @@ class AppInfoPage extends StatelessWidget {
+               supportingText: l.licensesDescription,
+               onTap: () => showLicensePage(
+                 context: context,
+-                applicationName: currentLocalizations().appName,
++                applicationName: backstageAppName,
+                 applicationVersion: appVersion,
+                 applicationIcon: ClipRRect(
+                   borderRadius: const BorderRadius.all(Radius.circular(18)),
+                   child: const Image(
 -                    image: AssetImage('assets/dextop_icon.png'),
 +                    image: AssetImage(backstageIconAsset),
-                     width: 96,
-                     height: 96,
+                     width: 64,
+                     height: 64,
                    ),
-                 ),
-                 SizedBox(height: 16),
-                 Text(
--                  currentLocalizations().appName,
-+                  backstageAppName,
-                   style: Theme.of(context).textTheme.headlineMedium,
-                 ),
-                 SizedBox(height: 4),
-@@ -189,12 +189,12 @@ class AppInfoPage extends StatelessWidget {
-                 trailing: Icon(Icons.chevron_right_rounded),
-                 onTap: () => showLicensePage(
-                   context: context,
--                  applicationName: currentLocalizations().appName,
-+                  applicationName: backstageAppName,
-                   applicationVersion: appVersion,
-                   applicationIcon: ClipRRect(
-                     borderRadius: BorderRadius.all(Radius.circular(16)),
-                     child: Image(
--                      image: AssetImage('assets/dextop_icon.png'),
-+                      image: AssetImage(backstageIconAsset),
-                       width: 64,
-                       height: 64,
-                     ),
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..8ca52f7b6e14d753b25e9527f7284b51236a3ce3
+index 0000000000000000000000000000000000000000..2b25fd56bb8ca3396e2e2f41347b01285121fa14
 --- /dev/null
 +++ b/lib/backstage_shell.dart
 @@ -0,0 +1,500 @@
@@ -307,9 +307,9 @@ index 0000000000000000000000000000000000000000..8ca52f7b6e14d753b25e9527f7284b51
 +    if (backstageAiTab) BackstageShellBridge.homeVisible.value = target == 0;
 +  }
 +
-+  Widget backstageAiSettingsTile() => ListTile(
-+    leading: const Icon(Icons.auto_awesome_outlined),
-+    title: const Text('Agent settings'),
++  M3EListItem backstageAiSettingsTile() => M3EListItem(
++    leading: const DextopIconBadge(M3EIcons.auto_awesome_outlined),
++    headline: 'Agent settings',
 +    onTap: () {
 +      BackstageShellBridge.homeVisible.value = false;
 +      BackstageShellBridge.openAgent(settings: true);
@@ -335,17 +335,17 @@ index 0000000000000000000000000000000000000000..8ca52f7b6e14d753b25e9527f7284b51
 +  List<NavigationRailDestination> backstageRailDestinations() => [
 +    if (backstageAiTab)
 +      const NavigationRailDestination(
-+        icon: Icon(Icons.auto_awesome_outlined),
-+        selectedIcon: Icon(Icons.auto_awesome),
++        icon: Icon(M3EIcons.auto_awesome_outlined),
++        selectedIcon: Icon(M3EIcons.auto_awesome),
 +        label: Text('Agent'),
 +      ),
 +  ];
 +
-+  List<NavigationDestination> backstageBarDestinations() => [
++  List<M3ENavigationBarDestination> backstageBarDestinations() => [
 +    if (backstageAiTab)
-+      const NavigationDestination(
-+        icon: Icon(Icons.auto_awesome_outlined),
-+        selectedIcon: Icon(Icons.auto_awesome),
++      const M3ENavigationBarDestination(
++        icon: Icon(M3EIcons.auto_awesome_outlined),
++        selectedIcon: Icon(M3EIcons.auto_awesome),
 +        label: 'Agent',
 +      ),
 +  ];
@@ -717,37 +717,48 @@ index 0000000000000000000000000000000000000000..8ca52f7b6e14d753b25e9527f7284b51
 +  }
 +}
 diff --git a/lib/home_content.dart b/lib/home_content.dart
-index e02617c11a265059de3bf04795befbc8fc4beee7..c2fc8ab949952f91217f28142b92d622e0a3a642 100644
+index 6f70e90463f4dd2ca85e2017a3232a196f9de0b3..8c6431376717f9631d5757f3d334f35d49d4b5d0 100644
 --- a/lib/home_content.dart
 +++ b/lib/home_content.dart
-@@ -4,6 +4,7 @@ extension _HomeContent on _HomeScreenState {
-   Widget overview() {
+@@ -16,7 +16,7 @@ extension _HomeContent on _HomeScreenState {
+               ClipRRect(
+                 borderRadius: BorderRadius.circular(20),
+                 child: const Image(
+-                  image: AssetImage('assets/dextop_icon.png'),
++                  image: AssetImage(backstageIconAsset),
+                   width: 112,
+                   height: 112,
+                 ),
+@@ -57,6 +57,7 @@ extension _HomeContent on _HomeScreenState {
+     if (widget.linuxOnly) return linuxOnlyOverview();
      final wide = wideLayout;
      final session = <Widget>[
 +      ...backstageHomePlayer(),
        heroPanel(),
-       SizedBox(height: 16),
+       const SizedBox(height: 16),
        if (!active &&
-@@ -42,12 +43,12 @@ extension _HomeContent on _HomeScreenState {
+@@ -96,14 +97,14 @@ extension _HomeContent on _HomeScreenState {
+           M3EAppBar.sliver(
              pinned: true,
-             toolbarHeight: 64,
-             titleSpacing: 24,
--            title: Text(currentLocalizations().appName),
-+            title: Text(backstageAppName),
+             variant: M3EAppBarVariant.small,
+-            titleText: currentLocalizations().appName,
++            titleText: backstageAppName,
              actions: actions,
            )
          else
-           SliverAppBar.large(
--            title: Text(currentLocalizations().appName),
-+            title: Text(backstageAppName),
+           M3EAppBar.sliver(
+             pinned: true,
+             variant: M3EAppBarVariant.largeFlexible,
+-            titleText: currentLocalizations().appName,
++            titleText: backstageAppName,
              actions: actions,
            ),
          SliverPadding(
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e35fe2ca0 100644
+index f0e1f5a03b9edb70ca5383549e76ad3a4d1d2319..33c1557996ddd852d82b3233a49a89c7c1a56bbe 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -374,6 +374,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -385,6 +385,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
    String desktopSettingsSection = 'display';
    StreamSubscription<bool?>? pinResultSubscription;
    StreamSubscription<void>? shortcutActionSubscription;
@@ -755,7 +766,7 @@ index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e
    bool homeInitialized = false;
    bool shortcutActionPending = false;
    bool shortcutActionRunning = false;
-@@ -386,6 +387,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -401,6 +402,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      WidgetsBinding.instance.addPostFrameCallback(
        (_) => _initializeDeviceProfile(),
      );
@@ -763,7 +774,7 @@ index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e
      _initializeHome();
      // Android Auto is a separate Activity, so Flutter does not receive a
      // lifecycle callback when its source/session changes. Poll only the
-@@ -928,6 +930,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -981,6 +983,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
  
    @override
    void dispose() {
@@ -771,7 +782,7 @@ index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e
      sessionStateTimer?.cancel();
      pinResultSubscription?.cancel();
      shortcutActionSubscription?.cancel();
-@@ -938,6 +941,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -991,6 +994,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
    @override
    void didChangeAppLifecycleState(AppLifecycleState state) {
      if (state == AppLifecycleState.resumed) {
@@ -779,57 +790,58 @@ index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e
        refresh();
        _consumeTileAction();
        _consumeShortcutAction();
-@@ -1354,14 +1358,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-               LayoutBuilder(
-                 builder: (context, constraints) => NavigationRail(
-                   extended: MediaQuery.sizeOf(context).width >= 1000,
--                  selectedIndex: page,
--                  onDestinationSelected: selectPage,
-+                  selectedIndex: backstageNavIndex(page),
-+                  onDestinationSelected: backstageNavSelect,
-                   leading: Padding(
-                     padding: const EdgeInsets.symmetric(vertical: 20),
-                     child: ClipRRect(
-                       borderRadius: BorderRadius.circular(9),
-                       child: Image.asset(
--                        'assets/dextop_icon.png',
-+                        backstageIconAsset,
-                         width: 36,
-                         height: 36,
-                         fit: BoxFit.cover,
-@@ -1370,10 +1374,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -1436,14 +1440,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+                 unselectedLabelTextStyle: theme.textTheme.labelMedium?.copyWith(
+                   color: colors.onSurfaceVariant,
+                 ),
+-                selectedIndex: page,
+-                onDestinationSelected: selectPage,
++                selectedIndex: backstageNavIndex(page),
++                onDestinationSelected: backstageNavSelect,
+                 leading: Padding(
+                   padding: const EdgeInsets.symmetric(vertical: 16),
+                   child: ClipRRect(
+                     borderRadius: BorderRadius.circular(11),
+                     child: Image.asset(
+-                      'assets/dextop_icon.png',
++                      backstageIconAsset,
+                       width: 34,
+                       height: 34,
+                       fit: BoxFit.cover,
+@@ -1452,10 +1456,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+                 ),
+                 destinations: [
+                   NavigationRailDestination(
+-                    icon: const Icon(M3EIcons.space_dashboard_outlined),
+-                    selectedIcon: const Icon(M3EIcons.space_dashboard_rounded),
++                    icon: const Icon(M3EIcons.home_outlined),
++                    selectedIcon: const Icon(M3EIcons.home_rounded),
+                     label: Text(currentLocalizations().home),
                    ),
-                   destinations: [
-                     NavigationRailDestination(
--                      icon: const Icon(Icons.space_dashboard_outlined),
--                      selectedIcon: const Icon(Icons.space_dashboard_rounded),
-+                      icon: const Icon(Icons.home_outlined),
-+                      selectedIcon: const Icon(Icons.home_rounded),
-                       label: Text(currentLocalizations().home),
-                     ),
-+                    ...backstageRailDestinations(),
-                     NavigationRailDestination(
-                       icon: const PenguinIcon(),
-                       selectedIcon: const PenguinIcon(filled: true),
-@@ -1399,14 +1404,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-     return Scaffold(
++                  ...backstageRailDestinations(),
+                   NavigationRailDestination(
+                     icon: const PenguinIcon(),
+                     selectedIcon: const PenguinIcon(filled: true),
+@@ -1483,8 +1488,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       backgroundColor: colors.surface,
        body: pageContent(),
-       bottomNavigationBar: NavigationBar(
+       bottomNavigationBar: M3ENavigationBar(
 -        selectedIndex: page,
 -        onDestinationSelected: selectPage,
 +        selectedIndex: backstageNavIndex(page),
 +        onDestinationSelected: backstageNavSelect,
+         autoLayout: true,
          destinations: [
-           NavigationDestination(
-             icon: Icon(Icons.home_outlined),
-             selectedIcon: Icon(Icons.home_rounded),
+           M3ENavigationBarDestination(
+@@ -1492,6 +1497,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+             selectedIcon: const Icon(M3EIcons.home_rounded),
              label: currentLocalizations().home,
            ),
 +          ...backstageBarDestinations(),
-           NavigationDestination(
+           M3ENavigationBarDestination(
              icon: const PenguinIcon(),
              selectedIcon: const PenguinIcon(filled: true),
-@@ -1445,6 +1451,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -1533,6 +1539,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
    );
  
    void selectPage(int value) {
@@ -838,7 +850,7 @@ index cb9eda30687b1830df4d130f11f965b415521b91..4332d6d39f8c2a91ce171f0e636fc36e
      AppAnalytics.screen(switch (value) {
        0 => 'home',
 diff --git a/lib/l10n/app_en.arb b/lib/l10n/app_en.arb
-index 6fdf2419d8a5abbe0a2ea300bd522f4f525e226e..21caf6a79e9f3a68d42b30d6f56fee5eda1a5a93 100644
+index 6838b36838200025ece8a7fcf859058be301b7fe..b89104b958702fea15ada5e060219ab89ba0994b 100644
 --- a/lib/l10n/app_en.arb
 +++ b/lib/l10n/app_en.arb
 @@ -42,7 +42,7 @@
@@ -891,7 +903,7 @@ index 6fdf2419d8a5abbe0a2ea300bd522f4f525e226e..21caf6a79e9f3a68d42b30d6f56fee5e
    "androidSwipeImeLabel": "Dextop swipe input",
    "androidAccessibilityServiceDescription": "Controls the Dextop virtual display, input, and control panel",
    "androidEmbeddedPairingChannel": "Built-in access setup",
-@@ -1013,7 +1013,7 @@
+@@ -1012,7 +1012,7 @@
    "nativeSteamModeRestart": "Restart",
    "nativeSteamModeClose": "Close",
    "uiShortcutAdd": "Add home screen shortcut",
@@ -900,17 +912,19 @@ index 6fdf2419d8a5abbe0a2ea300bd522f4f525e226e..21caf6a79e9f3a68d42b30d6f56fee5e
    "uiShortcutFailed": "Could not add the shortcut: $error",
    "uiShortcutDismissed": "Shortcut not added",
    "uiShortcutAdded": "Added to the home screen. Tap it to start or stop the Dextop virtual display.",
-@@ -1024,6 +1024,6 @@
+@@ -1023,8 +1023,8 @@
        }
      }
    },
 -  "nativeShortcutStartDisplayLong": "Start or stop the Dextop virtual display",
--  "nativeShortcutStartDisplay": "Start Dextop"
+-  "nativeShortcutStartDisplay": "Start Dextop",
 +  "nativeShortcutStartDisplayLong": "Start or stop the Backstage desktop",
-+  "nativeShortcutStartDisplay": "Start desktop"
- }
++  "nativeShortcutStartDisplay": "Start desktop",
+   "androidDisplayTileLabel": "Dextop Display",
+   "nativeVirtualPointerStoppedReconnecting": "Virtual pointer stopped. Reconnecting…",
+   "nativeVirtualPointerRecovered": "Virtual pointer reconnected",
 diff --git a/lib/l10n/app_localizations_en.dart b/lib/l10n/app_localizations_en.dart
-index e9b5228bd587336f1412ded9fda26e175d4915cb..dcb6c94ee55288889b9a9ec300d80492e44a8348 100644
+index ff8ae2a1e404fb8b96513065f58eb36a4af6ab44..87da3f46968e74aad0b68f9fa5209bc7e55cf2fd 100644
 --- a/lib/l10n/app_localizations_en.dart
 +++ b/lib/l10n/app_localizations_en.dart
 @@ -145,7 +145,7 @@ class AppLocalizationsEn extends AppLocalizations {
@@ -967,7 +981,7 @@ index e9b5228bd587336f1412ded9fda26e175d4915cb..dcb6c94ee55288889b9a9ec300d80492
  
    @override
    String get androidSwipeImeLabel => 'Dextop swipe input';
-@@ -3244,7 +3244,7 @@ class AppLocalizationsEn extends AppLocalizations {
+@@ -3239,7 +3239,7 @@ class AppLocalizationsEn extends AppLocalizations {
  
    @override
    String get uiShortcutUnsupported =>
@@ -976,7 +990,7 @@ index e9b5228bd587336f1412ded9fda26e175d4915cb..dcb6c94ee55288889b9a9ec300d80492
  
    @override
    String uiShortcutFailed(String error) {
-@@ -3260,8 +3260,8 @@ class AppLocalizationsEn extends AppLocalizations {
+@@ -3255,10 +3255,10 @@ class AppLocalizationsEn extends AppLocalizations {
  
    @override
    String get nativeShortcutStartDisplayLong =>
@@ -986,12 +1000,14 @@ index e9b5228bd587336f1412ded9fda26e175d4915cb..dcb6c94ee55288889b9a9ec300d80492
    @override
 -  String get nativeShortcutStartDisplay => 'Start Dextop';
 +  String get nativeShortcutStartDisplay => 'Start desktop';
- }
+ 
+   @override
+   String get androidDisplayTileLabel => 'Dextop Display';
 diff --git a/lib/main.dart b/lib/main.dart
-index c0a8bf531e652ffb15cf26e3e7a783e697be982b..2fcdf0dbb13b5dadf413b05b1ef829a717fc5a77 100644
+index 2984a987f781a1a311d2f3d37e3510befaa92ecf..0fffa2dab9ce3c734dce38d52e2275a86a7bafe0 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
-@@ -29,6 +29,7 @@ part 'overlay_entry.dart';
+@@ -36,6 +36,7 @@ part 'overlay_entry.dart';
  part 'app_shell.dart';
  part 'home_screen.dart';
  part 'home_content.dart';
@@ -1000,43 +1016,71 @@ index c0a8bf531e652ffb15cf26e3e7a783e697be982b..2fcdf0dbb13b5dadf413b05b1ef829a7
  part 'settings_screen.dart';
  part 'display_topology.dart';
 diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
-index e17e3c3e5087d75707aed105e1acbddb1d58f86f..4e0b1a77e884fa73f2212de68c18173b747d2f56 100644
+index b53afd35e88c1160bf45008be7be9c8f7de92482..a93b190bf85093863f96543b2ebcb6deaa412634 100644
 --- a/lib/settings_screen.dart
 +++ b/lib/settings_screen.dart
-@@ -12,6 +12,7 @@ extension _SettingsContent on _HomeScreenState {
-           padding: EdgeInsets.fromLTRB(16, 0, 16, 32),
-           sliver: SliverList.list(
-             children: [
-+              if (backstageAiTab) backstageAiSettingsTile(),
-               sectionTitle(l.theme),
-               SizedBox(height: 12),
-               rootMyGalaxyThemeSwitch(l),
-@@ -223,6 +224,7 @@ extension _SettingsContent on _HomeScreenState {
-                         style: Theme.of(context).textTheme.headlineMedium,
+@@ -31,6 +31,7 @@ extension _SettingsContent on _HomeScreenState {
+               const SizedBox(height: 16),
+               DextopGroup(
+                 children: [
++                  if (backstageAiTab) backstageAiSettingsTile(),
+                   _categoryTile(
+                     M3EIcons.display_settings_outlined,
+                     l.display,
+@@ -112,9 +113,7 @@ extension _SettingsContent on _HomeScreenState {
+                           isRunning: active,
+                           onExperimentalFeaturesChanged: _loadHomeSelections,
+                           receivePreReleases: receivePreReleases,
+-                          onReceivePreReleasesChanged: isPlayDistribution
+-                              ? null
+-                              : _setReceivePreReleases,
++                          onReceivePreReleasesChanged: _setReceivePreReleases,
+                         ),
                        ),
                      ),
-+                    if (backstageAiTab) backstageAiSettingsTile(),
-                     Expanded(
-                       child: ListView.builder(
-                         padding: const EdgeInsets.symmetric(horizontal: 12),
+@@ -238,6 +237,13 @@ extension _SettingsContent on _HomeScreenState {
+                           style: Theme.of(context).textTheme.headlineSmall,
+                         ),
+                       ),
++                      if (backstageAiTab)
++                        Padding(
++                          padding: const EdgeInsets.fromLTRB(10, 0, 10, 4),
++                          child: DextopGroup(
++                            children: [backstageAiSettingsTile()],
++                          ),
++                        ),
+                       Expanded(
+                         child: ListView.builder(
+                           padding: const EdgeInsets.symmetric(
+@@ -481,9 +487,7 @@ extension _SettingsContent on _HomeScreenState {
+               mutate(() => desktopSettingsSection = 'diagnostics'),
+           onExperimentalFeaturesChanged: _loadHomeSelections,
+           receivePreReleases: receivePreReleases,
+-          onReceivePreReleasesChanged: isPlayDistribution
+-              ? null
+-              : _setReceivePreReleases,
++          onReceivePreReleasesChanged: _setReceivePreReleases,
+         ),
+         'samsung' => SamsungDesktopSettingsPage(
+           bridge: bridge,
 diff --git a/lib/setup_page.dart b/lib/setup_page.dart
-index 4d898050eb1e9bd28e6f80c4f9e3d360d9980908..ea1e78b0dedbbeabe6abceec80855fd220380aac 100644
+index 9c8adc002841117bd4204d8bd326149dc7ada396..73d79730c7f764a826d7ea9faf5b575aae7aff5f 100644
 --- a/lib/setup_page.dart
 +++ b/lib/setup_page.dart
-@@ -362,7 +362,7 @@ class _DextopSetupPageState extends State<DextopSetupPage>
-           ClipRRect(
-             borderRadius: BorderRadius.circular(30),
-             child: const Image(
--              image: AssetImage('assets/dextop_icon.png'),
-+              image: AssetImage('assets/backstage_icon.png'),
-               width: 120,
-               height: 120,
-             ),
+@@ -493,7 +493,7 @@ class _DextopSetupPageState extends State<DextopSetupPage>
+             ClipRRect(
+               borderRadius: BorderRadius.circular(20),
+               child: const Image(
+-                image: AssetImage('assets/dextop_icon.png'),
++                image: AssetImage('assets/backstage_icon.png'),
+                 width: 112,
+                 height: 112,
+               ),
 diff --git a/pubspec.yaml b/pubspec.yaml
-index b46f1771934de727e239c4bdeae6cfe90e694ab1..05b6463a8b71ee7aeff1b8ac634ae611ceb6ad54 100644
+index 177e1ba3525210660f68fbc633177b7dca2b5939..8b34268ede4bbde570f9abffef6dc00fa01c5c91 100644
 --- a/pubspec.yaml
 +++ b/pubspec.yaml
-@@ -35,5 +35,5 @@ flutter:
+@@ -34,5 +34,5 @@ flutter:
    generate: true
    uses-material-design: true
    assets:
@@ -1498,10 +1542,10 @@ index 0000000000000000000000000000000000000000..ddf339741cd10eaab4abf04fc2959a94
 +  });
 +}
 diff --git a/test/control_screen_test.dart b/test/control_screen_test.dart
-index 09e77211b990fe0e92f776d4a9a1a7a174bfbb92..d98dff1a3d206289ae0036457d01b3765afef2b7 100644
+index 89ed9cb119a0e75c6b45faacb5b35f0519707337..34880f24293d00b261adbcbc90d6faad34c4eb01 100644
 --- a/test/control_screen_test.dart
 +++ b/test/control_screen_test.dart
-@@ -36,8 +36,8 @@ void main() {
+@@ -37,8 +37,8 @@ void main() {
      for (var frame = 0; frame < 12; frame++) {
        await tester.pump(const Duration(milliseconds: 50));
      }

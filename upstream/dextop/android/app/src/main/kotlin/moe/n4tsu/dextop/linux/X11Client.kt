@@ -66,7 +66,8 @@ internal class X11Client private constructor(
         fun connect(display: Int): X11Client {
             val socket = LocalSocket(LocalSocket.SOCKET_STREAM)
             socket.connect(LocalSocketAddress("/tmp/.X11-unix/X$display", LocalSocketAddress.Namespace.ABSTRACT))
-            return X11Client(socket, DataInputStream(socket.inputStream.buffered(256 * 1024)), socket.outputStream).apply { setup() }
+            return X11Client(socket, DataInputStream(socket.inputStream.buffered(256 * 1024)), socket.outputStream)
+                .apply { setup(LinuxXAuth.forDisplay(display)) }
         }
     }
 
@@ -104,15 +105,23 @@ internal class X11Client private constructor(
     private fun le(size: Int) = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     private fun pad(n: Int) = (4 - n % 4) % 4
 
-    private fun setup() {
-        output.write(le(12).put('l'.code.toByte()).put(0).putShort(11).putShort(0).putShort(0).putShort(0).putShort(0).array())
+    /** Connection setup, with MIT-MAGIC-COOKIE-1 when the server was started with [cookie]. */
+    private fun setup(cookie: ByteArray? = null) {
+        val name = if (cookie != null) "MIT-MAGIC-COOKIE-1".toByteArray() else ByteArray(0)
+        val data = cookie ?: ByteArray(0)
+        fun padded(length: Int) = (length + 3) and 3.inv()
+        val request = le(12 + padded(name.size) + padded(data.size)).put('l'.code.toByte()).put(0).putShort(11).putShort(0)
+            .putShort(name.size.toShort()).putShort(data.size.toShort()).putShort(0)
+        request.put(name).position(12 + padded(name.size))
+        request.put(data).position(12 + padded(name.size) + padded(data.size))
+        output.write(request.array())
         output.flush()
         val head = ByteArray(8).also(input::readFully)
         val status = head[0].toInt()
         val extra = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN).getShort(6).toInt() and 0xffff
         val body = le(extra * 4).also { input.readFully(it.array()) }
         if (status != 1) {
-            throw IOException("X11 connection refused: " + String(body.array(), Charsets.ISO_8859_1).trim())
+            throw IOException(moe.n4tsu.dextop.localText("uiX11ConnectionRefused") + String(body.array(), Charsets.ISO_8859_1).trim())
         }
         idBase = body.getInt(4)
         idMask = body.getInt(8)
@@ -229,7 +238,7 @@ internal class X11Client private constructor(
             val result = if (checked) {
                 sync() // errors for this no-reply request precede the barrier reply
                 queue.poll() ?: le(0)
-            } else queue.poll(5, TimeUnit.SECONDS) ?: throw IOException("X11 reply timeout (seq $seq)")
+            } else queue.poll(5, TimeUnit.SECONDS) ?: throw IOException(moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiX11ReplyTimeoutSeq0"), seq))
             return result.takeIf { it !== ERROR_REPLY }
         } finally { if (queue != null && seq >= 0) replies.remove(seq) }
     }
@@ -253,6 +262,13 @@ internal class X11Client private constructor(
             request(le(8).put(opcode.toByte()).put(5).putShort(2).putInt(context))
         }
         return true
+    }
+
+    /** Normal toolkit grabs (menus, drags) keep a visible cursor and must not capture Android. */
+    fun pointerCursorHidden(): Boolean {
+        if (xfixesOpcode < 0) return false
+        val image = request(le(4).put(xfixesOpcode.toByte()).put(4).putShort(1), reply = true) ?: return false
+        return LinuxPointerCursor.hidden(image)
     }
 
     fun relativeMotion(dx: Int, dy: Int) = fakeInput(MOTION_NOTIFY, 1, dx, dy)
@@ -340,6 +356,14 @@ internal class X11Client private constructor(
 
     fun mapWindow(window: Int) {
         request(le(8).put(8).put(0).putShort(2).putInt(window))
+    }
+
+    /** Includes unmapped top-levels kept alive by applications that close to the tray. */
+    fun childWindows(window: Int): List<Int> {
+        val reply = request(le(8).put(15).put(0).putShort(2).putInt(window), reply = true) ?: return emptyList()
+        val count = reply.getShort(16).toInt() and 65535
+        if (32L + count * 4L > reply.limit()) return emptyList()
+        return (0 until count).map { reply.getInt(32 + it * 4) }
     }
 
     /** QueryTree's parent, including child surfaces used by SDL/Wine pointer grabs. */
@@ -503,8 +527,16 @@ internal class X11Client private constructor(
     // region MIT-SHM
     /** Attaches shared memory [fd] as segment [segment] (MIT-SHM AttachFd, read-write). */
     fun shmAttachFd(segment: Int, fd: java.io.FileDescriptor) {
-        checkNotNull(request(le(12).put(shmOpcode.toByte()).put(6).putShort(3).putInt(segment).put(0).put(0).putShort(0), fd = fd, checked = true)) { "X server rejected shared memory" }
+        checkNotNull(request(le(12).put(shmOpcode.toByte()).put(6).putShort(3).putInt(segment).put(0).put(0).putShort(0), fd = fd, checked = true)) { moe.n4tsu.dextop.localText("uiXServerRejectedSharedMemory") }
     }
+
+    /**
+     * MIT-SHM Attach of System V segment [shmid] as [segment]: what Xlib's XShmAttach sends for a
+     * Linux program. False when the server refuses it (BadAccess, BadValue).
+     */
+    fun shmAttachSysV(segment: Int, shmid: Int): Boolean = shmOpcode >= 0 &&
+        request(le(16).put(shmOpcode.toByte()).put(1).putShort(4).putInt(segment).putInt(shmid).put(0).put(0).putShort(0),
+            checked = true) != null
 
     fun shmDetach(segment: Int) {
         request(le(8).put(shmOpcode.toByte()).put(2).putShort(2).putInt(segment))

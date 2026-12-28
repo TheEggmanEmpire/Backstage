@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +40,7 @@ import com.eggman.backstage.routines.RoutineResult
 import com.eggman.backstage.routines.RoutineRunRequest
 import com.eggman.backstage.routines.RoutineTools
 import com.eggman.backstage.routines.RoutineValues
+import com.eggman.backstage.ui.BackstageCard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -80,7 +80,7 @@ fun RoutinesSection() {
         message?.let { Text(it) }
         routines.forEach { routine ->
             val blocked = RoutinePlayer.blockedTarget(routine.target, BuildConfig.PLAY_DISTRIBUTION)
-            Card(Modifier.fillMaxWidth()) {
+            BackstageCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
                     Text(routine.name, style = MaterialTheme.typography.titleMedium)
                     Text("${routine.target.label} · ${routine.steps.size} steps", style = MaterialTheme.typography.bodySmall)

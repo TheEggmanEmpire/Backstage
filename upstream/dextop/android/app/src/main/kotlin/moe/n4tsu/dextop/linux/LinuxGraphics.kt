@@ -25,14 +25,7 @@ internal enum class LinuxGpuMode(val id: String) {
 /** How a container's windows reach Plasma. */
 internal enum class LinuxWindowManager(val id: String) {
     /** Xvfb with Dextop's X window manager (per-app windows) and IceWM for the desktop. */
-    DEXTOP("dextop"),
-
-    /**
-     * DroidDeck's layout: Dextop's Wayland compositor as the host, KDE
-     * Plasma's KWin nested in it with Xwayland for X applications, and
-     * gamescope windows for GPU applications (droiddeck-desktop, droiddeck-gpu).
-     */
-    DROIDDECK("droiddeck");
+    DEXTOP("dextop");
 
     companion object {
         fun of(id: String?) = entries.firstOrNull { it.id == id } ?: DEXTOP
@@ -60,24 +53,62 @@ internal object LinuxSettings {
 
     @Synchronized fun reset() { file.delete() }
 
+    /**
+     * The global settings. "gpu" saved in the file is the user's own choice; without one it is
+     * the device test's recommendation ([LinuxGpuProbe]) once there is one, and until then Turnip
+     * on Adreno 6xx–8xx and VirGL, which runs on any GPU, elsewhere. "gpuChosen" says which.
+     */
     @Synchronized
     fun read(): JSONObject = load(file).also {
-        // Turnip on Adreno 6xx–8xx; VirGL, which runs on any GPU, elsewhere.
-        if (!it.has("gpu")) it.put("gpu", (if (LinuxGraphics.turnipCapable) LinuxGpuMode.TURNIP else LinuxGpuMode.HARDWARE).id)
+        val chosen = it.has("gpu")
+        it.put("gpuChosen", chosen)
+        // A result of an older test (an earlier rule) recommends nothing until the device is tested again.
+        if (!chosen) it.put("gpu", it.optJSONObject("gpuProbe")?.takeIf { probe -> probe.optInt("version") >= LinuxGpuProbe.VERSION }
+            ?.optString("recommended")?.takeIf { id -> id.isNotEmpty() }
+            ?: (if (LinuxGraphics.turnipCapable) LinuxGpuMode.TURNIP else LinuxGpuMode.HARDWARE).id)
+        if (!it.has("landlockFastPath")) it.put("landlockFastPath", true)
+        it.put("fastPathMode", LinuxFastMode.from(it.optString("fastPathMode")).id)
+        if (!it.has("uiScale")) it.put("uiScale", 100)
+        if (!it.has("dnsServers")) it.put("dnsServers", org.json.JSONArray())
         if (!it.has("defaultContainer")) it.put("defaultContainer", "")
     }
 
+    /** Records the device test's result; its recommendation applies while the user has not chosen. */
+    @Synchronized
+    fun writeProbe(result: JSONObject) {
+        val raw = load(file)
+        save(file, raw.put("gpuProbe", result))
+    }
+
+    @Synchronized
+    fun probe(): JSONObject? = load(file).optJSONObject("gpuProbe")
+
     @Synchronized
     fun write(update: JSONObject): JSONObject {
-        val merged = read()
+        // Only what was asked for is saved: a renderer is stored once the user picks one.
+        val merged = load(file)
+        if (update.has("uiScale")) merged.put("uiScale", LinuxUiScale.validate(update.getInt("uiScale")))
+        if (update.has("dnsServers")) {
+            val servers = update.getJSONArray("dnsServers")
+            require(servers.length() <= 3) { moe.n4tsu.dextop.localText("uiUseUpToThreeDNSServers") }
+            val values = (0 until servers.length()).map { servers.getString(it) }
+            values.forEach(LinuxNetworkLink::validateDnsAddress)
+            LinuxNetworkLink.resolver(values)
+            merged.put("dnsServers", org.json.JSONArray(values.distinct()))
+        }
         update.optString("gpu").takeIf { it.isNotEmpty() }?.let { merged.put("gpu", LinuxGpuMode.of(it).id) }
+        // Back to the device test's recommendation.
+        if (update.optBoolean("gpuRecommended")) merged.remove("gpu")
+        if (update.has("landlockFastPath")) merged.put("landlockFastPath", update.getBoolean("landlockFastPath"))
+        if (update.has("fastPathMode")) merged.put("fastPathMode", LinuxFastMode.from(update.getString("fastPathMode")).id)
         if (update.has("flatpakCompatibility")) merged.put("flatpakCompatibility", update.getBoolean("flatpakCompatibility"))
+        if (update.has("hardLinks")) merged.put("hardLinks", update.getBoolean("hardLinks"))
         if (update.has("defaultContainer")) {
             val id = update.optString("defaultContainer")
             merged.put("defaultContainer", id.takeIf { runCatching { LinuxPaths.container(it).isDirectory }.getOrDefault(false) } ?: "")
         }
         save(file, merged)
-        return merged
+        return read()
     }
 
     /** [id]'s own settings; a missing "gpu" follows the global default. */
@@ -85,7 +116,7 @@ internal object LinuxSettings {
     fun readContainer(id: String): JSONObject = load(containerFile(id))
 
     private val APP_MODES = mapOf(
-        "display" to setOf("x11", "wayland"),
+        "display" to setOf("x11", "wayland", LinuxGpuWindow.MODE),
         "renderer" to setOf("software"),
         "gl" to setOf("override"),
     )
@@ -102,6 +133,18 @@ internal object LinuxSettings {
             val gpu = update.optString("gpu")
             if (gpu.isEmpty()) merged.remove("gpu") else merged.put("gpu", LinuxGpuMode.of(gpu).id)
         }
+        // The full desktop's session: a preset id, or "custom" with "desktopCommand"; "" is IceWM.
+        if (update.has("desktop")) {
+            val desktop = update.optString("desktop")
+            if (desktop.isEmpty()) merged.remove("desktop") else merged.put("desktop", LinuxDesktopSessions.of(desktop).id)
+        }
+        if (update.has("desktopCommand")) {
+            val command = update.optString("desktopCommand").trim()
+            require(LinuxDesktopSessions.validCommand(command)) {
+                moe.n4tsu.dextop.InlineStrings.format(moe.n4tsu.dextop.localText("uiUseOneLineOfUpTo0Characters"), LinuxDesktopSessions.MAX_COMMAND)
+            }
+            if (command.isEmpty()) merged.remove("desktopCommand") else merged.put("desktopCommand", command)
+        }
         if (update.has("wm")) {
             val wm = update.optString("wm")
             if (wm.isEmpty()) merged.remove("wm") else merged.put("wm", LinuxWindowManager.of(wm).id)
@@ -111,6 +154,7 @@ internal object LinuxSettings {
         if (app.isNotEmpty() && '/' !in app && update.has("appSettings")) {
             val choices = JSONObject()
             update.optJSONObject("appSettings")?.let { given ->
+                if (given.has("uiScale")) choices.put("uiScale", LinuxUiScale.validate(given.getInt("uiScale")))
                 for ((key, allowed) in APP_MODES) given.optString(key).takeIf { it in allowed }?.let { choices.put(key, it) }
             }
             val apps = merged.optJSONObject("apps") ?: JSONObject()
@@ -121,11 +165,22 @@ internal object LinuxSettings {
         return merged
     }
 
-    /** [id]'s window manager: its own choice, else DroidDeck's for the DroidDeck runtime. */
+    fun uiScale(id: String, desktopId: String): Int =
+        LinuxUiScale.resolve(read().optInt("uiScale", 100), appMode(id, desktopId).let {
+            if (it.has("uiScale")) it.getInt("uiScale") else null
+        })
+
+    fun customResolver(): String? {
+        val servers = read().getJSONArray("dnsServers")
+        return LinuxNetworkLink.resolver((0 until servers.length()).map { servers.getString(it) })
+    }
+
+    fun desktopSession(id: String): LinuxDesktopChoice = readContainer(id).let {
+        LinuxDesktopChoice(LinuxDesktopSessions.of(it.optString("desktop")), it.optString("desktopCommand"))
+    }
+
     fun windowManager(id: String): LinuxWindowManager =
-        readContainer(id).optString("wm").takeIf { it.isNotEmpty() }?.let(LinuxWindowManager::of)
-            ?: if (load(LinuxPaths.config(id)).optString("distro") == LinuxCatalog.DROIDDECK_RUNTIME) LinuxWindowManager.DROIDDECK
-            else LinuxWindowManager.DEXTOP
+        LinuxWindowManager.of(readContainer(id).optString("wm"))
 
     val gpuMode: LinuxGpuMode get() = supported(LinuxGpuMode.of(read().optString("gpu")))
 
@@ -211,6 +266,10 @@ internal class LinuxGraphics(private val nativeLibraryDir: String) {
             log("VirGL renderer is not packaged; using software rendering")
             return false
         }
+        return startServer(containerId, log)
+    }
+
+    private fun startServer(containerId: String, log: (String) -> Unit): Boolean {
         val logFile = File(LinuxPaths.container(containerId), "virgl.log")
         val process = runCatching {
             ProcessBuilder(
@@ -239,26 +298,52 @@ internal class LinuxGraphics(private val nativeLibraryDir: String) {
     fun stopAll() = servers.keys.toList().forEach(::stop)
 
     /** Environment of container processes: Turnip + Zink, virpipe while the renderer runs, otherwise llvmpipe. */
-    fun environment(containerId: String): List<String> = ((if (usesTurnip(containerId)) listOf(
-        "VK_ICD_FILENAMES=${LinuxCatalog.TURNIP_ICD}",
-        "GALLIUM_DRIVER=zink",
-        // Xvfb has no DRI3; present through CPU-visible images (XPutImage).
-        "MESA_VK_WSI_DEBUG=sw",
-        "LIBGL_KOPPER_DRI2=true",
-    ) else if (running(containerId)) listOf(
-        "GALLIUM_DRIVER=virpipe",
-        // virgl on a GLES host offers a compatibility profile below what
-        // desktop applications ask for; the core features are there.
-        "MESA_GL_VERSION_OVERRIDE=4.3COMPAT",
-        "MESA_GLSL_VERSION_OVERRIDE=430",
-        "MESA_GLES_VERSION_OVERRIDE=3.2",
-    ) else listOf("GALLIUM_DRIVER=llvmpipe")) +
-        if (usesTurnip(containerId) || running(containerId)) listOf(
-            "MOZ_WEBRENDER=1", "MOZ_ACCELERATED=1", "GSK_RENDERER=gl",
-            "QSG_RHI_BACKEND=opengl", "QSG_RHI_PREFER_SOFTWARE_RENDERER=0",
-            "QT_WIDGETS_RHI=1", "QT_WIDGETS_RHI_BACKEND=opengl",
-        ) else emptyList()) +
-        (if (usesTurnip(containerId)) LinuxGpuRuntime.environment(LinuxPaths.rootfs(containerId)) else emptyList())
+    fun environment(containerId: String): List<String> = environmentFor(containerId, when {
+        usesTurnip(containerId) -> LinuxGpuMode.TURNIP
+        running(containerId) -> LinuxGpuMode.HARDWARE
+        else -> LinuxGpuMode.SOFTWARE
+    })
+
+    /** The environment that draws with [mode]; VirGL needs its renderer running ([ensureFor]). */
+    fun environmentFor(containerId: String, mode: LinuxGpuMode): List<String> = (when (mode) {
+        LinuxGpuMode.TURNIP -> listOf(
+            "VK_ICD_FILENAMES=${LinuxCatalog.TURNIP_ICD}",
+            "GALLIUM_DRIVER=zink",
+            // Xvfb has no DRI3; present through CPU-visible images (XPutImage).
+            "MESA_VK_WSI_DEBUG=sw",
+            "LIBGL_KOPPER_DRI2=true",
+        )
+        LinuxGpuMode.HARDWARE -> listOf(
+            "GALLIUM_DRIVER=virpipe",
+            // virgl on a GLES host offers a compatibility profile below what
+            // desktop applications ask for; the core features are there.
+            "MESA_GL_VERSION_OVERRIDE=4.3COMPAT",
+            "MESA_GLSL_VERSION_OVERRIDE=430",
+            "MESA_GLES_VERSION_OVERRIDE=3.2",
+        )
+        LinuxGpuMode.SOFTWARE -> listOf("GALLIUM_DRIVER=llvmpipe")
+    }) + (if (mode != LinuxGpuMode.SOFTWARE) listOf(
+        "MOZ_WEBRENDER=1", "MOZ_ACCELERATED=1", "GSK_RENDERER=gl",
+        "QSG_RHI_BACKEND=opengl", "QSG_RHI_PREFER_SOFTWARE_RENDERER=0",
+        "QT_WIDGETS_RHI=1", "QT_WIDGETS_RHI_BACKEND=opengl",
+    ) else emptyList()) +
+        (if (mode == LinuxGpuMode.TURNIP) LinuxGpuRuntime.environment(LinuxPaths.rootfs(containerId)) else emptyList())
+
+    /** The GPU path this device and [containerId] can use, before any setting: Turnip where built, else VirGL. */
+    fun candidate(containerId: String): LinuxGpuMode? = when {
+        turnipInstalled(containerId) -> LinuxGpuMode.TURNIP
+        available -> LinuxGpuMode.HARDWARE
+        else -> null
+    }
+
+    /** Starts the VirGL renderer of [containerId] for a test, whatever the setting; false when it cannot run. */
+    @Synchronized
+    fun ensureFor(containerId: String, log: (String) -> Unit): Boolean {
+        if (running(containerId)) return true
+        stop(containerId)
+        if (!available) return false
+        return startServer(containerId, log)
+    }
 
     /**
      * Settings plus the live renderer state, for the Linux settings screens:
@@ -275,7 +360,10 @@ internal class LinuxGraphics(private val nativeLibraryDir: String) {
                         else -> LinuxGpuMode.SOFTWARE
                     }
                     put(dir.name, LinuxSettings.readContainer(dir.name).put("gpuEffective", effective.id)
-                        .put("wmEffective", LinuxSettings.windowManager(dir.name).id))
+                        .put("wmEffective", LinuxSettings.windowManager(dir.name).id)
+                        // The experimental KDE Plasma desktop session (LinuxDesktopSessions.PLASMA).
+                        .put("plasmaInstalled", File(LinuxPaths.rootfs(dir.name), "usr/bin/startplasma-x11").isFile)
+                        .put("plasmaPackages", org.json.JSONArray(LinuxDesktopSessions.PLASMA_PACKAGES)))
                 }
             }
         })

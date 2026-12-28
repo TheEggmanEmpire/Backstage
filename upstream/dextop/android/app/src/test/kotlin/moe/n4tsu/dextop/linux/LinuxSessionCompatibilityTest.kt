@@ -8,6 +8,21 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class LinuxSessionCompatibilityTest {
+    @Test fun npmWrapperAppearsOnlyWhenInstalledAndPreservesCustomLaunchers() {
+        val root = Files.createTempDirectory("linux-npm").toFile()
+        try {
+            val target = File(root, "usr/local/bin/npm")
+            LinuxSessionCompatibility.stageNpm(root)
+            kotlin.test.assertFalse(target.exists())
+            File(root, "usr/bin/npm").apply { parentFile.mkdirs(); writeText("package npm") }
+            LinuxSessionCompatibility.stageNpm(root)
+            kotlin.test.assertContains(target.readText(), "DEXTOP_HARDLINK_COPY=1")
+            target.writeText("custom npm")
+            LinuxSessionCompatibility.stageNpm(root)
+            assertEquals("custom npm", target.readText())
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun systemServicesUseTheSharedBusAndKeepPackageKitOutsideFakeroot() {
         val root = Files.createTempDirectory("linux-system-services").toFile()
         try {
@@ -55,6 +70,13 @@ class LinuxSessionCompatibilityTest {
                 parentFile!!.mkdirs(); writeText("export LANG=ja_JP.UTF-8\nexport CUSTOM_SETTING=1\n")
             }
             LinuxSessionCompatibility.install(root, native.path, "dextop-cfresh", true)
+            assertEquals("abstract\n", File(root, "etc/dextop/socket-transport").readText())
+            assertContentEquals(kotlin.test.assertNotNull(LinuxSessionCompatibility.script("dextop-keyring-unlock")),
+                File(root, "usr/local/libexec/dextop-keyring-unlock").readBytes())
+            val macosLauncher = kotlin.test.assertNotNull(LinuxSessionCompatibility.script("macos/launch_app.py"))
+            assertContentEquals(macosLauncher, File(root, "usr/local/lib/dextop/macos/launch_app.py").readBytes())
+            val macosInstaller = kotlin.test.assertNotNull(LinuxSessionCompatibility.script("macos/runtime_archive.py"))
+            assertContentEquals(macosInstaller, File(root, "usr/local/lib/dextop/macos/runtime_archive.py").readBytes())
             val installed = env.readText()
             val audioConfigs = listOf("client.conf.d", "client-rt.conf.d").map {
                 File(root, "etc/pipewire/$it/99-dextop-session.conf")
@@ -67,10 +89,16 @@ class LinuxSessionCompatibilityTest {
             kotlin.test.assertContains(installed, "export CUSTOM_SETTING=1")
             kotlin.test.assertTrue(File(root, "usr/local/share/vulkan/implicit_layer.d/dextop-xvfb.json").isFile)
             LinuxSessionCompatibility.install(root, native.path, "dextop-cfresh", true)
+            assertEquals("abstract\n", File(root, "etc/dextop/socket-transport").readText())
+            assertContentEquals(kotlin.test.assertNotNull(LinuxSessionCompatibility.script("dextop-keyring-unlock")),
+                File(root, "usr/local/libexec/dextop-keyring-unlock").readBytes())
             assertEquals(installed, env.readText())
             policy.writeText("invalid\n")
             audioConfigs.first().writeText("module.rt.args = { rtportal.enabled = true }\n")
             LinuxSessionCompatibility.install(root, native.path, "dextop-cfresh", true)
+            assertEquals("abstract\n", File(root, "etc/dextop/socket-transport").readText())
+            assertContentEquals(kotlin.test.assertNotNull(LinuxSessionCompatibility.script("dextop-keyring-unlock")),
+                File(root, "usr/local/libexec/dextop-keyring-unlock").readBytes())
             assertEquals("xvfb\n", policy.readText())
             audioConfigs.forEach { assertEquals(audioPolicy, it.readText()) }
             assertEquals(installed, env.readText())
@@ -97,7 +125,7 @@ class LinuxSessionCompatibilityTest {
             val expected = config.readText()
             source.writeBytes(byteArrayOf(2, 3))
             LinuxSessionCompatibility.stage(root, native.path)
-            assertEquals("${LinuxSessionCompatibility.GUEST_PRELOAD}\n${LinuxSessionCompatibility.GUEST_SOCKET_SHIM}\n${LinuxProotFastPath.LIBRARY}\n# user's preload\n/usr/local/lib/custom.so\n", expected)
+            assertEquals("${LinuxProot.GUEST_LIBRARY_DIR}/libdextop_androidproc.so\n${LinuxSessionCompatibility.GUEST_PRELOAD}\n${LinuxSessionCompatibility.GUEST_SOCKET_SHIM}\n# user's preload\n/usr/local/lib/custom.so\n", expected)
             assertEquals(expected, config.readText())
             assertContentEquals(byteArrayOf(2, 3), File(root, LinuxSessionCompatibility.GUEST_PRELOAD.removePrefix("/")).readBytes())
         } finally { dir.deleteRecursively() }

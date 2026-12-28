@@ -12,7 +12,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.eggman.backstage.agent.api.TaskSnapshot
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.ui.AgentViewModel
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.StatusText
 import com.eggman.backstage.ui.chat.PlanCard
 import com.eggman.backstage.ui.chat.SubAgentsCard
@@ -48,7 +48,7 @@ fun HistoryScreen(vm: AgentViewModel, modifier: Modifier = Modifier) {
 
     Column(modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Task history", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text("Task history", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
             IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Refresh") }
         }
         val list = items
@@ -57,7 +57,7 @@ fun HistoryScreen(vm: AgentViewModel, modifier: Modifier = Modifier) {
             list.isEmpty() -> Text("No tasks yet.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             else -> LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(list, key = { it.id }) { s ->
-                    Card(Modifier.fillMaxWidth().clickable { expanded = if (expanded == s.id) null else s.id }) {
+                    BackstageCard(Modifier.fillMaxWidth(), onClick = { expanded = if (expanded == s.id) null else s.id }) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(statusLabel(s.status), style = MaterialTheme.typography.labelMedium,

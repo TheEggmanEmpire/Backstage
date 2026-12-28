@@ -2715,7 +2715,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get linuxSetupTitle => 'Linux 设置';
 
   @override
-  String get linuxSetupIntro => '按照你的使用方式准备 Linux。依次选择桌面、语言、输入法和应用。';
+  String get linuxSetupIntro => '按照你的使用方式准备 Linux。依次选择语言、输入法和应用。';
 
   @override
   String get linuxSetupExisting =>
@@ -2746,8 +2746,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get linuxSetupDone => 'Linux 已准备就绪';
 
   @override
-  String get linuxSetupDoneDetail =>
-      '可在 Linux 标签页打开桌面，或从 Plasma 启动单个 Linux 应用。Fcitx 5 用 Ctrl+Space 切换输入法。';
+  String get linuxSetupDoneDetail => '可以从 Linux 标签页打开应用。';
 
   @override
   String get linuxSetupNext => '下一步';
@@ -2865,10 +2864,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get linuxSetupSteamDetail =>
       'Valve 的 Steam（ARM64 版）。首次使用时从 Valve 获取；Proton 和 FEX 由 Steam 自行安装。';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'DroidDeck 运行时自带 KDE Plasma 桌面（KWin、Xwayland）、字体和输入法，因此跳过 IceWM、语言和输入步骤。';
 
   @override
   String get linuxSetupStorage =>
@@ -3028,8 +3023,7 @@ class AppLocalizationsZh extends AppLocalizations {
       'Linux 应用直接使用 Adreno GPU（Vulkan 和 OpenGL 4.6）。最快，适合游戏。';
 
   @override
-  String get linuxGpuTurnipSetup =>
-      '在容器设置中启用 3D 图形后可用（构建约需 30 分钟）。在此之前使用 VirGL。';
+  String get linuxGpuTurnipSetup => '修复容器后可用。在此之前使用 VirGL。';
 
   @override
   String get linuxSetupPhaseGpu => '正在构建 GPU 驱动（Turnip）';
@@ -3118,4 +3112,38 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get nativeShortcutStartDisplay => '启动 Dextop';
+
+  @override
+  String get androidDisplayTileLabel => 'Dextop 显示器';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting => '虚拟指针已停止，正在重新连接…';
+
+  @override
+  String get nativeVirtualPointerRecovered => '虚拟指针已重新连接';
+
+  @override
+  String get uiRunningVirtualPointerStopped => '运行中 · 虚拟指针已停止（正在重新连接）';
+
+  @override
+  String get uiGestureFingerCount => '手势手指数';
+
+  @override
+  String get uiGestureThreeFingers => '三指';
+
+  @override
+  String get uiGestureFourFingers => '四指';
+
+  @override
+  String get uiPenDirectInput => '手写笔直接输入';
+
+  @override
+  String get uiPenDirectInputHint => 'S Pen 等手写笔在所有模式下都直接操作触碰的位置，手指仍作为触控板';
+
+  @override
+  String get uiFloatingMenuButton => '菜单按钮';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      '用手指触摸屏幕时，会显示几秒钟可打开菜单的按钮。可拖到任意位置；在边缘附近松开会吸附到边缘';
 }

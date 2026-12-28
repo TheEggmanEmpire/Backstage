@@ -12,6 +12,10 @@ class _DextopAppState extends State<DextopApp> {
   bool? setupCompleted;
   bool? desktopWindow;
 
+  /// Setup skipped from its first page to use only Linux (the Android execution mode):
+  /// the home screen opens with the Dextop desktop features locked until setup is done.
+  var linuxOnly = false;
+
   /// Shown on an external display (DeX, Dextop's desktop): a window with a title bar
   /// and no status bar, although Android still reports a status bar inset.
   bool externalDisplay = false;
@@ -22,6 +26,17 @@ class _DextopAppState extends State<DextopApp> {
     loadThemeMode();
     loadSetupState();
     loadLaunchContext();
+    windowModeSubscription = NativeDisplayEvents.stream
+        .where((call) => call.method == 'windowModeChanged')
+        .listen((_) => loadLaunchContext());
+  }
+
+  StreamSubscription<MethodCall>? windowModeSubscription;
+
+  @override
+  void dispose() {
+    windowModeSubscription?.cancel();
+    super.dispose();
   }
 
   Future<void> loadLaunchContext() async {
@@ -29,7 +44,11 @@ class _DextopAppState extends State<DextopApp> {
     if (mounted) {
       setState(() {
         desktopWindow = context['desktopWindow'] == true;
-        externalDisplay = context['externalDisplay'] == true;
+        // No status bar overlaps the window on another display or in a
+        // freeform window, so its top inset is only an empty gap.
+        externalDisplay = context['externalDisplay'] == true ||
+            context['windowed'] == true;
+        DextopExpressive.applyLaunchContext(context);
         // M3E bars read the raw inset, not MediaQuery.
         M3ESafeArea.ignoreTop = externalDisplay;
       });
@@ -39,6 +58,8 @@ class _DextopAppState extends State<DextopApp> {
   Future<void> loadSetupState() async {
     final preferences = await SharedPreferences.getInstance();
     final completed = preferences.getBool('setup_completed') ?? false;
+    final onlyLinux =
+        !completed && (preferences.getBool('linux_only_mode') ?? false);
     if (!completed) {
       // Mark the current gesture guide as known as soon as a fresh 1.1.0+
       // installation starts. Updated installations already have setup marked
@@ -47,11 +68,20 @@ class _DextopAppState extends State<DextopApp> {
         'multi_touch_upgrade_notice_acknowledged',
         true,
       );
-      await preferences.setString('last_launched_app_version', '1.1.0');
     }
     if (mounted) {
-      setState(() => setupCompleted = completed);
+      setState(() {
+        setupCompleted = completed;
+        linuxOnly = onlyLinux;
+      });
     }
+  }
+
+  /// Leaves the Linux-only home for Dextop's full setup.
+  Future<void> startFullSetup() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool('linux_only_mode', false);
+    if (mounted) setState(() => linuxOnly = false);
   }
 
   Future<void> loadThemeMode() async {
@@ -77,9 +107,9 @@ class _DextopAppState extends State<DextopApp> {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
-      theme: appTheme(Brightness.light),
-      darkTheme: appTheme(Brightness.dark),
-      builder: (context, child) => LinuxExpressive(
+      theme: DextopExpressive.buildMuiTheme(Brightness.light),
+      darkTheme: DextopExpressive.buildMuiTheme(Brightness.dark),
+      builder: (context, child) => DextopExpressive(
         child: MediaQuery.removePadding(
           context: context,
           removeTop: externalDisplay,
@@ -88,87 +118,26 @@ class _DextopAppState extends State<DextopApp> {
       ),
       localizationsDelegates: const [
         AppLocalizations.delegate,
-        GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
-        linuxMaterialUiLocalizations,
+        dextopMaterialUiLocalizations,
       ],
       supportedLocales: AppLocalizations.supportedLocales,
       home: setupCompleted == null || desktopWindow == null
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
-          : setupCompleted == false
+          ? const Scaffold(body: Center(child: M3ELoadingIndicator()))
+          : setupCompleted == false && !linuxOnly
           ? DextopSetupPage(
               onCompleted: () => setState(() => setupCompleted = true),
+              onLinuxOnly: () => setState(() => linuxOnly = true),
             )
           : HomeScreen(
+              key: ValueKey(setupCompleted == false ? 'home-linux' : 'home'),
               themeMode: themeMode,
               onThemeModeChanged: setThemeMode,
               desktopWindow: desktopWindow!,
+              linuxOnly: setupCompleted == false,
+              onStartSetup: startFullSetup,
             ),
-    );
-  }
-
-  ThemeData appTheme(Brightness brightness) {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xff6750a4),
-      brightness: brightness,
-      dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
-    );
-    return ThemeData(
-      useMaterial3: true,
-      brightness: brightness,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surface,
-      textTheme: const TextTheme(
-        displaySmall: TextStyle(
-          fontSize: 38,
-          height: 1.12,
-          fontWeight: FontWeight.w300,
-        ),
-        headlineMedium: TextStyle(
-          fontSize: 29,
-          height: 1.2,
-          fontWeight: FontWeight.w500,
-        ),
-        titleLarge: TextStyle(
-          fontSize: 21,
-          height: 1.28,
-          fontWeight: FontWeight.w600,
-        ),
-        titleMedium: TextStyle(
-          fontSize: 17,
-          height: 1.35,
-          fontWeight: FontWeight.w600,
-        ),
-        bodyLarge: TextStyle(fontSize: 16, height: 1.5),
-        bodyMedium: TextStyle(fontSize: 14, height: 1.5),
-        labelLarge: TextStyle(
-          fontSize: 14,
-          height: 1.4,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surfaceContainer,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        height: 76,
-        elevation: 0,
-        backgroundColor: scheme.surfaceContainer,
-        indicatorColor: scheme.secondaryContainer,
-        indicatorShape: const StadiumBorder(),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(64, 56),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -338,12 +307,15 @@ class NativeBridge {
         },
       ) ??
       {};
-  Future<void> setDisplayDensity(int displayId, int dpi) =>
-      channel.invokeMethod('setDisplayDensity', {'displayId': displayId, 'dpi': dpi});
+  Future<void> setDisplayDensity(int displayId, int dpi) => channel
+      .invokeMethod('setDisplayDensity', {'displayId': displayId, 'dpi': dpi});
   Future<void> setDisplayRotation(int displayId, int rotation) =>
-      channel.invokeMethod('setDisplayRotation', {'displayId': displayId, 'rotation': rotation});
-  Future<int?> displayPhysicalDensity(int displayId) =>
-      channel.invokeMethod<int>('displayPhysicalDensity', {'displayId': displayId});
+      channel.invokeMethod('setDisplayRotation', {
+        'displayId': displayId,
+        'rotation': rotation,
+      });
+  Future<int?> displayPhysicalDensity(int displayId) => channel
+      .invokeMethod<int>('displayPhysicalDensity', {'displayId': displayId});
   Future<Map<String, dynamic>> displayEnvironmentSettings() async =>
       await channel.invokeMapMethod<String, dynamic>(
         'displayEnvironmentSettings',
@@ -369,8 +341,17 @@ class NativeBridge {
 
   /// Shows the desktop on the external screen: "off", "external" or "mirror".
   Future<String> setExternalDisplay(String mode) async =>
-      await channel.invokeMethod<String>('setExternalDisplay', {'mode': mode}) ??
+      await channel.invokeMethod<String>('setExternalDisplay', {
+        'mode': mode,
+      }) ??
       'failed';
+
+  /// Sets one screen's scale (percent, 100 = recommended) on the extended desktop.
+  Future<void> setExtendedDisplayScale(int displayId, int percent) =>
+      channel.invokeMethod('setExtendedDisplayScale', {
+        'displayId': displayId,
+        'percent': percent,
+      });
 
   /// Re-reads Dextop Plasma appearance preferences on the running desktop.
   Future<void> plasmaSettingsChanged() =>

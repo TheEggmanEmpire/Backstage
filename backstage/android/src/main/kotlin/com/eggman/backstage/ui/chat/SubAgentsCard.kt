@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Smartphone
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.eggman.backstage.agent.api.SubAgentStatus
 import com.eggman.backstage.agent.api.SubAgentView
+import com.eggman.backstage.ui.BackstageCard
 
 @Composable
 fun SubAgentsCard(subAgents: List<SubAgentView>, modifier: Modifier = Modifier) {
@@ -48,7 +48,7 @@ fun SubAgentsCard(subAgents: List<SubAgentView>, modifier: Modifier = Modifier) 
     val scrollable = subAgents.size > 3 || subAgents.any { it.id in expandedIds || (it.screenOwner != null && !it.status.finished) }
     val rowsModifier = if (scrollable) Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState()) else Modifier
 
-    Card(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+    BackstageCard(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(SubAgentText.headline(subAgents), style = MaterialTheme.typography.labelLarge)
             Column(rowsModifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {

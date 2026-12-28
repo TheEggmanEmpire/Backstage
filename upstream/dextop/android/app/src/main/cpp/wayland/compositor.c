@@ -113,6 +113,7 @@ struct surface {
     struct linux_gpu_image *gpu_shm;
     struct viewport_state view, pending_view;
     struct wl_resource *viewport;
+    struct wl_resource *fractional_scale;
     struct wl_list presentation_feedback; /* pending until wl_surface.commit */
     struct wl_list committed_feedback;
 #endif
@@ -144,6 +145,7 @@ struct xdg {
     bool mapped;
     bool client_decorated;
     bool maximized;
+    bool fullscreen; /* granted by Plasma (CMD_STATE), announced in configure */
     uint32_t window_id;
     int32_t geo_x, geo_y, geo_w, geo_h;
     bool has_geometry;
@@ -1153,6 +1155,7 @@ static void surface_resource_destroy(struct wl_resource *resource) {
 #ifdef DEXTOP_WAYLAND_GPU
     presentation_discard(surface);
     if (surface->viewport) wl_resource_set_user_data(surface->viewport, NULL);
+    if (surface->fractional_scale) wl_resource_set_user_data(surface->fractional_scale, NULL);
 #endif
     struct comp *comp = surface->comp;
     struct wl_resource *callback, *tmp;
@@ -1666,9 +1669,16 @@ static void xdg_send_configure(struct xdg *xdg) {
     } else {
         struct wl_array states;
         wl_array_init(&states);
+        /* MAXIMIZED is the host's actual state, not a decoration hint.
+         * Faking it for normal windows breaks client caption toggles and
+         * prevents a manual resize from leaving maximized state. */
         if (xdg->maximized) {
             uint32_t *state = wl_array_add(&states, sizeof(uint32_t));
             if (state) *state = XDG_TOPLEVEL_STATE_MAXIMIZED;
+        }
+        if (xdg->fullscreen) {
+            uint32_t *state = wl_array_add(&states, sizeof(uint32_t));
+            if (state) *state = XDG_TOPLEVEL_STATE_FULLSCREEN;
         }
         if (comp->keyboard_focus && xdg->surface && comp->keyboard_focus == xdg->surface) {
             uint32_t *s = wl_array_add(&states, sizeof(uint32_t));
@@ -1791,7 +1801,16 @@ static void toplevel_max_size(struct wl_client *c, struct wl_resource *r, int32_
     xdg->pending_max_w = w; xdg->pending_max_h = h; xdg->pending_size_hints = true;
 }
 static void toplevel_noop(struct wl_client *c, struct wl_resource *r) {}
-static void toplevel_fullscreen(struct wl_client *c, struct wl_resource *r, struct wl_resource *output) {}
+/* Full-screen requests go to Plasma, which answers with CMD_STATE (and the screen's size). */
+static void toplevel_fullscreen_request(struct wl_resource *r, int enabled) {
+    struct xdg *xdg = wl_resource_get_user_data(r);
+    if (!xdg) return;
+    char json[96];
+    snprintf(json, sizeof(json), "{\"type\":\"fullscreen\",\"id\":%u,\"enabled\":%s}", xdg->window_id, enabled ? "true" : "false");
+    emit(xdg->comp, json);
+}
+static void toplevel_fullscreen(struct wl_client *c, struct wl_resource *r, struct wl_resource *output) { toplevel_fullscreen_request(r, 1); }
+static void toplevel_unfullscreen(struct wl_client *c, struct wl_resource *r) { toplevel_fullscreen_request(r, 0); }
 
 static void toplevel_minimize(struct wl_client *c, struct wl_resource *r) {
     struct xdg *xdg = wl_resource_get_user_data(r);
@@ -1806,7 +1825,7 @@ static const struct xdg_toplevel_interface toplevel_impl = {
     .set_app_id = toplevel_app_id, .show_window_menu = toplevel_menu, .move = toplevel_move,
     .resize = toplevel_resize, .set_max_size = toplevel_max_size, .set_min_size = toplevel_min_size,
     .set_maximized = toplevel_maximize, .unset_maximized = toplevel_unmaximize,
-    .set_fullscreen = toplevel_fullscreen, .unset_fullscreen = toplevel_noop,
+    .set_fullscreen = toplevel_fullscreen, .unset_fullscreen = toplevel_unfullscreen,
     .set_minimized = toplevel_minimize,
 };
 
@@ -1882,6 +1901,23 @@ static void xdg_surface_get_toplevel(struct wl_client *client, struct wl_resourc
     struct xdg *xdg = wl_resource_get_user_data(resource);
     xdg->role = wl_resource_create(client, &xdg_toplevel_interface, wl_resource_get_version(resource), id);
     wl_resource_set_implementation(xdg->role, &toplevel_impl, xdg, role_resource_destroy);
+    /* xdg-shell 5: without wm_capabilities a client takes it that the compositor can neither
+     * maximize, minimize nor go full screen, and leaves those buttons out (Chrome, GTK 4).
+     * Dextop's windows do all of them; sent before the first configure. */
+    if (wl_resource_get_version(xdg->role) >= XDG_TOPLEVEL_WM_CAPABILITIES_SINCE_VERSION) {
+        struct wl_array capabilities;
+        wl_array_init(&capabilities);
+        uint32_t values[] = {
+            XDG_TOPLEVEL_WM_CAPABILITIES_MAXIMIZE, XDG_TOPLEVEL_WM_CAPABILITIES_FULLSCREEN,
+            XDG_TOPLEVEL_WM_CAPABILITIES_MINIMIZE,
+        };
+        for (size_t i = 0; i < sizeof(values) / sizeof(*values); i++) {
+            uint32_t *slot = wl_array_add(&capabilities, sizeof(uint32_t));
+            if (slot) *slot = values[i];
+        }
+        xdg_toplevel_send_wm_capabilities(xdg->role, &capabilities);
+        wl_array_release(&capabilities);
+    }
     xdg_register(xdg);
 }
 
@@ -2348,7 +2384,9 @@ static void constraint_state(struct pointer_constraint *c, bool active) {
         else zwp_confined_pointer_v1_send_unconfined(c->resource);
     }
     if (!active && !c->persistent) c->spent = true;
-    if (c->surface && c->surface->xdg) {
+    /* Only a locked pointer (relative mouse look) hides the cursor and takes Android's pointer
+     * capture; a confined one keeps its cursor and moves as usual inside its region. */
+    if (c->locked && c->surface && c->surface->xdg) {
         char json[160];
         snprintf(json, sizeof(json), "{\"type\":\"pointer-capture\",\"id\":%u,\"capture\":%s}",
                  c->surface->xdg->window_id, active ? "true" : "false");
@@ -2536,6 +2574,10 @@ static void bind_viewporter(struct wl_client *client, void *data, uint32_t versi
 }
 
 /* ----------------------------------------------------------------- input */
+
+#ifdef DEXTOP_WAYLAND_GPU
+#include "fractional_scale.inc"
+#endif
 
 static void focus_keyboard(struct comp *comp, struct surface *surface) {
     if (comp->keyboard_focus == surface) return;
@@ -2859,8 +2901,9 @@ static void run_command(struct comp *comp, struct command *cmd) {
             break;
         }
         case CMD_STATE:
-            if (xdg && xdg->maximized != (bool)cmd->a) {
+            if (xdg && (xdg->maximized != (bool)cmd->a || xdg->fullscreen != (bool)cmd->b)) {
                 xdg->maximized = (bool)cmd->a;
+                xdg->fullscreen = (bool)cmd->b;
                 xdg_send_configure(xdg);
             }
             break;
@@ -3166,6 +3209,7 @@ Java_moe_n4tsu_dextop_linux_WaylandCompositor_nativeStart(JNIEnv *env, jclass cl
     wl_global_create(comp->display, &wp_single_pixel_buffer_manager_v1_interface, 1, comp, bind_solid);
 #ifdef DEXTOP_WAYLAND_GPU
     wl_global_create(comp->display, &wp_presentation_interface, 1, comp, bind_presentation);
+    wl_global_create(comp->display, &fractional_manager_interface, 1, comp, bind_fractional_scale);
     wl_global_create(comp->display, &zwp_pointer_constraints_v1_interface, 1, comp, bind_constraints);
     wl_global_create(comp->display, &zwp_relative_pointer_manager_v1_interface, 1, comp, bind_relative);
 #endif
@@ -3248,10 +3292,12 @@ Java_moe_n4tsu_dextop_linux_WaylandCompositor_nativeActivate(JNIEnv *env, jclass
 }
 
 JNIEXPORT void JNICALL
-Java_moe_n4tsu_dextop_linux_WaylandCompositor_nativeSetState(JNIEnv *env, jclass cls, jlong handle, jint id, jboolean maximized) {
+Java_moe_n4tsu_dextop_linux_WaylandCompositor_nativeSetState(JNIEnv *env, jclass cls, jlong handle, jint id, jboolean maximized,
+                                                           jboolean fullscreen) {
     struct command *cmd = command(CMD_STATE, id);
     if (!cmd) return;
     cmd->a = maximized;
+    cmd->b = fullscreen;
     post(COMP(handle), cmd);
 }
 

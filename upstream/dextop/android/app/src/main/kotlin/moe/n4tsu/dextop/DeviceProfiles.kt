@@ -38,14 +38,21 @@ internal object DeviceProfiles {
             DesktopEnvironmentRegistry.aospFreeform(identity)
                 .copy(
                     id = "sony_xperia",
-                    defaultWindowManager = "dextop_plasma_v2",
+                    defaultWindowManager = "dextop_book",
                     untrustedMirrorDisplay = true,
                     fullscreenApplicationDisplays = true,
                     passivePlasmaShellFocus = true,
                     maxRateApplicationDisplays = true,
                     plasmaApplicationOverlay = identity.sdk <= 35,
                     rebuildMirrorAfterLiveResize = identity.sdk <= 35,
-                    privateApplicationDisplays = true,
+                    // Gboard cannot attach its candidate/floating window to a private
+                    // app display. Public app displays have system decorations disabled
+                    // by showImeInside, while the recording display stays untrusted.
+                    privateApplicationDisplays = false,
+                    // Android 16 uses an overlay desktop here, not phoneOwnedDisplay.
+                    // An unassociated hot-plugged mouse follows the focused app display.
+                    pinPhysicalMouseToDesktop = true,
+                    directDeckKeyboardToApp = true,
                     directPlasmaDisplay = identity.sdk <= 35,
                 )
         },
@@ -62,9 +69,10 @@ internal object DeviceProfiles {
                     directPlasmaDisplay = true,
                     untrustedMirrorDisplay = true,
                     fullscreenApplicationDisplays = true,
-                    privateApplicationDisplays = true,
+                    // Public: Gboard can draw its candidates and toolbar only on a display it may
+                    // add windows to. System decorations are switched off on each one instead.
                     passivePlasmaShellFocus = true,
-                    defaultWindowManager = "dextop_plasma_v2",
+                    defaultWindowManager = "dextop_book",
                 )
         },
         vendor("coloros_family", setOf("oppo", "realme", "oneplus"), "nativeColorosDesktop"),

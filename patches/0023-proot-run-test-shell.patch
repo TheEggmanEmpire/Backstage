@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 15:40:59 +0900
+Subject: [PATCH] proot-run-test-shell
+
+---
+ .../src/test/kotlin/moe/n4tsu/dextop/linux/LinuxProotRunTest.kt | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxProotRunTest.kt b/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxProotRunTest.kt
+index c4d30ca815f44296831961fdf2c2fcc07299315d..e2dfe837243612aeb96064a7843b346ee3b92841 100644
+--- a/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxProotRunTest.kt
++++ b/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxProotRunTest.kt
+@@ -17,7 +17,7 @@ class LinuxProotRunTest {
+         File(System.getenv("SystemRoot"), "System32/WindowsPowerShell/v1.0/powershell.exe").path,
+         "-NoProfile", "-NonInteractive", "-Command", windowsScript
+     ) else ProcessBuilder("/bin/sh", "-c", unixScript)
+-    private fun sleeper() = command("Start-Sleep -Seconds 30", "sleep 30")
++    private fun sleeper() = command("Start-Sleep -Seconds 30", "exec sleep 30")
+ 
+     @Test(timeout = 15000) fun drainsOutputWhileSupplyingInput() {
+         val observed = AtomicReference<String>()

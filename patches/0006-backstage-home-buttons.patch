@@ -5,15 +5,15 @@ Subject: [PATCH] backstage-home-buttons
 
 Connect Home's start, stop and setup controls to the desktop lifecycle. Preserve player ownership, display selection and the current setup guidance.
 ---
- lib/backstage_shell.dart       |  46 +++--
- lib/home_content.dart          | 314 ++++++++++++++++++++-------------
+ lib/backstage_shell.dart       |  46 ++++--
+ lib/home_content.dart          | 257 +++++++++++++++++++++------------
  test/backstage_shell_test.dart |  14 +-
  test/control_screen_test.dart  |   2 +-
  test/shortcut_action_test.dart |   2 +-
- 5 files changed, 239 insertions(+), 139 deletions(-)
+ 5 files changed, 209 insertions(+), 112 deletions(-)
 
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
-index 8ca52f7b6e14d753b25e9527f7284b51236a3ce3..1ce615d4acf70dd68e496bb3192c3f6e2fa1a216 100644
+index 2b25fd56bb8ca3396e2e2f41347b01285121fa14..6fc74610b72d37110fa2b42b8c6a7d1fbd113253 100644
 --- a/lib/backstage_shell.dart
 +++ b/lib/backstage_shell.dart
 @@ -23,6 +23,12 @@ class BackstageShellBridge {
@@ -112,329 +112,249 @@ index 8ca52f7b6e14d753b25e9527f7284b51236a3ce3..1ce615d4acf70dd68e496bb3192c3f6e
                  ),
          ),
 diff --git a/lib/home_content.dart b/lib/home_content.dart
-index c2fc8ab949952f91217f28142b92d622e0a3a642..79bc16d935078f3a19dc1db7e2c97a0884e793d1 100644
+index 8c6431376717f9631d5757f3d334f35d49d4b5d0..edbc00fa6be52e9c71f5c109498e175afef7e214 100644
 --- a/lib/home_content.dart
 +++ b/lib/home_content.dart
-@@ -47,10 +47,7 @@ extension _HomeContent on _HomeScreenState {
-             actions: actions,
-           )
-         else
--          SliverAppBar.large(
--            title: Text(backstageAppName),
--            actions: actions,
--          ),
-+          SliverAppBar.large(title: Text(backstageAppName), actions: actions),
-         SliverPadding(
-           padding: wide
-               ? EdgeInsets.fromLTRB(24, 8, 24, 32)
-@@ -85,16 +82,16 @@ extension _HomeContent on _HomeScreenState {
-                                       children: [
-                                         Icon(
-                                           Icons.monitor_rounded,
--                                          color: Theme.of(
--                                            context,
--                                          ).colorScheme.primary,
-+                                          color: Theme.of(context)
-+                                              .colorScheme
-+                                              .primary,
-                                         ),
-                                         SizedBox(width: 12),
-                                         Text(
-                                           currentLocalizations().display,
--                                          style: Theme.of(
--                                            context,
--                                          ).textTheme.titleMedium,
-+                                          style: Theme.of(context)
-+                                              .textTheme
-+                                              .titleMedium,
-                                         ),
-                                       ],
-                                     ),
-@@ -244,88 +241,148 @@ extension _HomeContent on _HomeScreenState {
-               ),
-               SizedBox(height: 10),
-             ],
--            SizedBox(
--              width: double.infinity,
--              child: FilledButton(
--                style: needsAndroidRepair
--                    ? FilledButton.styleFrom(
--                        backgroundColor: Colors.amber.shade600,
--                        foregroundColor: Colors.black,
--                      )
--                    : null,
--                onPressed: stopping
--                    ? null
--                    : needsAndroidRepair
--                    ? () async {
--                        mutate(() => loading = true);
--                        await bridge.repairAndroid();
--                        if (!mounted) return;
--                        mutate(() {
--                          loading = false;
--                          androidRepairCompleted = true;
--                          androidRepair = {'required': false};
--                          recovery = {'recoverable': false};
--                        });
--                      }
--                    : showRepairResult
--                    ? bridge.restartApp
--                    : autoOnly
--                    ? bridge.stopAuto
--                    : loading || stopping || hasExistingSession
--                    ? null
--                    : !active && !ready
--                    ? connect
--                    : toggleDisplay,
--                child: Row(
--                  mainAxisSize: MainAxisSize.min,
--                  mainAxisAlignment: MainAxisAlignment.center,
--                  crossAxisAlignment: CrossAxisAlignment.center,
--                  children: [
--                    stopping
--                        ? SizedBox.square(
--                            dimension: 20,
--                            child: CircularProgressIndicator(strokeWidth: 2),
--                          )
--                        : loading
--                        ? SizedBox.square(
--                            dimension: 20,
--                            child: CircularProgressIndicator(strokeWidth: 2),
-+            // Backstage: one Start button; with the Backstage desktop available it opens a menu of both desktops.
-+            ValueListenableBuilder<VoidCallback?>(
-+              valueListenable: BackstageShellBridge.startBackground,
-+              builder: (context, startBackground, _) {
-+                final offersMenu =
-+                    startBackground != null &&
-+                    !stopping &&
-+                    !needsAndroidRepair &&
-+                    !showRepairResult &&
-+                    !autoOnly &&
-+                    !active &&
-+                    !loading &&
-+                    !hasExistingSession;
-+                if (offersMenu) {
-+                  return MenuAnchor(
-+                    alignmentOffset: const Offset(0, 4),
-+                    menuChildren: [
-+                      MenuItemButton(
-+                        key: const ValueKey('backstage-start-desktop'),
-+                        leadingIcon: const Icon(Icons.headphones_outlined),
-+                        onPressed: startBackground,
-+                        child: const Text(
-+                          'Backstage (background, for the agent)',
-+                        ),
-+                      ),
-+                      MenuItemButton(
-+                        key: const ValueKey('dextop-start-normal'),
-+                        leadingIcon: const Icon(Icons.play_arrow_rounded),
-+                        onPressed: !ready ? connect : toggleDisplay,
-+                        child: const Text('Dextop (normal)'),
-+                      ),
-+                    ],
-+                    builder: (context, menu, _) => SizedBox(
-+                      width: double.infinity,
-+                      child: FilledButton.icon(
-+                        key: const ValueKey('home-start-menu'),
-+                        onPressed: () =>
-+                            menu.isOpen ? menu.close() : menu.open(),
-+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
-+                        label: const Row(
-+                          mainAxisSize: MainAxisSize.min,
-+                          children: [
-+                            Text('Start'),
-+                            Icon(Icons.arrow_drop_down_rounded, size: 20),
-+                          ],
-+                        ),
+@@ -276,70 +276,121 @@ extension _HomeContent on _HomeScreenState {
+             ),
+             const SizedBox(height: 10),
+           ],
+-          M3EButton.filled(
+-            size: M3EButtonSize.md,
+-            decoration: needsAndroidRepair
+-                ? dextopButtonColors(
+-                    background: Colors.amber.shade600,
+-                    foreground: Colors.black,
+-                  )
+-                : active || autoOnly
+-                ? dextopButtonColors(
+-                    background: colors.error,
+-                    foreground: colors.onError,
+-                  )
+-                : null,
+-            onPressed: stopping
+-                ? null
+-                : needsAndroidRepair
+-                ? () async {
+-                    mutate(() => loading = true);
+-                    await bridge.repairAndroid();
+-                    if (!mounted) return;
+-                    mutate(() {
+-                      loading = false;
+-                      androidRepairCompleted = true;
+-                      androidRepair = {'required': false};
+-                      recovery = {'recoverable': false};
+-                    });
+-                  }
+-                : showRepairResult
+-                ? bridge.restartApp
+-                : autoOnly
+-                ? bridge.stopAuto
+-                : loading || stopping || hasExistingSession
+-                ? null
+-                : !active && !ready
+-                ? connect
+-                : toggleDisplay,
+-            icon: stopping || loading
+-                ? const SizedBox.square(
+-                    dimension: 24,
+-                    child: M3ELoadingIndicator(size: 24),
+-                  )
+-                : Icon(
+-                    needsAndroidRepair
+-                        ? M3EIcons.build_rounded
++          // One Start button; with the Backstage desktop available it opens a menu of both desktops.
++          ValueListenableBuilder<VoidCallback?>(
++            valueListenable: BackstageShellBridge.startBackground,
++            builder: (context, startBackground, _) {
++              final offersMenu =
++                  startBackground != null &&
++                  !stopping &&
++                  !needsAndroidRepair &&
++                  !showRepairResult &&
++                  !autoOnly &&
++                  !active &&
++                  !loading &&
++                  !hasExistingSession;
++              if (offersMenu) {
++                return MenuAnchor(
++                  alignmentOffset: const Offset(0, 4),
++                  menuChildren: [
++                    MenuItemButton(
++                      key: const ValueKey('backstage-start-desktop'),
++                      leadingIcon: const Icon(M3EIcons.headphones_outlined),
++                      onPressed: startBackground,
++                      child: const Text('Backstage (background, for the agent)'),
++                    ),
++                    MenuItemButton(
++                      key: const ValueKey('dextop-start-normal'),
++                      leadingIcon: const Icon(M3EIcons.play_arrow_rounded),
++                      onPressed: !ready ? connect : toggleDisplay,
++                      child: const Text('Dextop (normal)'),
++                    ),
++                  ],
++                  builder: (context, menu, _) => SizedBox(
++                    width: double.infinity,
++                    child: M3EButton.filled(
++                      key: const ValueKey('home-start-menu'),
++                      size: M3EButtonSize.md,
++                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
++                      icon: const Icon(M3EIcons.play_arrow_rounded, size: 20),
++                      label: const Row(
++                        mainAxisSize: MainAxisSize.min,
++                        children: [
++                          Text('Start'),
++                          Icon(M3EIcons.arrow_drop_down_rounded, size: 20),
++                        ],
 +                      ),
 +                    ),
-+                  );
-+                }
-+                return SizedBox(
-+                  width: double.infinity,
-+                  child: FilledButton(
-+                    style: needsAndroidRepair
-+                        ? FilledButton.styleFrom(
-+                            backgroundColor: Colors.amber.shade600,
-+                            foregroundColor: Colors.black,
-                           )
--                        : Icon(
--                            needsAndroidRepair
--                                ? Icons.build_rounded
-+                        : null,
-+                    onPressed: stopping
-+                        ? null
-+                        : needsAndroidRepair
-+                        ? () async {
-+                            mutate(() => loading = true);
-+                            await bridge.repairAndroid();
-+                            if (!mounted) return;
-+                            mutate(() {
-+                              loading = false;
-+                              androidRepairCompleted = true;
-+                              androidRepair = {'required': false};
-+                              recovery = {'recoverable': false};
-+                            });
-+                          }
-+                        : showRepairResult
-+                        ? bridge.restartApp
-+                        : autoOnly
-+                        ? bridge.stopAuto
-+                        : loading || stopping || hasExistingSession
-+                        ? null
-+                        : !active && !ready
-+                        ? connect
-+                        : toggleDisplay,
-+                    child: Row(
-+                      mainAxisSize: MainAxisSize.min,
-+                      mainAxisAlignment: MainAxisAlignment.center,
-+                      crossAxisAlignment: CrossAxisAlignment.center,
-+                      children: [
-+                        stopping
-+                            ? SizedBox.square(
-+                                dimension: 20,
-+                                child: CircularProgressIndicator(
-+                                  strokeWidth: 2,
-+                                ),
-+                              )
-+                            : loading
-+                            ? SizedBox.square(
-+                                dimension: 20,
-+                                child: CircularProgressIndicator(
-+                                  strokeWidth: 2,
-+                                ),
-+                              )
-+                            : Icon(
-+                                needsAndroidRepair
-+                                    ? Icons.build_rounded
-+                                    : showRepairResult
-+                                    ? Icons.restart_alt_rounded
-+                                    : autoOnly
-+                                    ? Icons.stop_rounded
-+                                    : active
-+                                    ? Icons.stop_rounded
-+                                    : Icons.play_arrow_rounded,
-+                                size: 20,
-+                              ),
-+                        SizedBox(width: 8),
-+                        Flexible(
-+                          child: Text(
-+                            stopping
-+                                ? currentLocalizations().uiDextopStopping
-+                                : needsAndroidRepair
-+                                ? currentLocalizations().uiRestorePrivileges
-                                 : showRepairResult
--                                ? Icons.restart_alt_rounded
-+                                ? currentLocalizations().uiRestartTheApp
-                                 : autoOnly
--                                ? Icons.stop_rounded
-+                                ? currentLocalizations().uiStopAndroidAuto
-                                 : active
--                                ? Icons.stop_rounded
--                                : Icons.play_arrow_rounded,
--                            size: 20,
-+                                ? currentLocalizations().stop
-+                                // Backstage: two start buttons on Home; this one opens Dextop itself.
-+                                : 'Start Dextop (normal)',
-+                            strutStyle: StrutStyle(
-+                              fontSize: 14,
-+                              height: 1,
-+                              forceStrutHeight: true,
-+                            ),
-+                            style: TextStyle(height: 1),
-+                            overflow: TextOverflow.ellipsis,
-                           ),
--                    SizedBox(width: 8),
--                    Text(
--                      stopping
--                          ? currentLocalizations().uiDextopStopping
--                          : needsAndroidRepair
--                          ? currentLocalizations().uiRestorePrivileges
--                          : showRepairResult
--                          ? currentLocalizations().uiRestartTheApp
--                          : autoOnly
--                          ? currentLocalizations().uiStopAndroidAuto
--                          : active
--                          ? currentLocalizations().stop
--                          : currentLocalizations().uiStart,
--                      strutStyle: StrutStyle(
--                        fontSize: 14,
--                        height: 1,
--                        forceStrutHeight: true,
--                      ),
--                      style: TextStyle(height: 1),
-+                        ),
-+                      ],
-                     ),
--                  ],
--                ),
--              ),
 +                  ),
 +                );
-+              },
-             ),
-             if (ready || active) ...[
-               const SizedBox(height: 4),
-@@ -383,44 +440,26 @@ extension _HomeContent on _HomeScreenState {
-               ],
-             ),
-             SizedBox(height: 12),
-+            // Backstage: resume the session for the agent, kept in the background (no Dextop screen).
-+            SizedBox(
-+              width: double.infinity,
-+              height: 40,
-+              child: FilledButton.icon(
-+                key: const ValueKey('backstage-resume-background'),
-+                onPressed: () => resumeSession(background: true),
-+                icon: const Icon(Icons.headphones_outlined, size: 18),
-+                label: const Text('Resume Backstage (background)'),
-+              ),
-+            ),
-+            SizedBox(height: 8),
-             Row(
-               children: [
-                 Expanded(
-                   child: SizedBox(
-                     height: 40,
-                     child: FilledButton.tonal(
--                      onPressed: () async {
--                        final recovered = DisplayProfile(
--                          currentLocalizations().uiRecoverySession,
--                          '$density dpi',
--                          width,
--                          height,
--                          density,
--                          Icons.restore_rounded,
--                          id: 'recovery',
--                        );
--                        // Automatic resolution must be sampled again when a
--                        // paused foldable session resumes; the active panel may
--                        // have changed while Dextop was suspended.
--                        final resumeProfile = profile.isDevice
--                            ? profile
--                            : recovered;
--                        mutate(() => loading = true);
--                        await bridge.start(
--                          resumeProfile,
--                          // Resolve automatic orientation again when resuming:
--                          // the device may have rotated while suspended.
--                          resolveHomePortrait(),
--                          secure,
--                          decorations: effectiveDecorations,
--                          workspaceMagnificationPercent:
--                              workspaceMagnificationPercent,
--                          magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
--                        );
--                        await Future<void>.delayed(Duration(milliseconds: 350));
--                        await refresh();
--                      },
--                      child: Text(currentLocalizations().uiRestart),
-+                      onPressed: () => resumeSession(),
-+                      child: const Text('Resume Dextop (normal)'),
-                     ),
++              }
++                return M3EButton.filled(
++                  size: M3EButtonSize.md,
++                  decoration: needsAndroidRepair
++                      ? dextopButtonColors(
++                          background: Colors.amber.shade600,
++                          foreground: Colors.black,
++                        )
++                      : active || autoOnly
++                      ? dextopButtonColors(
++                          background: colors.error,
++                          foreground: colors.onError,
++                        )
++                      : null,
++                  onPressed: stopping
++                      ? null
++                      : needsAndroidRepair
++                      ? () async {
++                          mutate(() => loading = true);
++                          await bridge.repairAndroid();
++                          if (!mounted) return;
++                          mutate(() {
++                            loading = false;
++                            androidRepairCompleted = true;
++                            androidRepair = {'required': false};
++                            recovery = {'recoverable': false};
++                          });
++                        }
++                      : showRepairResult
++                      ? bridge.restartApp
++                      : autoOnly
++                      ? bridge.stopAuto
++                      : loading || stopping || hasExistingSession
++                      ? null
++                      : !active && !ready
++                      ? connect
++                      : toggleDisplay,
++                  icon: stopping || loading
++                      ? const SizedBox.square(
++                          dimension: 24,
++                          child: M3ELoadingIndicator(size: 24),
++                        )
++                      : Icon(
++                          needsAndroidRepair
++                              ? M3EIcons.build_rounded
++                              : showRepairResult
++                              ? M3EIcons.restart_alt_rounded
++                              : autoOnly || active
++                              ? M3EIcons.stop_rounded
++                              : M3EIcons.play_arrow_rounded,
++                          size: 20,
++                        ),
++                  label: Text(
++                    stopping
++                        ? currentLocalizations().uiDextopStopping
++                        : needsAndroidRepair
++                        ? currentLocalizations().uiRestorePrivileges
+                         : showRepairResult
+-                        ? M3EIcons.restart_alt_rounded
+-                        : autoOnly || active
+-                        ? M3EIcons.stop_rounded
+-                        : M3EIcons.play_arrow_rounded,
+-                    size: 20,
++                        ? currentLocalizations().uiRestartTheApp
++                        : autoOnly
++                        ? currentLocalizations().uiStopAndroidAuto
++                        : active
++                        ? currentLocalizations().stop
++                        // The menu above offers both desktops; this one opens Dextop itself.
++                        : 'Start Dextop (normal)',
                    ),
+-            label: Text(
+-              stopping
+-                  ? currentLocalizations().uiDextopStopping
+-                  : needsAndroidRepair
+-                  ? currentLocalizations().uiRestorePrivileges
+-                  : showRepairResult
+-                  ? currentLocalizations().uiRestartTheApp
+-                  : autoOnly
+-                  ? currentLocalizations().uiStopAndroidAuto
+-                  : active
+-                  ? currentLocalizations().stop
+-                  : currentLocalizations().uiStart,
+-            ),
++                );
++            },
+           ),
+         ],
+       ),
+@@ -387,40 +438,25 @@ extension _HomeContent on _HomeScreenState {
+             ],
+           ),
+           const SizedBox(height: 14),
++          // Resumes the session for the agent, kept in the background (no Dextop screen).
++          SizedBox(
++            width: double.infinity,
++            child: M3EButton.filled(
++              key: const ValueKey('backstage-resume-background'),
++              size: M3EButtonSize.sm,
++              onPressed: () => resumeSession(background: true),
++              icon: const Icon(M3EIcons.headphones_outlined, size: 18),
++              label: const Text('Resume Backstage (background)'),
++            ),
++          ),
++          const SizedBox(height: 8),
+           Row(
+             children: [
+               Expanded(
+                 child: M3EButton.tonal(
+                   size: M3EButtonSize.sm,
+-                  onPressed: () async {
+-                    final recovered = DisplayProfile(
+-                      currentLocalizations().uiRecoverySession,
+-                      '$density dpi',
+-                      width,
+-                      height,
+-                      density,
+-                      M3EIcons.restore_rounded,
+-                      id: 'recovery',
+-                    );
+-                    final resumeProfile = profile.isDevice
+-                        ? profile
+-                        : recovered;
+-                    mutate(() => loading = true);
+-                    await bridge.start(
+-                      resumeProfile,
+-                      resolveHomePortrait(),
+-                      secure,
+-                      decorations: effectiveDecorations,
+-                      workspaceMagnificationPercent:
+-                          workspaceMagnificationPercent,
+-                      magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+-                    );
+-                    await Future<void>.delayed(
+-                      const Duration(milliseconds: 350),
+-                    );
+-                    await refresh();
+-                  },
+-                  child: Text(currentLocalizations().uiRestart),
++                  onPressed: () => resumeSession(),
++                  child: const Text('Resume Dextop (normal)'),
                  ),
-@@ -445,6 +484,45 @@ extension _HomeContent on _HomeScreenState {
+               ),
+               const SizedBox(width: 8),
+@@ -441,6 +477,45 @@ extension _HomeContent on _HomeScreenState {
      );
    }
  
@@ -448,7 +368,7 @@ index c2fc8ab949952f91217f28142b92d622e0a3a642..79bc16d935078f3a19dc1db7e2c97a08
 +      width,
 +      height,
 +      density,
-+      Icons.restore_rounded,
++      M3EIcons.restore_rounded,
 +      id: 'recovery',
 +    );
 +    // Automatic resolution must be sampled again when a
@@ -512,10 +432,10 @@ index ddf339741cd10eaab4abf04fc2959a9425f381d2..5407ed21ba34666c0a1f28388de37ed1
    });
  
 diff --git a/test/control_screen_test.dart b/test/control_screen_test.dart
-index d98dff1a3d206289ae0036457d01b3765afef2b7..a4910ce9759a88542f14766d5a04f558c2e30aff 100644
+index 34880f24293d00b261adbcbc90d6faad34c4eb01..b53246cbc521920c9c1d4d014fd9edecee36ec99 100644
 --- a/test/control_screen_test.dart
 +++ b/test/control_screen_test.dart
-@@ -38,7 +38,7 @@ void main() {
+@@ -39,7 +39,7 @@ void main() {
      }
      expect(find.text('Backstage'), findsWidgets);
      expect(find.text('Backstage is ready'), findsOneWidget);

@@ -5,15 +5,15 @@ Subject: [PATCH] update-status-refresh
 
 ---
  lib/home_screen.dart             | 10 ++++++++-
- lib/settings_screen.dart         | 37 +++++++++++++++++++-------------
+ lib/settings_screen.dart         | 38 +++++++++++++++++++-------------
  test/backstage_updater_test.dart | 10 +++++++++
- 3 files changed, 41 insertions(+), 16 deletions(-)
+ 3 files changed, 42 insertions(+), 16 deletions(-)
 
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac977e44208e 100644
+index 4235b8c499ec0b4c1967a91ffbca70316c0ec7e0..c2ce4218548095ac9d6f20c7a4dc692111fa9920 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -355,6 +355,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -363,6 +363,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
    String? latestReleaseUrl;
    String? releaseCheckError;
    DateTime? releaseCheckedAt;
@@ -22,7 +22,7 @@ index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac97
    bool get updateAvailable => latestReleaseVersion != null;
    var secureSettingsGranted = false;
    String? error;
-@@ -626,6 +628,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -657,6 +659,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          releaseCheckSucceeded = false;
          releaseCheckError = null;
        });
@@ -30,7 +30,7 @@ index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac97
      }
      try {
        final result = await BackstageShellBridge.invoke<Map>(
-@@ -655,7 +658,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -686,7 +689,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          });
        }
      } finally {
@@ -42,7 +42,7 @@ index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac97
      }
    }
  
-@@ -883,6 +889,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -915,6 +921,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      pinResultSubscription?.cancel();
      shortcutActionSubscription?.cancel();
      WidgetsBinding.instance.removeObserver(this);
@@ -50,7 +50,7 @@ index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac97
      super.dispose();
    }
  
-@@ -891,6 +898,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -923,6 +930,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      if (state == AppLifecycleState.resumed) {
        backstagePageSelected(page);
        refresh();
@@ -59,54 +59,55 @@ index 63020d00c21ffbd96f56011121acdef07b3282e5..b75585c10bae18239411f4b9e076ac97
        _consumeShortcutAction();
        if (profiles.isNotEmpty) {
 diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
-index 4e0b1a77e884fa73f2212de68c18173b747d2f56..28bc1b3f4b3e87abefa3fb879886f44c02a81744 100644
+index 85251828a3e7573411f9abdfabfab8aab2d5161a..60632c4f344e37a7a0a1f3f0c53c93c42f61344e 100644
 --- a/lib/settings_screen.dart
 +++ b/lib/settings_screen.dart
-@@ -89,22 +89,29 @@ extension _SettingsContent on _HomeScreenState {
-                   Icons.info_outline_rounded,
-                   l.appInfo,
-                   appVersion.isEmpty ? 'Dextop' : 'Dextop $appVersion',
--                  () => Navigator.of(context).push(
--                    MaterialPageRoute<void>(
--                      builder: (_) => AppInfoPage(
--                        bridge: bridge,
--                        appVersion: appVersion,
--                        updateAvailable: updateAvailable,
--                        checking: releaseChecking,
--                        checkSucceeded: releaseCheckSucceeded,
--                        checkError: releaseCheckError,
--                        onCheck: () => _checkForUpdates(manual: true),
--                        onShowUpdate: _showUpdateDialog,
--                        isRunning: active,
--                        onExperimentalFeaturesChanged: _loadHomeSelections,
-+                  () {
-+                    // The page shows Home's live update state and syncs it with the native updater on open.
-+                    unawaited(_checkForUpdates());
-+                    Navigator.of(context).push(
-+                      MaterialPageRoute<void>(
-+                        builder: (_) => ValueListenableBuilder<int>(
-+                          valueListenable: releaseState,
-+                          builder: (_, _, _) => AppInfoPage(
-+                            bridge: bridge,
-+                            appVersion: appVersion,
-+                            updateAvailable: updateAvailable,
-+                            checking: releaseChecking,
-+                            checkSucceeded: releaseCheckSucceeded,
-+                            checkError: releaseCheckError,
-+                            onCheck: () => _checkForUpdates(manual: true),
-+                            onShowUpdate: _showUpdateDialog,
-+                            isRunning: active,
-+                            onExperimentalFeaturesChanged: _loadHomeSelections,
+@@ -99,22 +99,30 @@ extension _SettingsContent on _HomeScreenState {
+                     M3EIcons.info_outline_rounded,
+                     l.appInfo,
+                     appVersion.isEmpty ? 'Dextop' : 'Dextop $appVersion',
+-                    () => Navigator.of(context).push(
+-                      dextopRoute<void>(
+-                        AppInfoPage(
+-                          bridge: bridge,
+-                          appVersion: appVersion,
+-                          updateAvailable: updateAvailable,
+-                          checking: releaseChecking,
+-                          checkSucceeded: releaseCheckSucceeded,
+-                          checkError: releaseCheckError,
+-                          onCheck: () => _checkForUpdates(manual: true),
+-                          onShowUpdate: _showUpdateDialog,
+-                          isRunning: active,
+-                          onExperimentalFeaturesChanged: _loadHomeSelections,
++                    () {
++                      // The page shows Home's live update state and syncs it with the native updater on open.
++                      unawaited(_checkForUpdates());
++                      Navigator.of(context).push(
++                        dextopRoute<void>(
++                          ValueListenableBuilder<int>(
++                            valueListenable: releaseState,
++                            builder: (_, _, _) => AppInfoPage(
++                              bridge: bridge,
++                              appVersion: appVersion,
++                              updateAvailable: updateAvailable,
++                              checking: releaseChecking,
++                              checkSucceeded: releaseCheckSucceeded,
++                              checkError: releaseCheckError,
++                              onCheck: () => _checkForUpdates(manual: true),
++                              onShowUpdate: _showUpdateDialog,
++                              isRunning: active,
++                              onExperimentalFeaturesChanged:
++                                  _loadHomeSelections,
++                            ),
 +                          ),
-+                        ),
-                       ),
+                         ),
+-                      ),
 -                    ),
--                  ),
-+                    );
-+                  },
-                   badge: updateAvailable ? l.updateAvailable : null,
-                 ),
-               ]),
++                      );
++                    },
+                     badge: updateAvailable ? l.updateAvailable : null,
+                   ),
+                 ],
 diff --git a/test/backstage_updater_test.dart b/test/backstage_updater_test.dart
 index 26d27af62bf2ee5153bcbef5db0d4ec647ca1a59..a0c9373677e816f7ee39a22438b7558f7815ffbe 100644
 --- a/test/backstage_updater_test.dart

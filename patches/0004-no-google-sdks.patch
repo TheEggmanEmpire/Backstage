@@ -9,19 +9,19 @@ Remove Firebase Analytics and Google Play Core dependencies and initialization. 
  android/app/src/main/AndroidManifest.xml |  3 -
  android/settings.gradle.kts              |  1 -
  lib/analytics_service.dart               | 41 ++-----------
- lib/home_screen.dart                     | 78 ++----------------------
+ lib/home_screen.dart                     | 76 ++----------------------
  lib/main.dart                            |  1 -
- pubspec.lock                             | 64 -------------------
+ pubspec.lock                             | 64 --------------------
  pubspec.yaml                             |  3 -
  test/backstage_no_google_sdks_test.dart  | 55 +++++++++++++++++
- 9 files changed, 66 insertions(+), 184 deletions(-)
+ 9 files changed, 66 insertions(+), 182 deletions(-)
  create mode 100644 test/backstage_no_google_sdks_test.dart
 
 diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
-index fd5187017eb4a2cfce99deef6880c96425915577..364140f60fd4b9849038aad9508ed302fc54411f 100644
+index 491ea9f82315a0154d4039c01d46a8f2c14b4f98..66135dd0e19576448b6fd0e0700629a5162d1ddd 100644
 --- a/android/app/build.gradle.kts
 +++ b/android/app/build.gradle.kts
-@@ -6,10 +6,6 @@ plugins {
+@@ -8,10 +8,6 @@ plugins {
      id("dev.flutter.flutter-gradle-plugin")
  }
  
@@ -33,13 +33,13 @@ index fd5187017eb4a2cfce99deef6880c96425915577..364140f60fd4b9849038aad9508ed302
  val environmentFile = rootProject.file("../.env")
  if (environmentFile.exists()) {
 diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
-index fbdc96cdb25c9035afb0221b7b2ced43f866bf27..fb1befb16c41f0e755fcfb0e1fae13549faf54ec 100644
+index 4410366c6d49b472bb32851b0834fcd320533761..f12b1c51ae2afbe70b9f07496e594633d0932702 100644
 --- a/android/app/src/main/AndroidManifest.xml
 +++ b/android/app/src/main/AndroidManifest.xml
-@@ -44,9 +44,6 @@
-         android:icon="@mipmap/ic_launcher">
-         <service android:name=".linux.LinuxRuntimeService" android:exported="false"
-             android:process=":linux_runtime" />
+@@ -57,9 +57,6 @@
+                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+             </intent-filter>
+         </receiver>
 -        <meta-data
 -            android:name="google_analytics_automatic_screen_reporting_enabled"
 -            android:value="false" />
@@ -109,18 +109,18 @@ index 10346fcf15da1a683ec5a3784cd5889bdf57c9cc..fa4deea5491a3e0c59b5c031bb9df8d8
 +      Future.value();
  }
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index d29cc378d70fe7903f8066ee25af7792a30697f4..cb9eda30687b1830df4d130f11f965b415521b91 100644
+index c383c01c9cded5707ab70213663fefd5e83e646a..f0e1f5a03b9edb70ca5383549e76ad3a4d1d2319 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -355,7 +355,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-   String? latestReleaseUrl;
-   String? releaseCheckError;
-   DateTime? releaseCheckedAt;
+@@ -366,7 +366,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+ 
+   /// GitHub builds only: also offer pre-releases (betas) as updates.
+   var receivePreReleases = false;
 -  AppUpdateInfo? playUpdateInfo;
    bool get updateAvailable => latestReleaseVersion != null;
    var secureSettingsGranted = false;
    String? error;
-@@ -687,46 +686,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+@@ -738,46 +737,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      }
    }
  
@@ -170,37 +170,36 @@ index d29cc378d70fe7903f8066ee25af7792a30697f4..cb9eda30687b1830df4d130f11f965b4
  
    Future<void> _showUpdateDialog() async {
      if (!updateAvailable) return;
-@@ -735,15 +697,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-       context: context,
-       builder: (dialogContext) => AlertDialog(
-         icon: const Icon(Icons.system_update_alt_rounded),
--        title: Text(
--          isPlayDistribution
+@@ -787,13 +749,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       dialog: Builder(
+         builder: (dialogContext) => M3EDialog(
+           icon: const Icon(M3EIcons.system_update_alt_rounded),
+-          title: isPlayDistribution
 -              ? currentLocalizations().playUpdateAvailableTitle
 -              : l.updateAvailableTitle,
--        ),
-+        title: Text(l.updateAvailableTitle),
-         content: Text(
--          isPlayDistribution
--              ? currentLocalizations().playUpdateAvailableDescription
--              : '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
-+          '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
++          title: l.updateAvailableTitle,
+           content: Text(
+-            isPlayDistribution
+-                ? currentLocalizations().playUpdateAvailableDescription
+-                : '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
++            '${l.currentVersion}: $appVersion\n${l.latestVersion}: $latestReleaseVersion',
+           ),
+           actions: [
+             M3EButton.text(
+@@ -808,36 +766,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+                 },
+                 child: Text(l.openOnGitHub),
+               ),
+-            if (isPlayDistribution && playUpdateInfo != null)
+-              M3EButton.filled(
+-                onPressed: () async {
+-                  Navigator.pop(dialogContext);
+-                  await _startPlayStoreUpdate();
+-                },
+-                child: Text(currentLocalizations().updateNow),
+-              ),
+           ],
          ),
-         actions: [
-           TextButton(
-@@ -758,35 +714,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
-               },
-               child: Text(l.openOnGitHub),
-             ),
--          if (isPlayDistribution && playUpdateInfo != null)
--            FilledButton(
--              onPressed: () async {
--                Navigator.pop(dialogContext);
--                await _startPlayStoreUpdate();
--              },
--              child: Text(currentLocalizations().updateNow),
--            ),
-         ],
        ),
      );
    }
@@ -221,15 +220,15 @@ index d29cc378d70fe7903f8066ee25af7792a30697f4..cb9eda30687b1830df4d130f11f965b4
 -    }
 -  }
 -
-   bool _isNewerVersion(String candidate, String current) {
-     List<int> parts(String value) {
-       final normalized = value.split('-').first.split('+').first;
+   static const _preReleasesKey = 'update_receive_prereleases';
+ 
+   /// The newest published release in a GitHub release list, pre-releases included.
 diff --git a/lib/main.dart b/lib/main.dart
-index 7414a881984ad5123929d5be5ed8c2f160264b0b..c0a8bf531e652ffb15cf26e3e7a783e697be982b 100644
+index 6c0e54913aed5436e694b069cdc1e89753da69cc..2984a987f781a1a311d2f3d37e3510befaa92ecf 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
-@@ -17,7 +17,6 @@ import 'package:free_dextop/linux/linux_expressive.dart';
- import 'package:free_dextop/penguin_icon.dart';
+@@ -23,7 +23,6 @@ import 'package:free_dextop/penguin_icon.dart';
+ import 'package:free_dextop/release_version.dart';
  import 'package:free_dextop/setup_page.dart';
  import 'package:free_dextop/embedded_binder_setup.dart';
 -import 'package:in_app_update/in_app_update.dart';
@@ -237,7 +236,7 @@ index 7414a881984ad5123929d5be5ed8c2f160264b0b..c0a8bf531e652ffb15cf26e3e7a783e6
  import 'package:archive/archive.dart';
  import 'package:file_picker/file_picker.dart';
 diff --git a/pubspec.lock b/pubspec.lock
-index 2bc8af3a1241e3bcdea8367d46368ddd98ebed81..d0cf95debcabf8d445d93c4ee13a73cb3462ce2c 100644
+index acd04541d1db1c84cd1e167b4323d6dada3f5c7c..d4a10e6af2214cde3e868e7fac63ebaa2ba08b8a 100644
 --- a/pubspec.lock
 +++ b/pubspec.lock
 @@ -1,14 +1,6 @@
@@ -255,7 +254,7 @@ index 2bc8af3a1241e3bcdea8367d46368ddd98ebed81..d0cf95debcabf8d445d93c4ee13a73cb
    archive:
      dependency: "direct main"
      description:
-@@ -161,54 +153,6 @@ packages:
+@@ -153,54 +145,6 @@ packages:
        url: "https://pub.dev"
      source: hosted
      version: "10.3.10"
@@ -310,7 +309,7 @@ index 2bc8af3a1241e3bcdea8367d46368ddd98ebed81..d0cf95debcabf8d445d93c4ee13a73cb
    fixnum:
      dependency: transitive
      description:
-@@ -261,14 +205,6 @@ packages:
+@@ -253,14 +197,6 @@ packages:
        url: "https://pub.dev"
      source: hosted
      version: "2.0.2"
@@ -326,12 +325,12 @@ index 2bc8af3a1241e3bcdea8367d46368ddd98ebed81..d0cf95debcabf8d445d93c4ee13a73cb
      dependency: "direct main"
      description:
 diff --git a/pubspec.yaml b/pubspec.yaml
-index 4777d50950bbc3e671a8369c906e7ae66202dbff..b46f1771934de727e239c4bdeae6cfe90e694ab1 100644
+index 0d797c5d46f42c840533af0f79394865a281c7da..177e1ba3525210660f68fbc633177b7dca2b5939 100644
 --- a/pubspec.yaml
 +++ b/pubspec.yaml
-@@ -15,9 +15,6 @@ dependencies:
+@@ -14,9 +14,6 @@ dependencies:
+     sdk: flutter
    intl: any
-   cupertino_icons: ^1.0.8
    shared_preferences: ^2.5.5
 -  firebase_core: ^4.2.1
 -  firebase_analytics: ^12.0.4

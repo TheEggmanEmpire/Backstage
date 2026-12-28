@@ -1,0 +1,45 @@
+package moe.n4tsu.dextop.privilege
+
+import android.content.Context
+
+/** Owns Dextop's bundled server launcher contract. */
+internal object EmbeddedServerPayload {
+    /** The launcher and the key to write to its stdin: the key never appears in a command line. */
+    fun start(context: Context): Pair<String, String> {
+        val apk = context.applicationInfo.sourceDir
+<<<<<<<
+        // Package-manager extracted libraries are immutable to the shell user.
+        val nativeLibrary = context.applicationInfo.nativeLibraryDir + "/libdextop_input.so"
+        val key = PublisherKeys.issue(context, PublisherKeys.RUNTIME)
+        return command(apk, context.packageName, nativeLibrary) to key
+    }
+
+    internal fun command(apk: String, packageName: String, nativeLibrary: String): String {
+        return "IFS= read -r key; echo \"\$key\" | CLASSPATH=${shellQuote(apk)} " +
+            "nohup /system/bin/setsid /system/bin/app_process /system/bin " +
+            "moe.n4tsu.dextop.privilege.EmbeddedPrivilegeServer ${shellQuote(packageName)} " +
+            "${shellQuote(nativeLibrary)} > /data/local/tmp/dextop-embedded.log 2>&1 & " +
+            "echo DEXTOP_RUNTIME_PID=$!"
+=======
+        val abi = Build.SUPPORTED_ABIS.firstOrNull {
+            it in setOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        } ?: "arm64-v8a"
+        val shellPrefix = ShellPaths.prefix(context.packageName)
+        val nativeDirectory = "/data/local/tmp/$shellPrefix-input-$abi"
+        val nativeLibrary = "$nativeDirectory/libdextop_input.so"
+        val archiveEntry = "lib/$abi/libdextop_input.so"
+        // app_process does not inherit the app's native-library namespace. Extract
+        // Dextop's own JNI binary into a shell-readable private directory before
+        // launching the bundled process, then pass its exact path to the server.
+        return "mkdir -p ${shellQuote(nativeDirectory)} && " +
+            "/system/bin/unzip -p ${shellQuote(apk)} ${shellQuote(archiveEntry)} > ${shellQuote(nativeLibrary)} && " +
+            "CLASSPATH=${shellQuote(apk)} " +
+            "nohup /system/bin/setsid /system/bin/app_process /system/bin " +
+            "moe.n4tsu.dextop.privilege.EmbeddedPrivilegeServer ${shellQuote(context.packageName)} " +
+            "${shellQuote(nativeLibrary)} " +
+            ">/data/local/tmp/$shellPrefix-embedded.log 2>&1 </dev/null &"
+>>>>>>>
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+}

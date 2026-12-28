@@ -1,16 +1,20 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage <backstage@localhost>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 16:30:00 +0900
 Subject: [PATCH] desktop-onboarding-gate
 
 Require Backstage setup before starting a desktop session.
-
 ---
+ .../kotlin/moe/n4tsu/dextop/MirrorService.kt  |  4 ++++
+ lib/backstage_shell.dart                      | 20 ++++++++++++++++++-
+ test/backstage_shell_test.dart                | 20 +++++++++++++++++++
+ 3 files changed, 43 insertions(+), 1 deletion(-)
+
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
-index db5fbe79a1ab479af6c86d4b2f25897b8945ab7f..4c4dafb5a2d3a8960482d98854fff19cdbcbe4d4 100644
+index e6a45585817df6feaabb84eb136ddf5117cc1c0c..4643fbf9994ca24693ea0e1eb565cd989ae81730 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
-@@ -2271,6 +2271,10 @@
+@@ -2283,6 +2283,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
              forceFreeform: Boolean = false,
              completion: (Result<Map<String, Any>>) -> Unit
          ) {
@@ -20,12 +24,12 @@ index db5fbe79a1ab479af6c86d4b2f25897b8945ab7f..4c4dafb5a2d3a8960482d98854fff19c
 +            }
              val running = instance
              if (running?.stopping == true) {
-                 completion(Result.failure(IllegalStateException("Dextop is still finishing its previous session")))
+                 completion(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopIsStillFinishingItsPreviousSession"))))
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
-index cfe4af5b313765c0ed5c30dd031a4c113cdea4d1..0ad52e41c06f9095c72b2b62b5bd66b716636590 100644
+index 2888bced1f72e32a497b3aa542673b8aef0cb9c7..e572c3ac9c95bafd3e742addf641eb598188607e 100644
 --- a/lib/backstage_shell.dart
 +++ b/lib/backstage_shell.dart
-@@ -202,6 +202,7 @@
+@@ -202,6 +202,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
    bool get visible => foreground && BackstageShellBridge.homeVisible.value;
  
    bool available = false;
@@ -33,7 +37,7 @@ index cfe4af5b313765c0ed5c30dd031a4c113cdea4d1..0ad52e41c06f9095c72b2b62b5bd66b7
    bool running = false;
    bool starting = false;
    bool privileged = false;
-@@ -317,6 +318,7 @@
+@@ -317,6 +318,7 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
      final nowHeight = (state['height'] as num?)?.toInt() ?? 0;
      setState(() {
        available = state['playerAllowed'] == true;
@@ -41,7 +45,7 @@ index cfe4af5b313765c0ed5c30dd031a4c113cdea4d1..0ad52e41c06f9095c72b2b62b5bd66b7
        privileged = state['privileged'] == true;
        running = nowRunning;
        presentation = state['presentation'] as String? ?? 'none';
-@@ -325,8 +327,15 @@
+@@ -325,8 +327,15 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
        if (running) starting = false;
      });
      BackstageShellBridge.startBackground.value =
@@ -58,7 +62,7 @@ index cfe4af5b313765c0ed5c30dd031a4c113cdea4d1..0ad52e41c06f9095c72b2b62b5bd66b7
      if (autoSwitched && presentation != 'in_app') autoSwitched = false;
      if (running) await syncPreview();
      if (!mounted || !visible) return;
-@@ -435,6 +444,15 @@
+@@ -435,6 +444,15 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
    @override
    Widget build(BuildContext context) {
      if (!available) return const SizedBox.shrink();
@@ -78,7 +82,7 @@ diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
 index 5407ed21ba34666c0a1f28388de37ed1a2716e1e..abf9b3e98ced9d38f4babca438e78534d57a3324 100644
 --- a/test/backstage_shell_test.dart
 +++ b/test/backstage_shell_test.dart
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,7 @@ void main() {
      previewOwned = false;
      shellState = {
        'playerAllowed': true,
@@ -86,7 +90,7 @@ index 5407ed21ba34666c0a1f28388de37ed1a2716e1e..abf9b3e98ced9d38f4babca438e78534
        'running': false,
        'presentation': 'none',
        'width': 0,
-@@ -74,6 +75,8 @@
+@@ -74,6 +75,8 @@ void main() {
            return true;
          case 'state':
            return shellState;
@@ -95,13 +99,10 @@ index 5407ed21ba34666c0a1f28388de37ed1a2716e1e..abf9b3e98ced9d38f4babca438e78534
          case 'playerAttach':
            return {'textureId': 7, 'width': 1920, 'height': 1080};
        }
-@@ -119,6 +122,23 @@
-       tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-       3,
-     );
-+    await tester.pumpWidget(const SizedBox());
-+  });
-+
+@@ -122,6 +125,23 @@ void main() {
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
 +  testWidgets('Home reports visibility for desktop startup after setup', (
 +    tester,
 +  ) async {
@@ -116,6 +117,9 @@ index 5407ed21ba34666c0a1f28388de37ed1a2716e1e..abf9b3e98ced9d38f4babca438e78534
 +    await settle(tester);
 +    expect(find.text('Finish Backstage setup'), findsNothing);
 +    expect(shellCalls.where((c) => c.method == 'homeShown'), isNotEmpty);
-     await tester.pumpWidget(const SizedBox());
-   });
- 
++    await tester.pumpWidget(const SizedBox());
++  });
++
+   testWidgets('without a desktop Home offers one Start menu for both desktops', (
+     tester,
+   ) async {

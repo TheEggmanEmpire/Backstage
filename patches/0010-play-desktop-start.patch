@@ -1,16 +1,26 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage <backstage@localhost>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 14:00:00 +0900
 Subject: [PATCH] play-desktop-start
 
 Check desktop prerequisites and report the outcome of Play Home starts.
-
 ---
+ .../kotlin/moe/n4tsu/dextop/MainActivity.kt   |   2 +-
+ lib/backstage_shell.dart                      |  17 +-
+ lib/home_content.dart                         |  24 +-
+ lib/home_screen.dart                          |  24 +-
+ lib/main.dart                                 |   1 +
+ lib/play_desktop_start.dart                   | 208 ++++++++++++++++++
+ test/play_desktop_start_test.dart             | 129 +++++++++++
+ 7 files changed, 391 insertions(+), 14 deletions(-)
+ create mode 100644 lib/play_desktop_start.dart
+ create mode 100644 test/play_desktop_start_test.dart
+
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index 06ac314cfb79d535ef9afcd09c7eaa86f745a01c..c7ff77b12c87b7482a37f57246ee539e31e3e63c 100644
+index 407edc9886e296e8a1a09a42fa106ac08512a5f7..cebea571cb7716f92c5b3622a18d9f8aeb2f0539 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -1113,7 +1113,7 @@
+@@ -1195,7 +1195,7 @@ open class MainActivity : FlutterActivity() {
              ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
          }
          pendingStartResult = result
@@ -20,10 +30,10 @@ index 06ac314cfb79d535ef9afcd09c7eaa86f745a01c..c7ff77b12c87b7482a37f57246ee539e
              runOnUiThread {
                  val pendingResult = pendingStartResult ?: return@runOnUiThread
 diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
-index 2b828c588def46247b043efdf0a90c02b1390e25..cfe4af5b313765c0ed5c30dd031a4c113cdea4d1 100644
+index e683e9c187534f3d520bdb21032fe9b3bc1f4cd5..2888bced1f72e32a497b3aa542673b8aef0cb9c7 100644
 --- a/lib/backstage_shell.dart
 +++ b/lib/backstage_shell.dart
-@@ -436,7 +436,8 @@
+@@ -436,7 +436,8 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
    Widget build(BuildContext context) {
      if (!available) return const SizedBox.shrink();
      // Not running: Home's Start button (below) starts either desktop; this card only shows progress or setup.
@@ -33,7 +43,7 @@ index 2b828c588def46247b043efdf0a90c02b1390e25..cfe4af5b313765c0ed5c30dd031a4c11
      final colors = Theme.of(context).colorScheme;
      return Padding(
        padding: const EdgeInsets.only(bottom: 16),
-@@ -485,6 +486,20 @@
+@@ -485,6 +486,20 @@ class _BackstageLivePlayerState extends State<BackstageLivePlayer>
                      ),
                    ],
                  )
@@ -55,65 +65,64 @@ index 2b828c588def46247b043efdf0a90c02b1390e25..cfe4af5b313765c0ed5c30dd031a4c11
                    children: [
                      if (starting)
 diff --git a/lib/home_content.dart b/lib/home_content.dart
-index 79bc16d935078f3a19dc1db7e2c97a0884e793d1..e89c2710619f3a26663b845d3b03a3040cdc5095 100644
+index edbc00fa6be52e9c71f5c109498e175afef7e214..79ca9c729f76bb344862fb58a51a11db4c0d0c08 100644
 --- a/lib/home_content.dart
 +++ b/lib/home_content.dart
-@@ -245,8 +245,9 @@
-             ValueListenableBuilder<VoidCallback?>(
-               valueListenable: BackstageShellBridge.startBackground,
-               builder: (context, startBackground, _) {
-+                final play = PlayDesktopStart.enabled && !widget.desktopWindow;
-                 final offersMenu =
--                    startBackground != null &&
-+                    (startBackground != null || play) &&
-                     !stopping &&
-                     !needsAndroidRepair &&
-                     !showRepairResult &&
-@@ -261,15 +262,26 @@
-                       MenuItemButton(
-                         key: const ValueKey('backstage-start-desktop'),
-                         leadingIcon: const Icon(Icons.headphones_outlined),
--                        onPressed: startBackground,
--                        child: const Text(
--                          'Backstage (background, for the agent)',
-+                        onPressed: play
-+                            ? () => PlayDesktopStart.run(
-+                                context,
-+                                () => PlayDesktopStart.startPlayer('hidden'),
-+                              )
-+                            : startBackground,
-+                        child: Text(
-+                          play
-+                              ? 'Backstage (background)'
-+                              : 'Backstage (background, for the agent)',
-                         ),
-                       ),
-                       MenuItemButton(
-                         key: const ValueKey('dextop-start-normal'),
-                         leadingIcon: const Icon(Icons.play_arrow_rounded),
--                        onPressed: !ready ? connect : toggleDisplay,
-+                        onPressed: play
-+                            ? startPlayNormalDesktop
-+                            : !ready
-+                            ? connect
-+                            : toggleDisplay,
-                         child: const Text('Dextop (normal)'),
-                       ),
-                     ],
-@@ -320,6 +332,8 @@
-                         ? bridge.stopAuto
-                         : loading || stopping || hasExistingSession
-                         ? null
-+                        : !active && play
-+                        ? startPlayNormalDesktop
-                         : !active && !ready
-                         ? connect
-                         : toggleDisplay,
+@@ -280,8 +280,9 @@ extension _HomeContent on _HomeScreenState {
+           ValueListenableBuilder<VoidCallback?>(
+             valueListenable: BackstageShellBridge.startBackground,
+             builder: (context, startBackground, _) {
++              final play = PlayDesktopStart.enabled && !widget.desktopWindow;
+               final offersMenu =
+-                  startBackground != null &&
++                  (startBackground != null || play) &&
+                   !stopping &&
+                   !needsAndroidRepair &&
+                   !showRepairResult &&
+@@ -296,13 +297,26 @@ extension _HomeContent on _HomeScreenState {
+                     MenuItemButton(
+                       key: const ValueKey('backstage-start-desktop'),
+                       leadingIcon: const Icon(M3EIcons.headphones_outlined),
+-                      onPressed: startBackground,
+-                      child: const Text('Backstage (background, for the agent)'),
++                      onPressed: play
++                          ? () => PlayDesktopStart.run(
++                              context,
++                              () => PlayDesktopStart.startPlayer('hidden'),
++                            )
++                          : startBackground,
++                      child: Text(
++                        play
++                            ? 'Backstage (background)'
++                            : 'Backstage (background, for the agent)',
++                      ),
+                     ),
+                     MenuItemButton(
+                       key: const ValueKey('dextop-start-normal'),
+                       leadingIcon: const Icon(M3EIcons.play_arrow_rounded),
+-                      onPressed: !ready ? connect : toggleDisplay,
++                      onPressed: play
++                          ? startPlayNormalDesktop
++                          : !ready
++                          ? connect
++                          : toggleDisplay,
+                       child: const Text('Dextop (normal)'),
+                     ),
+                   ],
+@@ -357,6 +371,8 @@ extension _HomeContent on _HomeScreenState {
+                       ? bridge.stopAuto
+                       : loading || stopping || hasExistingSession
+                       ? null
++                      : !active && play
++                      ? startPlayNormalDesktop
+                       : !active && !ready
+                       ? connect
+                       : toggleDisplay,
 diff --git a/lib/home_screen.dart b/lib/home_screen.dart
-index 5e2abca1ab62706e4289884b6b5a3d1e86807644..63020d00c21ffbd96f56011121acdef07b3282e5 100644
+index 140cf31c50a66bbd2a8addab607697fb47807c99..4235b8c499ec0b4c1967a91ffbca70316c0ec7e0 100644
 --- a/lib/home_screen.dart
 +++ b/lib/home_screen.dart
-@@ -1195,6 +1195,21 @@
+@@ -1232,6 +1232,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
      }
    }
  
@@ -135,7 +144,7 @@ index 5e2abca1ab62706e4289884b6b5a3d1e86807644..63020d00c21ffbd96f56011121acdef0
    Future<void> toggleDisplay() async {
      if (loading || stopping) return;
      // Do not create a second phone-side session while Android Auto owns its
-@@ -1215,14 +1230,7 @@
+@@ -1252,14 +1267,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
          await refresh();
          if (stopping) await _pollStopCompletion();
        } else {
@@ -152,10 +161,10 @@ index 5e2abca1ab62706e4289884b6b5a3d1e86807644..63020d00c21ffbd96f56011121acdef0
          await refresh();
        }
 diff --git a/lib/main.dart b/lib/main.dart
-index 2fcdf0dbb13b5dadf413b05b1ef829a717fc5a77..f012dd609d38d2a5b99470525be8a2fb027d1a57 100644
+index 1614dc6ff82c6eb68019418164636656cb2bdb9a..0c0a018b20f235612d346db831a68069bbc72cee 100644
 --- a/lib/main.dart
 +++ b/lib/main.dart
-@@ -30,6 +30,7 @@
+@@ -36,6 +36,7 @@ part 'app_shell.dart';
  part 'home_screen.dart';
  part 'home_content.dart';
  part 'backstage_shell.dart';

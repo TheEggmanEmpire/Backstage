@@ -57,15 +57,17 @@ internal class AppCatalog(private val context: Context) {
     }
 
     fun launch(packageName: String, displayId: Int, bounds: Rect? = null) {
-        require(displayId >= 0) { "Dextop is not running" }
+        require(displayId >= 0) { moe.n4tsu.dextop.localText("uiDextopIsNotRunning") }
         val intent = context.packageManager.getLaunchIntentForPackage(packageName)
             ?: error(NativeStrings.text("nativeSelectedAppCannotLaunch"))
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
         // Older releases need an explicit freeform launch hint; newer releases
         // select their window presentation through the system desktop stack.
-        if (DesktopEnvironmentRegistry.current().startupMode ==
-            DesktopStartupMode.COMPAT_WINDOWING
+        // Samsung DeX does not manage Dextop's display, so it needs the hint too (#21).
+        val environment = DesktopEnvironmentRegistry.current()
+        if (environment.startupMode == DesktopStartupMode.COMPAT_WINDOWING ||
+            environment.id == "samsung_dex"
         ) {
             runCatching {
                 ActivityOptions::class.java.getMethod(

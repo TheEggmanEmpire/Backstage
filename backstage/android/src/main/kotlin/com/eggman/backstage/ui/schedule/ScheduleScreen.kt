@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -44,6 +43,7 @@ import com.eggman.backstage.schedule.Repeat
 import com.eggman.backstage.schedule.ScheduleMath
 import com.eggman.backstage.schedule.ScheduledTask
 import com.eggman.backstage.schedule.Schedules
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.NumberSetting
 import com.eggman.backstage.ui.onboarding.AndroidPermissionProbe
 import java.text.DateFormat
@@ -74,7 +74,7 @@ fun ScheduleScreen(modifier: Modifier = Modifier) {
                     onceAtMs = System.currentTimeMillis() + 60 * 60 * 1000L)
             }) { Icon(Icons.Default.Add, null); Text("New") }
         }
-        if (!exact) Card(Modifier.fillMaxWidth()) {
+        if (!exact) BackstageCard(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Exact alarms are off: Android may start scheduled tasks a few minutes late.",
                     style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
@@ -118,7 +118,7 @@ private fun ScheduleRow(context: Context, t: ScheduledTask, onEdit: () -> Unit, 
             value = System.currentTimeMillis()
         }
     }
-    Card(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+    BackstageCard(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

@@ -35,7 +35,7 @@ namespace {
 
 constexpr const char* kTag = "DextopNativeInput";
 constexpr int kProtocolVersion = 3;
-constexpr int kConfigSize = 29;
+constexpr int kConfigSize = 34;
 constexpr int kProfileDisabled = 0;
 constexpr int kProfileTouchpad = 1;
 constexpr int kProfileMouse = 2;
@@ -72,6 +72,11 @@ enum ConfigIndex {
     CFG_IME_TOP = 26,
     CFG_IME_RIGHT = 27,
     CFG_IME_BOTTOM = 28,
+    CFG_GESTURE_FINGERS = 29,
+    CFG_MENU_BUTTON_LEFT = 30,
+    CFG_MENU_BUTTON_TOP = 31,
+    CFG_MENU_BUTTON_RIGHT = 32,
+    CFG_MENU_BUTTON_BOTTOM = 33,
 };
 
 #define LOGD(...) __android_log_print(ANDROID_LOG_DEBUG, kTag, __VA_ARGS__)
@@ -124,6 +129,8 @@ struct Config {
     Rect fullscreen;
     Rect trackpad;
     Rect imeTouch;
+    /** Dextop's floating menu button on the phone screen: contacts starting there are its own. */
+    Rect menuButton;
     bool directTouch = false;
     bool laptopMode = false;
     int touchpadMaxX = 1839;
@@ -135,6 +142,8 @@ struct Config {
     int tapTimeoutMs = 250;
     int doubleTapTimeoutMs = 300;
     float tapSlopFraction = 0.018f;
+    /** Contacts that start Dextop's configured gesture (3, or 4 where the OS owns 3). */
+    int gestureFingers = 3;
     int generation = 0;
 };
 
@@ -169,6 +178,11 @@ Config parseConfig(const std::vector<int>& values) {
     config.tapTimeoutMs = std::max(50, values[CFG_TAP_TIMEOUT_MS]);
     config.doubleTapTimeoutMs = std::max(100, values[CFG_DOUBLE_TAP_TIMEOUT_MS]);
     config.tapSlopFraction = std::clamp(values[CFG_TAP_SLOP_MILLI] / 1000.0f, 0.002f, 0.1f);
+    config.gestureFingers = std::clamp(values[CFG_GESTURE_FINGERS], 3, 4);
+    config.menuButton = {
+        values[CFG_MENU_BUTTON_LEFT], values[CFG_MENU_BUTTON_TOP],
+        values[CFG_MENU_BUTTON_RIGHT], values[CFG_MENU_BUTTON_BOTTOM]
+    };
     config.generation = values[CFG_GENERATION];
     return config;
 }
@@ -183,6 +197,7 @@ bool sameConfigSemantics(const Config& left, const Config& right) {
         left.rotation == right.rotation && left.hostWidth == right.hostWidth &&
         left.hostHeight == right.hostHeight && sameRect(left.fullscreen, right.fullscreen) &&
         sameRect(left.trackpad, right.trackpad) && sameRect(left.imeTouch, right.imeTouch) &&
+        sameRect(left.menuButton, right.menuButton) &&
         left.directTouch == right.directTouch &&
         left.laptopMode == right.laptopMode && left.touchpadMaxX == right.touchpadMaxX &&
         left.touchpadMaxY == right.touchpadMaxY &&
@@ -192,7 +207,8 @@ bool sameConfigSemantics(const Config& left, const Config& right) {
         left.mouseSensitivity == right.mouseSensitivity &&
         left.tapTimeoutMs == right.tapTimeoutMs &&
         left.doubleTapTimeoutMs == right.doubleTapTimeoutMs &&
-        left.tapSlopFraction == right.tapSlopFraction;
+        left.tapSlopFraction == right.tapSlopFraction &&
+        left.gestureFingers == right.gestureFingers;
 }
 
 bool configInvalidatesActiveGesture(const Config& left, const Config& right) {
@@ -363,10 +379,11 @@ public:
 
     ~Engine() {
         stop("engine_destructor");
-        // stop() tears down the pointer/keyboard worker state but intentionally
-        // keeps the independently-owned gamepad alive across pointer restarts.
-        // The process is about to exit here, so explicitly remove that device
+        // stop() tears down only the pointer worker. The keyboard and gamepad
+        // are independently-owned outputs that survive pointer restarts. The
+        // process is about to exit here, so explicitly remove those devices
         // before releasing the JNI object as well.
+        destroyKeyboard();
         destroyGamepad();
         JNIEnv* env = attach();
         if (env != nullptr && service_ != nullptr) {
@@ -411,11 +428,13 @@ public:
         if (wasRunning && worker_.joinable()) worker_.join();
         if (!wasRunning && worker_.joinable()) worker_.join();
         cleanupGesture("stop:" + reason);
-        // The virtual gamepad is a separate output from the pointer engine.
-        // Keep it registered while the pointer is stopped/recreated (for
-        // example when the laptop deck changes geometry). It is removed only
-        // by setGamepadVisible(false) or when this process exits.
-        destroyKeyboard();
+        // The virtual keyboard and gamepad are separate outputs from the
+        // pointer engine. Keep them registered while the pointer is
+        // stopped/recreated (for example when the laptop deck changes geometry
+        // or the touch mode removes the pointer). Each is removed only by its
+        // own setXxxVisible(false) or when this process exits. Tying the
+        // keyboard to this worker used to delete it on every pointer stop and
+        // left the on-screen keys dead until the pointer happened to restart.
         destroyOutput();
         closeDevices();
         std::ostringstream out;
@@ -519,7 +538,12 @@ public:
     }
 
     void setKeyboardVisible(bool visible) {
-        keyboardRequested_.store(visible);
+        std::lock_guard<std::recursive_mutex> lock(keyboardMutex_);
+        if (visible) {
+            if (keyboardFd_ < 0) createKeyboard();
+        } else if (keyboardFd_ >= 0) {
+            destroyKeyboard();
+        }
     }
 
     void setGamepadVisible(bool visible) {
@@ -583,7 +607,6 @@ private:
     std::atomic<bool> configDirty_{true};
     std::atomic<bool> running_{false};
     std::atomic<bool> outputReady_{false};
-    std::atomic<bool> keyboardRequested_{false};
     std::thread worker_;
 
     struct KeyboardPress {
@@ -765,7 +788,6 @@ private:
         lastScanAt_ = 0;
         while (running_.load()) {
             applyConfigIfNeeded();
-            applyKeyboardIfNeeded();
             scanDevicesIfNeeded();
             checkMouseLongPress();
 
@@ -835,13 +857,6 @@ private:
         out << "generation=" << cfg.generation << " duplicate=" << duplicate
             << " invalidatesGesture=" << invalidatesGesture << " recreate=" << recreate;
         state("config_applied", out.str());
-    }
-
-    void applyKeyboardIfNeeded() {
-        std::lock_guard<std::recursive_mutex> lock(keyboardMutex_);
-        const bool requested = keyboardRequested_.load();
-        if (requested && keyboardFd_ < 0) createKeyboard();
-        if (!requested && keyboardFd_ >= 0) destroyKeyboard();
     }
 
     bool writeKeyboardEvents(std::vector<input_event> events, const std::string& reason) {
@@ -1325,6 +1340,7 @@ private:
     }
 
     Target chooseTarget(float screenX, float screenY, const Config& cfg) const {
+        if (cfg.menuButton.contains(screenX, screenY)) return Target::IGNORED;
         if (cfg.laptopMode && cfg.trackpad.contains(screenX, screenY)) return Target::TRACKPAD;
         // In cursor mode the Kotlin accessibility overlay owns contacts that
         // begin inside the IME. Keep the EventHub side-channel alive for the
@@ -1491,7 +1507,7 @@ private:
             }
             return;
         }
-        if (mapped.size() >= 3) {
+        if (mapped.size() >= static_cast<size_t>(cfg.gestureFingers)) {
             threeFingerCaptured_ = true;
             releaseAllOutputState("three_finger_capture", true);
             state("three_finger", "captured contacts=" + std::to_string(mapped.size()));

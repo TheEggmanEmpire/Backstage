@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.ComponentName
 import android.content.pm.PackageManager
-import android.hardware.input.InputManager
 import android.os.BatteryManager
 import android.os.Build
 import android.provider.Settings
@@ -42,6 +41,7 @@ internal class DeviceDiagnostics(private val context: Context) {
                         )
                 }
         }.getOrDefault(emptyList())
+        val suiAvailable = moe.n4tsu.dextop.privilege.SuiProvider.available(context.applicationContext)
         val savedProvider = context.getSharedPreferences(
             "dextop_privilege_provider",
             Context.MODE_PRIVATE
@@ -120,8 +120,11 @@ internal class DeviceDiagnostics(private val context: Context) {
                 "stellar" -> "Stellar"
                 else -> selectedExternal?.applicationInfo?.let {
                     context.packageManager.getApplicationLabel(it).toString()
-                }.orEmpty().ifBlank { "Shizuku" }
+                }.orEmpty().ifBlank {
+                    if (suiAvailable) moe.n4tsu.dextop.privilege.SuiProvider.NAME else "Shizuku"
+                }
             },
+            "suiAvailable" to suiAvailable,
             "stellarInstalled" to stellarInstalled,
             "originalShizukuInstalled" to originalShizukuInstalled,
             "compatiblePrivilegeProviders" to compatibleProviders.map { it.packageName },

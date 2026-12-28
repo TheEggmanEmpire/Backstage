@@ -19,8 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +55,8 @@ import com.eggman.backstage.privileged.Privileged
 import com.eggman.backstage.privileged.PrivilegeProviders
 import com.eggman.backstage.privileged.ShizukuSetup
 import com.eggman.backstage.privileged.ShizukuState
+import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.PrimaryButton
 import com.eggman.backstage.ui.components.PrivilegeManagerButtons
 import com.eggman.backstage.ui.settings.BackstageSettingsStore
 import com.eggman.backstage.ui.settings.ChatGptAccount
@@ -195,13 +195,13 @@ internal fun OnboardingWizard(
         LinearProgressIndicator(progress = { (pageIndex + 1f) / pages.size }, modifier = Modifier.fillMaxWidth())
 
         when (page) {
-            OnboardingPage.WELCOME -> Card(Modifier.fillMaxWidth()) {
+            OnboardingPage.WELCOME -> BackstageCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.onboarding_step_one), style = MaterialTheme.typography.titleLarge)
                     Text(stringResource(R.string.onboarding_intro_body))
                 }
             }
-            OnboardingPage.DESKTOP_ACCESS -> Card(Modifier.fillMaxWidth()) {
+            OnboardingPage.DESKTOP_ACCESS -> BackstageCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.onboarding_step_two), style = MaterialTheme.typography.titleLarge)
                     Text(stringResource(R.string.onboarding_privilege_body))
@@ -225,7 +225,7 @@ internal fun OnboardingWizard(
                 store, accessibilityEnabled,
                 automaticAccessibility?.takeIf { privilegeReady || Privileged.available() },
             ) { refreshKey++ }
-            OnboardingPage.AI_PROVIDER -> Card(Modifier.fillMaxWidth()) {
+            OnboardingPage.AI_PROVIDER -> BackstageCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.onboarding_step_three), style = MaterialTheme.typography.titleLarge)
                     if (credentialsReady() && provider != null) {
@@ -248,7 +248,7 @@ internal fun OnboardingWizard(
             if (page != OnboardingPage.WELCOME) OutlinedButton(onClick = ::previousPage, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.onboarding_back))
             }
-            if (!finalPage) Button(onClick = {
+            if (!finalPage) PrimaryButton(onClick = {
                 val ready = when (page) {
                     OnboardingPage.DESKTOP_ACCESS -> currentPrivilege() == ShizukuState.READY
                     OnboardingPage.DESKTOP_ACCESSIBILITY -> store.accessibilityConsent && desktopAccessibilityEnabled()
@@ -259,7 +259,7 @@ internal fun OnboardingWizard(
                 if (ready) selectedPage = pages[pageIndex + 1] else refreshKey++
             }, enabled = missing == null, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.onboarding_next))
-            } else Button(onClick = {
+            } else PrimaryButton(onClick = {
                 if (currentPrivilege() == ShizukuState.READY && credentialsReady() && modelReady() &&
                     (BuildConfig.PLAY_DISTRIBUTION || store.accessibilityConsent && desktopAccessibilityEnabled())) {
                     store.onboardingDone = true
@@ -311,7 +311,7 @@ private fun DesktopAccessibilityStep(
         if (store.accessibilityConsent) perform(action) else pendingAction = action
     }
 
-    Card(Modifier.fillMaxWidth()) {
+    BackstageCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.onboarding_desktop_accessibility), style = MaterialTheme.typography.titleLarge)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -404,7 +404,7 @@ private fun ModelSetup(store: BackstageSettingsStore, provider: Provider, select
         .plus(listed?.map { it.id } ?: if (loading) emptyList() else provider.suggestedModels)
         .plus(listOfNotNull(selected)).filter(String::isNotBlank).distinct()
 
-    Card(Modifier.fillMaxWidth()) {
+    BackstageCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.onboarding_choose_model), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(R.string.onboarding_model_hint))

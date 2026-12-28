@@ -1,28 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Backstage <backstage@localhost>
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
 Date: Sun, 22 Nov 2026 17:15:00 +0900
 Subject: [PATCH] shizuku-plus-desktop-discovery
 
 Use the shared Shizuku package list for desktop discovery and diagnostics.
-
 ---
-diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
---- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-+++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -980,8 +980,7 @@
-                 packageName != this.packageName && (
-                     packageName == STELLAR_PACKAGE ||
-                         packageName == SHEVERY_PACKAGE ||
--                        packageName == "moe.shizuku.privileged.api" ||
--                        packageName == "moe.shizuku.manager" ||
-+                        packageName in com.eggman.backstage.privileged.PrivilegeProviders.shizukuPackages ||
-                         info.permissions?.any { it.name == SHIZUKU_PERMISSION } == true
-                     )
-             }
+ .../kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt   | 14 ++++++--------
+ .../main/kotlin/moe/n4tsu/dextop/MainActivity.kt   |  3 +--
+ 2 files changed, 7 insertions(+), 10 deletions(-)
+
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
+index 4821aa3de4192eba7c3f8704fe73cbccf9401c58..a3c8bd81b2d17d73308b24bc27d1debde9f481b0 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
-@@ -22,11 +22,10 @@
+@@ -21,11 +21,10 @@ internal class DeviceDiagnostics(private val context: Context) {
          val stellarInstalled = runCatching {
              context.packageManager.getPackageInfo("roro.stellar.manager", 0)
          }.isSuccess
@@ -38,7 +29,7 @@ diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b
          @Suppress("DEPRECATION")
          val compatibleProviders = runCatching {
              context.packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
-@@ -34,8 +33,7 @@
+@@ -33,8 +32,7 @@ internal class DeviceDiagnostics(private val context: Context) {
                      info.packageName != context.packageName && (
                          info.packageName == "roro.stellar.manager" ||
                              info.packageName == "com.hamondev.shevery" ||
@@ -48,12 +39,26 @@ diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b
                              info.permissions?.any {
                                  it.name == "moe.shizuku.manager.permission.API_V23"
                              } == true
-@@ -123,7 +121,7 @@
-                 }.orEmpty().ifBlank { "Shizuku" }
+@@ -126,7 +124,7 @@ internal class DeviceDiagnostics(private val context: Context) {
              },
+             "suiAvailable" to suiAvailable,
              "stellarInstalled" to stellarInstalled,
 -            "originalShizukuInstalled" to originalShizukuInstalled,
 +            "shizukuManagerInstalled" to shizukuManagerInstalled,
              "compatiblePrivilegeProviders" to compatibleProviders.map { it.packageName },
              "secureSettings" to secureSettings,
              "accessibility" to accessibilityCapable,
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+index cebea571cb7716f92c5b3622a18d9f8aeb2f0539..0b6066c50ba8c2faf56d8358a21b4c79e5972c7b 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
+@@ -1054,8 +1054,7 @@ open class MainActivity : FlutterActivity() {
+                 packageName != this.packageName && (
+                     packageName == STELLAR_PACKAGE ||
+                         packageName == SHEVERY_PACKAGE ||
+-                        packageName == "moe.shizuku.privileged.api" ||
+-                        packageName == "moe.shizuku.manager" ||
++                        packageName in com.eggman.backstage.privileged.PrivilegeProviders.shizukuPackages ||
+                         info.permissions?.any { it.name == SHIZUKU_PERMISSION } == true
+                     )
+             }

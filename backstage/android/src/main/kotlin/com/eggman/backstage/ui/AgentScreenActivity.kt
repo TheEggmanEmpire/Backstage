@@ -12,9 +12,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,6 +49,7 @@ import com.eggman.backstage.ui.onboarding.SetupScreen
 import com.eggman.backstage.ui.schedule.ScheduleScreen
 import com.eggman.backstage.ui.settings.SettingsScreen
 import com.eggman.backstage.ui.theme.BackstageTheme
+import com.eggman.backstage.ui.theme.MatchSystemBars
 import com.eggman.backstage.voice.WakeWord
 import kotlinx.coroutines.launch
 
@@ -69,7 +74,7 @@ class AgentScreenActivity : ComponentActivity() {
         // Android may kill the app while Install unknown apps Settings is in front. Restore its settings card
         // (Compose saves the destination and pending action), so returning can re-check approval and continue.
         if (savedInstanceState?.getBoolean("backstage_settings") == true) vm.screen.value = Screen.SETTINGS
-        setContent { BackstageTheme { AppRoot(vm, updatesRequest) } }
+        setContent { BackstageTheme { MatchSystemBars(); AppRoot(vm, updatesRequest) } }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -177,16 +182,22 @@ private fun AppRoot(vm: AgentViewModel, updateRequests: kotlinx.coroutines.flow.
         (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
     val wide = shellWideLayout(configuration.screenWidthDp, desktopWindow,
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-    Scaffold(
-        snackbarHost = { SnackbarHost(host) },
-        bottomBar = {
-            if (!sub && !wide) ShellNavigation(wide = false) { page -> activity?.let { openHome(it, page) } }
-        },
-    ) { padding ->
-        // The space of the bottom bar counts towards the keyboard, which covers it: no empty strip above the keyboard.
-        Row(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
-            if (!sub && wide) ShellNavigation(wide = true) { page -> activity?.let { openHome(it, page) } }
-            Column(Modifier.weight(1f)) {
+    val navigation: @Composable () -> Unit = {
+        ShellNavigation(wide, configuration.screenWidthDp) { page -> activity?.let { openHome(it, page) } }
+    }
+    // The rail stands beside the scaffold, so its background reaches the top and bottom edges of the window.
+    Row(Modifier.fillMaxSize()) {
+        val rail = !sub && wide
+        if (rail) navigation()
+        Scaffold(
+            Modifier.weight(1f).then(
+                if (rail) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier,
+            ),
+            snackbarHost = { SnackbarHost(host) },
+            bottomBar = { if (!sub && !wide) navigation() },
+        ) { padding ->
+            // The space of the bottom bar counts towards the keyboard, which covers it: no empty strip above the keyboard.
+            Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                 if (!sub) AiTabs(screen) { vm.screen.value = it }
                 val m = Modifier.weight(1f).fillMaxSize()
                 when (screen) {

@@ -1,5 +1,9 @@
 import 'dart:async';
 
+import 'linux/linux_error_log.dart';
+import 'linux/linux_backups.dart';
+import 'linux/linux_privilege_warning.dart';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_3_expressive/material_3_expressive.dart';
@@ -11,6 +15,7 @@ import 'package:free_dextop/linux/linux_first_run.dart';
 import 'package:free_dextop/linux/linux_widgets.dart';
 import 'package:free_dextop/penguin_icon.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'linux_password_keys.dart';
 
 /// One setup operation, supplied by the Linux tab so it keeps running off-route.
 class LinuxSetupProgress {
@@ -36,6 +41,7 @@ String linuxSetupPhaseLabel(AppLocalizations l, String phase) =>
       'download' => l.linuxPhaseDownload,
       'verify' => l.linuxPhaseVerify,
       'extract' => l.linuxPhaseExtract,
+      'account' => l.linuxPhaseConfigure,
       'configure' => l.linuxPhaseConfigure,
       'refresh' => l.linuxPhaseRefresh,
       'provision' => l.linuxPhaseProvision,
@@ -63,6 +69,7 @@ class LinuxSetupPage extends StatefulWidget {
     this.initialOptions = const {},
     this.resume = false,
     this.firstRun = false,
+    this.offerExecutionMode = true,
   });
 
   final List<Map<Object?, Object?>> catalog;
@@ -84,45 +91,59 @@ class LinuxSetupPage extends StatefulWidget {
   /// The very first setup: how Linux runs and the Store sources come first, in the same flow.
   final bool firstRun;
 
+  /// Known before the page opens, so that a build with one mode never shows its page.
+  final bool offerExecutionMode;
+
   @override
   State<LinuxSetupPage> createState() => _LinuxSetupPageState();
 }
 
 class _LinuxSetupPageState extends State<LinuxSetupPage> {
   static const locales = <String, String>{
-    'en_US': 'English',
-    'ja_JP': '日本語',
-    'zh_CN': '简体中文',
-    'zh_TW': '繁體中文',
-    'ko_KR': '한국어',
-    'ru_RU': 'Русский',
-    'pt_BR': 'Português (Brasil)',
-    'de_DE': 'Deutsch',
-    'fr_FR': 'Français',
-    'es_ES': 'Español',
+    'en_US': 'uiLanguageEnglish',
+    'ja_JP': 'uiLanguageJapanese',
+    'zh_CN': 'uiLanguageChineseSimplified',
+    'zh_TW': 'uiLanguageChineseTraditional',
+    'ko_KR': 'uiLanguageKorean',
+    'ru_RU': 'uiLanguageRussian',
+    'pt_BR': 'uiLanguagePortugueseBrazil',
+    'de_DE': 'uiLanguageGerman',
+    'fr_FR': 'uiLanguageFrench',
+    'es_ES': 'uiLanguageSpanish',
   };
   final name = TextEditingController();
   late String distro;
-  String profile = 'complete';
-  String displayBackend = 'wayland';
   String locale = 'en_US';
   String ime = 'none';
   bool cjkFonts = false;
-  bool graphics = true;
-  bool themes = true;
   final apps = <String>{'files', 'editor'};
+
+  /// Step 9: a fresh Linux account, also used to unlock its encrypted keyring.
+  final username = TextEditingController(text: 'dextop');
+  final keyringPassword = TextEditingController();
+  final keyringConfirm = TextEditingController();
   int step = 0;
   bool movingForward = true;
 
-  // First setup only (steps 7 and 8).
+  // First setup only (step 7 before the environment, step 8 after it).
   static const _channel = MethodChannel('app.freedextop/linux');
-  String executionMode = 'privileged';
+  String executionMode = 'android';
+
+  /// Full privilege needs Dextop's setup; until then only Android can be chosen.
+  bool privilegeReady = false;
+
+  /// False in the Google Play build, which has no full privilege to choose.
+  bool privilegeOffered = false;
   bool debGet = false;
   bool flathub = false;
-  String t(String ja, String en) => linuxText(context, ja, en);
+  String t(String key) => linuxText(context, key);
+
+  /// Step ids are not in display order, so compare their places in [flow].
+  /// The progress screen (6) comes after every other step.
+  int _order(int id) => id == 6 ? flow.length : flow.indexOf(id);
 
   void moveTo(int next) => setState(() {
-    movingForward = next > step;
+    movingForward = _order(next) > _order(step);
     step = next;
   });
   bool initialized = false;
@@ -134,14 +155,69 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
   AppLocalizations get l => AppLocalizations.of(context);
   bool get updating => widget.containerId != null;
 
-  /// DroidDeck's runtime brings its own desktop, fonts and input methods,
-  /// so only the system and app choices apply.
-  bool get runtime => distro == 'droiddeck';
   List<int> get flow => [
-    if (widget.firstRun) ...[7, 8],
-    ...(runtime ? const [0, 4, 5] : const [0, 1, 2, 3, 4, 5]),
+    if (widget.firstRun && privilegeOffered) 7,
+    0,
+    if (widget.firstRun) 8,
+    2,
+    3,
+    4,
+    if (!updating) 9,
+    5,
   ];
+
+  /// Validate account credentials before starting installation.
+  String? get keyringProblem {
+    if (!RegExp(r'^[a-z][a-z0-9_-]{0,30}$').hasMatch(username.text) ||
+        const {
+          'root',
+          'nobody',
+          'daemon',
+          'bin',
+          'sys',
+          'sync',
+          'games',
+          'mail',
+          'news',
+          'www-data',
+          'backup',
+          'messagebus',
+          'sshd',
+          'systemd-network',
+          'systemd-timesync',
+        }.contains(username.text)) {
+      return t(
+        'uiUseANonSystemUsernameOfUpTo31LowercaseLettersDigitsOrStartingWithALetter',
+      );
+    }
+    if (keyringPassword.text.contains(RegExp(r'[\r\n\x00]')) ||
+        keyringPassword.text.length > 1024) {
+      return t('uiNoLineBreaksMaximum1024Characters');
+    }
+    if (keyringPassword.text.length < 8) {
+      return t('uiUseAtLeast8Characters');
+    }
+    if (keyringConfirm.text != keyringPassword.text) {
+      return t('uiThePasswordsDoNotMatch');
+    }
+    return null;
+  }
+
   int get position => flow.indexOf(step);
+
+  Future<void> _loadExecutionMode() async {
+    final ready = await linuxPrivilegeReady();
+    final offered = await linuxPrivilegedModeOffered();
+    final value = await _channel.invokeMethod<String>('executionMode');
+    if (!mounted) return;
+    setState(() {
+      privilegeReady = ready;
+      privilegeOffered = offered;
+      if (!offered && step == 7) step = 0;
+      if (value != null) executionMode = value;
+      if (!ready) executionMode = 'android';
+    });
+  }
 
   @override
   void initState() {
@@ -149,10 +225,9 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
     distro = widget.distroId ?? widget.catalog.first['id'] as String;
     name.text = widget.containerName ?? '';
     if (widget.firstRun) {
-      step = 7;
-      _channel.invokeMethod<String>('executionMode').then((value) {
-        if (mounted && value != null) setState(() => executionMode = value);
-      });
+      privilegeOffered = widget.offerExecutionMode;
+      step = privilegeOffered ? 7 : 0;
+      _loadExecutionMode();
     }
     if (widget.resume) {
       step = 6;
@@ -177,13 +252,10 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
     if (distro != 'ubuntu') apps.add('firefox');
     final saved = widget.initialOptions;
     if (saved.isNotEmpty) {
-      profile = saved['profile'] as String? ?? profile;
-      displayBackend = saved['displayBackend'] as String? ?? displayBackend;
+      username.text = saved['username'] as String? ?? username.text;
       locale = saved['locale'] as String? ?? locale;
       ime = saved['ime'] as String? ?? ime;
       cjkFonts = saved['cjkFonts'] as bool? ?? cjkFonts;
-      graphics = saved['graphics'] as bool? ?? graphics;
-      themes = saved['themes'] as bool? ?? themes;
       apps
         ..clear()
         ..addAll((saved['apps'] as List? ?? []).whereType<String>());
@@ -194,17 +266,20 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
   void dispose() {
     timer?.cancel();
     name.dispose();
+    username.dispose();
+    keyringPassword.dispose();
+    keyringConfirm.dispose();
     super.dispose();
   }
 
   Map<String, Object> get options => {
-    'profile': profile,
-    'displayBackend': displayBackend,
+    if (!updating) 'username': username.text,
+    if (!updating && operationId == null)
+      'accountPassword': keyringPassword.text,
+    'displayBackend': widget.initialOptions['displayBackend'] as String? ?? 'wayland',
     'locale': locale,
     'cjkFonts': cjkFonts,
     'ime': ime,
-    'graphics': graphics,
-    'themes': themes,
     'apps': apps.toList()..sort(),
   };
 
@@ -250,7 +325,12 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
         id = await install();
       }
       if (!mounted) return;
+      // Keep the created container even if the following keyring handover needs a retry.
       setState(() => operationId = id);
+      // Android keeps the account/keyring password encrypted with its Keystore.
+      keyringPassword.clear();
+      keyringConfirm.clear();
+      if (!mounted) return;
       timer?.cancel();
       timer = Timer.periodic(const Duration(seconds: 2), (_) => refresh());
       await refresh();
@@ -260,6 +340,7 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
           failure = error is PlatformException
               ? error.message ?? '$error'
               : '$error';
+          movingForward = false;
           step = 5;
         });
       }
@@ -270,6 +351,19 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
 
   /// Applies the first setup's choices before the container is created in that mode.
   Future<void> applyFirstRun() async {
+    final unavailable = linuxPrivilegeUnavailableText(context);
+    if (executionMode == 'privileged' && !await linuxPrivilegeReady()) {
+      throw Exception(unavailable);
+    }
+    // Explicitly selecting the privileged shell requires accepting its warning once.
+    if (executionMode == 'privileged' &&
+        !await linuxPrivilegedWarningAccepted()) {
+      if (!mounted || !await showLinuxPrivilegedWarning(context)) {
+        throw Exception(
+          t('uiFullPrivilegeWasNotConfirmedChooseTheExecutionModeAgain'),
+        );
+      }
+    }
     final current = await _channel.invokeMethod<String>('executionMode');
     if (current != executionMode) {
       await _channel.invokeMethod<String>('setExecutionMode', {
@@ -330,13 +424,13 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
   Widget build(BuildContext context) {
     final titles = {
       0: l.linuxSetupSystem,
-      1: l.linuxSetupDesktop,
       2: l.linuxSetupLanguage,
       3: l.linuxSetupInput,
       4: l.linuxSetupApps,
       5: l.linuxSetupReview,
-      7: t('Linux の動かし方', 'How Linux runs'),
-      8: t('Store の配布元', 'Store sources'),
+      7: t('uiHowLinuxRuns'),
+      8: t('uiStoreSources'),
+      9: t('uiLinuxUser'),
     };
     final theme = Theme.of(context);
     return PopScope(
@@ -458,15 +552,17 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
                                 size: M3EButtonSize.md,
                                 icon: submitting
                                     ? const SizedBox.square(
-                                        dimension: 20,
-                                        child: M3ELoadingIndicator(size: 20),
+                                        dimension: 24,
+                                        child: M3ELoadingIndicator(size: 24),
                                       )
                                     : Icon(
                                         step == 5
                                             ? M3EIcons.download_rounded
                                             : M3EIcons.arrow_forward_rounded,
                                       ),
-                                onPressed: submitting
+                                onPressed:
+                                    submitting ||
+                                        (step == 9 && keyringProblem != null)
                                     ? null
                                     : step == 5
                                     ? start
@@ -500,41 +596,45 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
       const SizedBox(height: 16),
       Text(
         t(
-          'Dextop で Linux を使うための初期セットアップです。Linux の動かし方、Store の配布元、Linux 環境の中身を順に選びます。どれもあとから Linux 設定で変更できます。',
-          'This first setup prepares Linux in Dextop: how it runs, the Store sources, then what the Linux environment contains. Everything can be changed later in Linux settings.',
+          'uiThisFirstSetupPreparesLinuxInDextopHowItRunsTheStoreSourcesThenWhatTheLinuxEnvironmentContainsEveryt',
         ),
       ),
       const SizedBox(height: 24),
       optionGroup([
         LinuxChoice<String>(
-          value: 'privileged',
-          groupValue: executionMode,
-          onChanged: (value) => setState(() => executionMode = value),
-          icon: M3EIcons.admin_panel_settings_rounded,
-          title: t('完全特権', 'Full privilege'),
-          subtitle: t(
-            'Shizuku・Stellar・内蔵バインダなどの特権アクセスで動かします。Android のファイル領域やコントローラー・音声デバイスを直接扱えます。',
-            'Runs through privileged access such as Shizuku, Stellar or the built-in binder. Reaches Android files, controllers and audio devices directly.',
-          ),
-        ),
-        LinuxChoice<String>(
           value: 'android',
           groupValue: executionMode,
           onChanged: (value) => setState(() => executionMode = value),
           icon: M3EIcons.security_rounded,
-          title: t('Android（試験的）', 'Android (experimental)'),
+          title: t('uiAndroidExperimental'),
           subtitle: t(
-            '通常のアプリ権限で動かします。開発・ブラウザ・ゲームも動きます。Android のシステム領域には触れません。',
-            'Runs with ordinary app permissions. Development, browsers and games work. Android system storage stays out of reach.',
+            'uiRunsWithOrdinaryAppPermissionsDevelopmentBrowsersAndGamesWorkAndroidSystemStorageStaysOutOfReach',
           ),
+        ),
+        if (privilegeOffered) LinuxChoice<String>(
+          value: 'privileged',
+          groupValue: executionMode,
+          enabled: privilegeReady,
+          onChanged: (value) async {
+            if (await showLinuxPrivilegedWarning(context) && mounted) {
+              setState(() => executionMode = value);
+            }
+          },
+          icon: M3EIcons.admin_panel_settings_rounded,
+          title: t('uiFullPrivilege'),
+          subtitle: [
+            t(
+              'uiRunsThroughPrivilegedAccessSuchAsShizukuStellarOrTheBuiltInBinderReachesAndroidFilesControllersAndAu',
+            ),
+            if (!privilegeReady) linuxPrivilegeUnavailableText(context),
+          ].join('\n'),
         ),
       ]),
     ],
     8 => [
       Text(
         t(
-          'Store に並べるアプリの入手先です。APT は常に使えます。deb-get と Flathub は、Linux 環境のインストール後に自動で準備します。',
-          'Where Store apps come from. APT is always available; deb-get and Flathub are set up automatically after the Linux environment is installed.',
+          'uiWhereStoreAppsComeFromAPTIsAlwaysAvailableDebGetAndFlathubAreSetUpAutomaticallyAfterTheLinuxEnvironm',
         ),
       ),
       const SizedBox(height: 24),
@@ -543,35 +643,82 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
           value: true,
           onChanged: null,
           icon: M3EIcons.inventory_2_rounded,
-          title: 'Debian / Ubuntu APT',
-          subtitle: t('ディストリビューションの公式パッケージ', 'Official distribution packages'),
+          title: localText(context, 'uiAptProduct'),
+          subtitle: t('uiOfficialDistributionPackages'),
         ),
         LinuxToggle(
           value: debGet,
           onChanged: (value) => setState(() => debGet = value),
           icon: M3EIcons.download_rounded,
-          title: 'deb-get',
-          subtitle: t(
-            '開発元が配布する DEB パッケージ（Chrome・VS Code など）',
-            'DEB packages from app developers (Chrome, VS Code and more)',
-          ),
+          title: localText(context, 'uiDebGetProduct'),
+          subtitle: t('uiDEBPackagesFromAppDevelopersChromeVSCodeAndMore'),
         ),
         LinuxToggle(
           value: flathub,
           onChanged: (value) => setState(() => flathub = value),
           icon: M3EIcons.apps_rounded,
-          title: 'Flathub',
-          subtitle: t('Flatpak アプリ', 'Flatpak applications'),
+          title: localText(context, 'uiFlathubProduct'),
+          subtitle: t('uiFlatpakApplications'),
         ),
       ]),
       Padding(
         padding: const EdgeInsets.all(12),
         child: Text(
-          t(
-            'Store は Debian と Ubuntu に対応しています。',
-            'The Store supports Debian and Ubuntu.',
-          ),
+          t('uiTheStoreSupportsDebianAndUbuntu'),
           style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ),
+    ],
+    9 => [
+      Text(
+        t(
+          'uiCreateTheLinuxUserForAppsAndTerminalsUseSudoForAdministrationTheSamePasswordProtectsTheKeyringWhichU',
+        ),
+      ),
+      const SizedBox(height: 24),
+      M3ETextField(
+        variant: M3ETextFieldVariant.outlined,
+        controller: username,
+        label: t('uiUsername'),
+        supportingText: t('uiLowercaseLettersDigitsOrStartWithALetter'),
+        onChanged: (_) => setState(() {}),
+      ),
+      const SizedBox(height: 16),
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => typePrintableKey(
+          keyringPassword,
+          event,
+          changed: () => setState(() {}),
+        ),
+        child: M3ETextField(
+          variant: M3ETextFieldVariant.outlined,
+          controller: keyringPassword,
+          obscureText: true,
+          showPasswordToggle: true,
+          label: t('uiPassword'),
+          supportingText: t('uiAtLeast8CharactersUsedForSudoSSHAndTheKeyring'),
+          onChanged: (_) => setState(() {}),
+        ),
+      ),
+      const SizedBox(height: 12),
+      Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => typePrintableKey(
+          keyringConfirm,
+          event,
+          changed: () => setState(() {}),
+        ),
+        child: M3ETextField(
+          variant: M3ETextFieldVariant.outlined,
+          controller: keyringConfirm,
+          obscureText: true,
+          showPasswordToggle: true,
+          label: t('uiConfirmPassword'),
+          errorText: keyringConfirm.text.isEmpty ? null : keyringProblem,
+          onChanged: (_) => setState(() {}),
         ),
       ),
     ],
@@ -598,7 +745,9 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
         ])
       else
         optionGroup([
-          for (final entry in widget.catalog)
+          for (final entry in widget.catalog.where(
+            (entry) => entry['id'] == 'debian',
+          ))
             LinuxChoice<String>(
               value: entry['id'] as String,
               groupValue: distro,
@@ -606,66 +755,16 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
               title: entry['name'] as String,
             ),
         ]),
-    ],
-    1 => [
-      Text(
-        l.linuxSetupDisplayBackend,
-        style: Theme.of(context).textTheme.titleMedium,
-      ),
-      const SizedBox(height: 12),
-      optionGroup([
-        LinuxChoice<String>(
-          value: 'wayland',
-          groupValue: displayBackend,
-          onChanged: (value) => setState(() => displayBackend = value),
-          title: 'Wayland',
-          subtitle: l.linuxSetupWaylandDetail,
+      if (!updating) ...[
+        const SizedBox(height: 12),
+        M3EButton.text(
+          onPressed: () async {
+            await LinuxBackupsUi.showSnapshots(context);
+            await widget.refresh();
+          },
+          child: Text(t('uiRestoreFromASnapshotOrBackup')),
         ),
-        LinuxChoice<String>(
-          value: 'xvfb',
-          groupValue: displayBackend,
-          onChanged: (value) => setState(() => displayBackend = value),
-          title: 'Xvfb',
-          subtitle: l.linuxSetupXvfbDetail,
-        ),
-      ]),
-      const SizedBox(height: 24),
-      optionGroup([
-        for (final entry in {
-          'minimal': (l.linuxSetupMinimal, l.linuxSetupMinimalDetail),
-          'complete': (l.linuxSetupComplete, l.linuxSetupCompleteDetail),
-        }.entries)
-          LinuxChoice<String>(
-            value: entry.key,
-            groupValue: profile,
-            onChanged: (value) => setState(() {
-              profile = value;
-              themes = graphics = profile == 'complete';
-              if (profile == 'complete') {
-                apps.addAll(['files', 'editor']);
-              } else {
-                apps.clear();
-              }
-            }),
-            title: entry.value.$1,
-            subtitle: entry.value.$2,
-          ),
-      ]),
-      const SizedBox(height: 16),
-      optionGroup([
-        toggle(
-          l.linuxSetupThemes,
-          l.linuxSetupThemesDetail,
-          themes,
-          (value) => setState(() => themes = value),
-        ),
-        toggle(
-          l.linuxSetupGraphics,
-          l.linuxSetupGraphicsDetail,
-          graphics,
-          (value) => setState(() => graphics = value),
-        ),
-      ]),
+      ],
     ],
     2 => [
       Text(l.linuxSetupLocaleDetail),
@@ -678,7 +777,7 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
         items: [
           for (final entry in locales.entries)
             M3EDropdownItem(
-              label: entry.value,
+              label: t(entry.value),
               value: entry.key,
               selected: entry.key == locale,
             ),
@@ -719,17 +818,10 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
             onChanged: (value) => setState(() => ime = value),
             title: entry.key == 'none'
                 ? entry.value
-                : inlineFormat(t('{0}（試験的）', '{0} (experimental)'), [
-                    entry.value,
-                  ]),
+                : inlineFormat(t('ui0Experimental'), [entry.value]),
             subtitle: entry.key == 'none' ? l.linuxSetupNoImeDetail : null,
           ),
       ]),
-    ],
-    4 when runtime => [
-      Text(l.linuxSetupDroidDeckNote),
-      const SizedBox(height: 16),
-      optionGroup([appToggle('steam', l.linuxSetupSteamDetail)]),
     ],
     4 => [
       optionGroup([
@@ -771,17 +863,12 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
     _ => [
       optionGroup([
         if (widget.firstRun) ...[
-          summary(
+          if (privilegeOffered) summary(
             M3EIcons.security_rounded,
-            t('Linux の動かし方', 'How Linux runs'),
+            t('uiHowLinuxRuns'),
             executionMode == 'android'
-                ? t('Android（試験的）', 'Android (experimental)')
-                : t('完全特権', 'Full privilege'),
-          ),
-          summary(
-            M3EIcons.storefront_rounded,
-            t('Store の配布元', 'Store sources'),
-            ['APT', if (debGet) 'deb-get', if (flathub) 'Flathub'].join(' · '),
+                ? t('uiAndroidExperimental')
+                : t('uiFullPrivilege'),
           ),
         ],
         summary(
@@ -789,29 +876,16 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
           name.text.trim().isEmpty ? distroName : name.text.trim(),
           distroName,
         ),
-        if (runtime)
+        if (widget.firstRun)
           summary(
-            M3EIcons.space_dashboard_outlined,
-            l.linuxSetupDesktop,
-            l.linuxSetupDroidDeckNote,
-          )
-        else ...[
-          summary(
-            M3EIcons.monitor_rounded,
-            l.linuxSetupDisplayBackend,
-            displayBackend == 'wayland' ? 'Wayland' : 'Xvfb',
+            M3EIcons.storefront_rounded,
+            t('uiStoreSources'),
+            ['APT', if (debGet) 'deb-get', if (flathub) 'Flathub'].join(' · '),
           ),
-          summary(
-            M3EIcons.space_dashboard_outlined,
-            profile == 'minimal' ? l.linuxSetupMinimal : l.linuxSetupComplete,
-            [
-              if (themes) l.linuxSetupThemes,
-              if (graphics) l.linuxSetupGraphics,
-            ].join(' · '),
-          ),
+        ...[
           summary(
             M3EIcons.language_rounded,
-            locales[locale] ?? locale,
+            locales.containsKey(locale) ? t(locales[locale]!) : locale,
             [
               if (cjkFonts || ime != 'none') l.linuxSetupFonts,
               imeName,
@@ -825,6 +899,12 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
               ? l.linuxSetupNothingExtra
               : apps.map(appName).join(' · '),
         ),
+        if (!updating)
+          summary(
+            M3EIcons.key_rounded,
+            t('uiLinuxUserAndKeyring'),
+            '${username.text} · ${t('uiSharedPasswordAutomaticUnlock')}',
+          ),
       ]),
       const SizedBox(height: 16),
       Text(l.linuxSetupStorage),
@@ -893,7 +973,7 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
           (current?.state == 'installed' && current?.error != null);
       if (done || failed) timer?.cancel();
       return ListView(
-        padding: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(16),
         children: [
           const SizedBox(height: 24),
           Center(
@@ -907,22 +987,27 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
                 child: child,
               ),
               child: done || failed
-                  ? M3EShapeContainer(
+                  ? DecoratedBox(
                       key: ValueKey(done),
-                      kind: done ? M3EShapeKind.sunny : M3EShapeKind.softBoom,
-                      width: 112,
-                      height: 112,
-                      color: failed
-                          ? theme.colorScheme.errorContainer
-                          : theme.colorScheme.primaryContainer,
-                      child: Icon(
-                        done
-                            ? M3EIcons.check_rounded
-                            : M3EIcons.error_outline_rounded,
-                        size: 56,
+                      decoration: ShapeDecoration(
+                        shape: const CircleBorder(),
                         color: failed
-                            ? theme.colorScheme.onErrorContainer
-                            : theme.colorScheme.onPrimaryContainer,
+                            ? theme.colorScheme.errorContainer
+                            : theme.colorScheme.primaryContainer,
+                      ),
+                      child: SizedBox.square(
+                        dimension: 96,
+                        child: Center(
+                          child: Icon(
+                            done
+                                ? M3EIcons.check_rounded
+                                : M3EIcons.error_outline_rounded,
+                            size: 48,
+                            color: failed
+                                ? theme.colorScheme.onErrorContainer
+                                : theme.colorScheme.onPrimaryContainer,
+                          ),
+                        ),
                       ),
                     )
                   : const M3ELoadingIndicator(
@@ -974,6 +1059,7 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
               child: M3EButton.filled(
                 icon: const Icon(M3EIcons.refresh_rounded),
                 onPressed: () => setState(() {
+                  movingForward = false;
                   step = 5;
                   failure = null;
                 }),
@@ -989,16 +1075,12 @@ class _LinuxSetupPageState extends State<LinuxSetupPage> {
               child: ExpansionTile(
                 title: Text(l.linuxSetupLog),
                 shape: const Border(),
+                initiallyExpanded: true,
                 children: [
+                  // Five lines that follow the newest one, not the whole log at once.
                   Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: SelectableText(
-                      current!.logs.join('\n'),
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                      ),
-                    ),
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: LinuxLogTail(lines: current!.logs),
                   ),
                 ],
               ),

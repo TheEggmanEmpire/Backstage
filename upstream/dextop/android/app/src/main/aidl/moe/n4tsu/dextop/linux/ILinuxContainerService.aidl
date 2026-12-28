@@ -99,6 +99,9 @@ interface ILinuxContainerService {
     boolean attachDeckWindow(String containerId, int xid, in Surface surface) = 49;
     /** An interactive shell of the container on a new pseudo-terminal; returns its master side. */
     ParcelFileDescriptor openTerminal(String containerId, int rows, int cols) = 50;
+
+    /** The same, starting in [directory] when it exists; an empty one is the home directory. */
+    ParcelFileDescriptor openTerminalIn(String containerId, int rows, int cols, String directory) = 89;
     /** Streams an app-owned launcher APK to the privileged package installer. */
     String installLauncher(in ParcelFileDescriptor apk, long size, String installerPackage) = 51;
     /** A fresh PCM recording over an anonymous descriptor, never a public TCP listener. */
@@ -125,4 +128,59 @@ interface ILinuxContainerService {
     boolean stopProcess(int pid, String start) = 61;
     /** [launchApp] for a window Dextop's own window manager frames: GTK keeps its title bar buttons. */
     void launchFramedApp(String containerId, String desktopId) = 62;
+    /** Wheel steps at ([x], [y]) in window [xid], focused or not: the window under the pointer scrolls. */
+    oneway void windowScroll(String containerId, int xid, int x, int y, int dx, int dy) = 63;
+    /**
+     * The keyring password of [containerId] (LinuxKeyring), kept in memory and handed to each
+     * session as it starts; [persistent] false hands it to the next session only. Empty forgets it.
+     */
+    oneway void setKeyringSecret(String containerId, String secret, boolean persistent) = 64;
+    /** Installs only the runtime approved and bundled inside this APK. */
+    String installMacosRuntime(String containerId) = 65;
+    String integrationStatus(String containerId) = 66;
+    String integrationAction(String containerId, String json) = 67;
+    ParcelFileDescriptor openIntegrationPrint(String containerId, String job) = 68;
+    ParcelFileDescriptor filterIntegrationPrint(String containerId, String job, String ranges) = 69;
+    /**
+     * Snapshots (LinuxBackups format). The app keeps the files in its own storage and passes a
+     * descriptor for the one a job uses. These start background jobs and return at once;
+     * [fileJob] reports the running or last job (JSON {job}).
+     */
+    /** Writes stopped [containerId] to [output]; the job's result is [name]. */
+    void createSnapshot(String containerId, String name, in ParcelFileDescriptor output) = 70;
+    String fileJob() = 71;
+    /** Restores the snapshot read from [input] (a regular file, read twice) as a new container. */
+    void restoreSnapshot(in ParcelFileDescriptor input) = 72;
+    /** Copies the snapshot of [containerId] read from [input] to [output] (a document the user picked). */
+    void exportSnapshot(String containerId, in ParcelFileDescriptor input, in ParcelFileDescriptor output) = 74;
+    /** Restores a backup read from [input] (a document the user picked) as a new container. */
+    void importBackup(in ParcelFileDescriptor input) = 75;
+    /**
+     * Unpacks AppImage [file] (named [fileName]) into [containerId] without FUSE and adds it to
+     * the container's applications. Returns JSON {desktopId, name}.
+     */
+    String installAppImage(String containerId, in ParcelFileDescriptor file, String fileName) = 76;
+    /** Removes an AppImage installed with [installAppImage] by its desktop entry. */
+    boolean removeAppImage(String containerId, String desktopId) = 77;
+    /** Measures where [containerId]'s storage goes, as a background job ([fileJob]'s job result). */
+    void containerUsage(String containerId) = 78;
+    /** Removes [containerId]'s caches (package downloads, ~/.cache, temporary files) as a background job. */
+    void cleanContainer(String containerId) = 79;
+    /** Confirms that this exact password update was handled by the connected app. */
+    void acknowledgeAccountPassword(String containerId, String password) = 80;
+    /** Shell-owned listener: Android SELinux denies shell connections to app-owned sockets. */
+    void startDeviceBridgeListener(String name) = 81;
+    /** Accepts only the connected app or this service's own Linux processes. */
+    ParcelFileDescriptor acceptDeviceBridge() = 82;
+    /** A category's immediate children, excluding bytes counted in other categories. */
+    String storageBreakdown(String containerId, String category, String path, int offset) = 83;
+    /** The package manager and package owning an actual desktop entry. */
+    String appUninstallTarget(String containerId, String desktopId) = 84;
+    /** Explicit size refresh on view entry or a completed storage mutation. */
+    void refreshContainerSize(String containerId, boolean force) = 85;
+    String containerSharing(String containerId) = 86;
+    void setContainerSharing(String containerId, String policy) = 87;
+    String processContainer(int pid) = 88;
+    /** Lines logged since the container's current setup began, oldest first. */
+    List<String> installLog(String containerId) = 90;
 }

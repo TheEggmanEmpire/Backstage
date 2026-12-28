@@ -15,8 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -44,6 +42,8 @@ import com.eggman.backstage.privileged.Privileged
 import com.eggman.backstage.privileged.PrivilegedSetup
 import com.eggman.backstage.privileged.ShizukuSetup
 import com.eggman.backstage.privileged.ShizukuState
+import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.PrimaryButton
 import androidx.compose.runtime.LaunchedEffect
 import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.CancellationException
@@ -164,7 +164,7 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
     }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Set up Backstage", style = MaterialTheme.typography.titleLarge)
+        Text("Set up Backstage", style = MaterialTheme.typography.headlineMedium)
         Text("Backstage works on the Dextop desktop in the background (or on your phone screen). Grant what you need; everything optional can be added later.",
             style = MaterialTheme.typography.bodyMedium)
         Text("Privilege provider: install Stellar or Shizuku Plus. " +
@@ -188,7 +188,7 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         items.forEach { item ->
-            Card(Modifier.fillMaxWidth()) {
+            BackstageCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(if (item.done) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null,
                         Modifier.size(22.dp), tint = if (item.done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
@@ -210,7 +210,7 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
                 }
             }
         }
-        Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
+        PrimaryButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("Done") }
     }
     afterConsent?.let { action ->
         AccessibilityDisclosureDialog(

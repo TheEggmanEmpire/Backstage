@@ -113,7 +113,7 @@ fun SettingsScreen(
         scroll.scrollTo(0)
     }
     Column(modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Agent settings", style = MaterialTheme.typography.titleLarge)
+        Text("Agent settings", style = MaterialTheme.typography.headlineMedium)
         OutlinedTextField(query, { query = it; destination = null }, Modifier.fillMaxWidth(),
             label = { Text("Search settings") }, placeholder = { Text("Try token, screenshots, approvals…") }, singleLine = true,
             trailingIcon = {

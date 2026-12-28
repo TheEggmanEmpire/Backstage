@@ -17,19 +17,11 @@ internal data class LinuxDistro(
     val imageDistro: String,
     val imageRelease: String,
     val family: LinuxPackageFamily,
-    /** A prebuilt root filesystem used instead of the image server's. */
-    val image: LinuxImage? = null,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id)
         .put("name", displayName)
         .put("family", family.name.lowercase())
-}
-
-/** A root filesystem tarball (.tar.xz or .tar.zst) pinned by SHA-256. */
-internal data class LinuxImage(val url: String, val sha256: String, val size: Long) {
-    /** The GitHub release tag the image was published under (linuxfs-r9, desktop-kde-r2). */
-    fun release(): String = url.substringBeforeLast('/').substringAfterLast('/')
 }
 
 internal object LinuxCatalog {
@@ -42,7 +34,20 @@ internal object LinuxCatalog {
     val BUS_PROBE = "dextop_bus() { if cat /proc/net/unix >/dev/null 2>&1; then " +
         "grep -q \"@/tmp/dextop-dbus-${'$'}1${'$'}\" /proc/net/unix; else " +
         "dbus-send --bus=unix:abstract=/tmp/dextop-dbus-${'$'}1 --dest=org.freedesktop.DBus " +
-        "/org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; fi; }"
+        "/org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; fi; }\n" + """
+        dextop_stop_system_bus() {
+            # /proc also contains other containers: never stop their buses.
+            [ -n "${'$'}{DEXTOP_SOCKET_NS:-}" ] || return 0
+            for dextop_proc in /proc/[0-9]*; do
+                [ -r "${'$'}dextop_proc/environ" ] || continue
+                tr '\000' '\n' <"${'$'}dextop_proc/environ" 2>/dev/null |
+                    grep -Fxq "DEXTOP_SOCKET_NS=${'$'}DEXTOP_SOCKET_NS" || continue
+                tr '\000' ' ' <"${'$'}dextop_proc/cmdline" 2>/dev/null |
+                    grep -q '^dbus-daemon --config-file=/etc/dextop/dbus-system-' || continue
+                kill "${'$'}{dextop_proc##*/}" 2>/dev/null
+            done
+        }
+        """.trimIndent()
     /** Xvfb's default mode has no clock. Wine caches that as 0 Hz, which
      * leaves clients polling raster status before their first visible frame.
      * Publish timing before any desktop or application initializes Wine. */
@@ -79,6 +84,13 @@ internal object LinuxCatalog {
         if command -v xrdb >/dev/null 2>&1; then printf '%s\n' 'Xft.dpi: ${xDpi(config.dpi)}' | xrdb -nocpp -merge; fi
     """.trimIndent() + "\n"
 
+    /** The X server's DPI and Xft.dpi for [androidDpi], as the desktop's scale changes. */
+    internal fun updateDpiScript(display: Int, androidDpi: Int) = """
+        export DISPLAY=:$display
+        command -v xrandr >/dev/null 2>&1 && xrandr --dpi ${xDpi(androidDpi)} || true
+        if command -v xrdb >/dev/null 2>&1; then printf '%s\n' 'Xft.dpi: ${xDpi(androidDpi)}' | xrdb -nocpp -merge; fi
+    """.trimIndent() + "\n"
+
     const val IMAGE_SERVER = "https://images.linuxcontainers.org"
     const val IMAGE_INDEX = "$IMAGE_SERVER/meta/1.0/index-system"
     const val ARCHITECTURE = "arm64"
@@ -88,38 +100,13 @@ internal object LinuxCatalog {
         LinuxDistro("debian", "Debian 13 (trixie)", "debian", "trixie", LinuxPackageFamily.APT),
         LinuxDistro("ubuntu", "Ubuntu 24.04 LTS (noble)", "ubuntu", "noble", LinuxPackageFamily.APT),
         LinuxDistro("archlinux", "Arch Linux ARM", "archlinux", "current", LinuxPackageFamily.PACMAN),
-        // DroidDeck's Linux runtime (GPL-3.0, Droid-Deck/DroidDeck tools/linuxfs): Arch Linux ARM
-        // with gamescope, Xwayland, Mesa 26.2 (Turnip for KGSL, Zink) and its Steam session
-        // scripts. It contains no Valve software; Steam is fetched from Valve at first use.
-        LinuxDistro(
-            DROIDDECK_RUNTIME, "DroidDeck runtime (Arch Linux ARM, Steam)", "archlinux", "current",
-            LinuxPackageFamily.PACMAN,
-            LinuxImage(
-                "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/linuxfs-r9/linuxfs.tar.zst",
-                "d3240c1531531615b0dd06b6ad56e92db9015a8641eb18c3a613835ae45992e7",
-                790_907_606,
-            ),
-        ),
-    )
-
-    const val DROIDDECK_RUNTIME = "droiddeck"
-
-    /**
-     * DroidDeck's desktop package (tools/desktop-kde, release.env): KDE Plasma
-     * 6 as SteamOS's desktop mode, with KWin nested in a host compositor.
-     * Extracted over the DroidDeck runtime.
-     */
-    val DROIDDECK_DESKTOP = LinuxImage(
-        "https://github.com/Droid-Deck/DroidDeck-Components/releases/download/desktop-kde-r2/desktop-kde.tar.zst",
-        "9ba832677b498654136c69d8c8330434d17e4d53cd099acac9bde3ba429b35bf",
-        846_933_224,
     )
 
     fun find(id: String): LinuxDistro? = distros.firstOrNull { it.id == id }
 
-    // Keep the legacy descriptor for installed containers; do not offer new DD containers.
+    // Only Debian is currently offered for new containers.
     fun toJson(): String = JSONArray().apply {
-        distros.filterNot { it.id == DROIDDECK_RUNTIME }.forEach { put(it.toJson()) }
+        distros.filter { it.id == "debian" }.forEach { put(it.toJson()) }
     }.toString()
 
     /**
@@ -134,12 +121,6 @@ internal object LinuxCatalog {
         printf '127.0.0.1 localhost\n::1 localhost ip6-localhost\n' > /etc/hosts
         mkdir -p /tmp /root && chmod 1777 /tmp
     """.trimIndent()
-
-    /**
-     * DroidDeck's runtime only gets name resolution: its Mesa, gamescope and
-     * other builds are not in pacman's database, so pacman stays untouched.
-     */
-    fun runtimeConfigureScript(): String = CONFIGURE_COMMON + "\n"
 
     fun configureScript(family: LinuxPackageFamily): String {
         val common = CONFIGURE_COMMON
@@ -178,7 +159,11 @@ internal object LinuxCatalog {
             fi
             apt-get install -y --no-install-recommends \
                 xvfb x11-xserver-utils xauth icewm xterm dbus-x11 pulseaudio pulseaudio-utils \
-                fonts-dejavu-core xdg-utils ca-certificates fakeroot adwaita-icon-theme xz-utils procps
+                fonts-dejavu-core xdg-utils ca-certificates fakeroot adwaita-icon-theme xz-utils procps \
+                python3 passwd sudo libcrypt1 gnupg pinentry-gnome3 gnome-keyring libpam-gnome-keyring libsecret-tools gnome-themes-extra libgtk-3-bin libglib2.0-bin qt5ct qt6ct
+            if dpkg-query -W -f='${'$'}{db:Status-Status}' libreoffice-core 2>/dev/null | grep -qx installed; then
+                apt-get install -y --no-install-recommends libreoffice-gtk3
+            fi
             if apt-cache show adwaita-icon-theme-legacy >/dev/null 2>&1; then
                 apt-get install -y --no-install-recommends adwaita-icon-theme-legacy
             fi
@@ -187,7 +172,8 @@ internal object LinuxCatalog {
             set -e
             pacman -S --noconfirm --needed \
                 xorg-server-xvfb xorg-xrdb xorg-xrandr xorg-xauth icewm xterm dbus pulseaudio \
-                ttf-dejavu xdg-utils ca-certificates fakeroot adwaita-icon-theme xz procps-ng
+                ttf-dejavu xdg-utils ca-certificates fakeroot adwaita-icon-theme xz procps-ng \
+                python shadow sudo libxcrypt gnupg pinentry gnome-keyring libsecret gnome-themes-extra qt5ct qt6ct
             if pacman -Si adwaita-icon-theme-legacy >/dev/null 2>&1; then
                 pacman -S --noconfirm --needed adwaita-icon-theme-legacy
             fi
@@ -199,7 +185,12 @@ internal object LinuxCatalog {
      * /tmp/dextop-fb-<display> (mmapped by the service), then the session
      * ([session] is "icewm" for desktop mode). Runs until the session ends.
      */
-    fun desktopScript(display: Int, width: Int, height: Int, dpi: Int, session: String, xwayland: Boolean = false): String = """
+    fun desktopScript(display: Int, width: Int, height: Int, dpi: Int, session: String, xwayland: Boolean = false, uiScale: Int = 100,
+                      choice: LinuxDesktopChoice = LinuxDesktopChoice(LinuxDesktopSessions.ICEWM)): String = """
+        # The keyring password, handed over on standard input only (LinuxContainerService.takeKeyring).
+        DEXTOP_KR=
+        [ "${'$'}{DEXTOP_KEYRING_STDIN:-}" = 1 ] && IFS= read -r DEXTOP_KR
+        unset DEXTOP_KEYRING_STDIN
         D=$display
         rm -f /tmp/.X${'$'}D-lock /tmp/.X11-unix/X${'$'}D
         mkdir -p /tmp/.X11-unix /tmp/dextop-fb-${'$'}D
@@ -207,7 +198,7 @@ internal object LinuxCatalog {
         XROOT=${'$'}(command -v fakeroot-tcp || command -v fakeroot)
         ${if (xwayland) xwaylandCommand(display, width, height, dpi) else """
         $X_SERVER_ENV "${'$'}XROOT" Xvfb :${'$'}D -nolock -screen 0 ${maxOf(width, height, 1920)}x${maxOf(width, height, 1920)}x24 -dpi ${xDpi(dpi)} -fbdir /tmp/dextop-fb-${'$'}D \
-            -noreset -nolisten tcp -ac +extension XTEST +extension DAMAGE >/tmp/xvfb-${'$'}D.log 2>&1 &
+            -noreset -nolisten tcp -auth ${LinuxXAuth.GUEST} +extension XTEST +extension DAMAGE >/tmp/xvfb-${'$'}D.log 2>&1 &
         """.trimIndent()}
         XPID=${'$'}!
         trap 'kill ${'$'}XPID ${'$'}DBPID 2>/dev/null' EXIT HUP INT TERM
@@ -218,13 +209,23 @@ internal object LinuxCatalog {
         ${if (xwayland) ":" else virtualDisplayTiming(width, height)}
         mkdir -p ${'$'}XDG_RUNTIME_DIR && chmod 700 ${'$'}XDG_RUNTIME_DIR
         ${sessionSetup(xDpi(dpi))}
+        ${LinuxUiScale.script(uiScale)}
+        # Applications started from the desktop's menu and panel inherit full window buttons.
+        ${windowDecorations(androidWindows = false, gsettings = false)}
         echo dextop-x-ready
         case "$session" in
-            icewm) icewm-session >/tmp/session-${'$'}D.log 2>&1 || icewm >>/tmp/session-${'$'}D.log 2>&1 ;;
+            icewm) ${desktopSessionCommand(choice, width, height)} >/tmp/session-${'$'}D.log 2>&1 ;;
             *) wait ${'$'}XPID ;;
         esac
         kill ${'$'}XPID 2>/dev/null
     """.trimIndent() + "\n"
+
+    /** Runs the chosen desktop session (dextop-desktop-session), the custom command in its environment. */
+    internal fun desktopSessionCommand(choice: LinuxDesktopChoice, width: Int, height: Int): String {
+        val session = choice.effective
+        val command = if (session == LinuxDesktopSessions.CUSTOM) "DEXTOP_DESKTOP_COMMAND=${shellQuote(choice.command)} " else ""
+        return command + "/usr/local/libexec/dextop-desktop-session ${session.id}"
+    }
 
     /**
      * Starts Xvfb for application windows: no window manager (Dextop is
@@ -232,13 +233,17 @@ internal object LinuxCatalog {
      * and the session bus. Runs until Xvfb exits.
      */
     fun appsScript(display: Int, width: Int, height: Int, dpi: Int, xwayland: Boolean = false): String = """
+        # The keyring password, handed over on standard input only (LinuxContainerService.takeKeyring).
+        DEXTOP_KR=
+        [ "${'$'}{DEXTOP_KEYRING_STDIN:-}" = 1 ] && IFS= read -r DEXTOP_KR
+        unset DEXTOP_KEYRING_STDIN
         D=$display
         rm -f /tmp/.X${'$'}D-lock /tmp/.X11-unix/X${'$'}D
         mkdir -p /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
         XROOT=${'$'}(command -v fakeroot-tcp || command -v fakeroot)
         ${if (xwayland) xwaylandCommand(display, width, height, dpi) else """
         $X_SERVER_ENV "${'$'}XROOT" Xvfb :${'$'}D -nolock -screen 0 ${maxOf(width, height, 1920)}x${maxOf(width, height, 1080)}x24 -dpi ${xDpi(dpi)} \
-            -noreset -nolisten tcp -ac +extension XTEST +extension DAMAGE +extension Composite >/tmp/xvfb-${'$'}D.log 2>&1 &
+            -noreset -nolisten tcp -auth ${LinuxXAuth.GUEST} +extension XTEST +extension DAMAGE +extension Composite >/tmp/xvfb-${'$'}D.log 2>&1 &
         """.trimIndent()}
         XPID=${'$'}!
         trap 'kill ${'$'}XPID ${'$'}DBPID 2>/dev/null' EXIT HUP INT TERM
@@ -255,7 +260,7 @@ internal object LinuxCatalog {
 
     // The SHM server needs its distro GLX provider to advertise visuals. Client
     // Zink and the separately packaged Mesa must not replace that provider.
-    private const val X_SERVER_ENV = "env -u LD_LIBRARY_PATH -u LIBGL_DRIVERS_PATH " +
+    internal const val X_SERVER_ENV = "env -u LD_LIBRARY_PATH -u LIBGL_DRIVERS_PATH " +
         "-u MESA_LOADER_DRIVER_OVERRIDE -u __EGL_VENDOR_LIBRARY_FILENAMES GALLIUM_DRIVER=llvmpipe"
 
     internal fun xwaylandCommand(display: Int, width: Int, height: Int, dpi: Int): String = """
@@ -264,58 +269,12 @@ internal object LinuxCatalog {
         command -v Xwayland >/dev/null || { echo 'Xwayland is missing; run container setup again' >&2; exit 1; }
         XROOT=${'$'}(command -v fakeroot-tcp || command -v fakeroot)
         WAYLAND_DISPLAY=${LinuxXwaylandHost.displayName(display)} $X_SERVER_ENV "${'$'}XROOT" Xwayland :${'$'}D -nolock -geometry ${width}x$height -dpi ${xDpi(dpi)} \
-            -shm -noreset -nolisten tcp -ac +extension XTEST +extension DAMAGE +extension Composite >/tmp/xvfb-${'$'}D.log 2>&1 &
+            -shm -noreset -nolisten tcp -auth ${LinuxXAuth.GUEST} +extension XTEST +extension DAMAGE +extension Composite >/tmp/xvfb-${'$'}D.log 2>&1 &
     """.trimIndent()
-
-    /**
-     * The guest half of a Wayland-only display (DroidDeck's runtime, which
-     * has no Xvfb): the runtime directory Dextop's compositor listens in and
-     * the session bus. Runs until the session is stopped.
-     */
-    fun waylandAppsScript(display: Int): String = """
-        D=$display
-        export XDG_RUNTIME_DIR=/tmp/runtime-root
-        mkdir -p ${'$'}XDG_RUNTIME_DIR && chmod 700 ${'$'}XDG_RUNTIME_DIR
-        trap 'kill ${'$'}DBPID 2>/dev/null' EXIT HUP INT TERM
-        if command -v dbus-daemon >/dev/null; then
-            grep -qE '^[0-9a-f]{32}${'$'}' /etc/machine-id 2>/dev/null || { chmod u+w /etc/machine-id 2>/dev/null; dbus-uuidgen >/etc/machine-id 2>/dev/null; }
-            export DBUS_SESSION_BUS_ADDRESS=unix:abstract=/tmp/dextop-dbus-${'$'}D
-            mkdir -p /etc/dextop
-            printf '%s\n' '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"' \
-                ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">' \
-                '<busconfig><include>/usr/share/dbus-1/session.conf</include>' \
-                '<auth>EXTERNAL</auth><auth>ANONYMOUS</auth><allow_anonymous/></busconfig>' >/etc/dextop/dbus-session.conf
-            dbus-daemon --config-file=/etc/dextop/dbus-session.conf --address=${'$'}DBUS_SESSION_BUS_ADDRESS \
-                --fork --print-pid >/tmp/dbus-${'$'}D.log 2>&1
-            DBPID=${'$'}(head -1 /tmp/dbus-${'$'}D.log)
-            # A system bus too: many applications (software centres, network and disk tools)
-            # give up without one. Its own permissive configuration, since the stock one
-            # switches to the messagebus user, which PRoot's shell user cannot.
-            export DBUS_SYSTEM_BUS_ADDRESS=$SYSTEM_BUS_ADDRESS
-            mkdir -p /run/dbus
-            $BUS_PROBE
-            if ! dextop_bus system; then
-            # No bus runs: a socket file left by an earlier session would make its bind fail.
-            rm -f /run/dbus/system_bus_socket
-            printf '%s\n' '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"' \
-                ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">' \
-                "<busconfig><type>system</type><listen>${'$'}DBUS_SYSTEM_BUS_ADDRESS</listen><keep_umask/>" \
-                '<listen>unix:path=/run/dbus/system_bus_socket</listen><servicedir>/etc/dextop/system-services</servicedir>' \
-                '<auth>EXTERNAL</auth><auth>ANONYMOUS</auth><allow_anonymous/>' \
-                '<policy context="default"><allow user="*"/><allow own="*"/>' \
-                '<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/></policy>' \
-                '</busconfig>' >/etc/dextop/dbus-system-${'$'}D.conf
-            pkill -f "^dbus-daemon --config-file=/etc/dextop/dbus-system-${'$'}D.conf" 2>/dev/null && sleep 0.3
-            dbus-daemon --config-file=/etc/dextop/dbus-system-${'$'}D.conf --fork >/tmp/dbus-system-${'$'}D.log 2>&1
-            fi
-        fi
-        echo dextop-wayland-ready
-        while :; do sleep 3600 || exit; done
-    """.trimIndent() + "\n"
 
     /** Runs [command] (a desktop entry's Exec line) as an application of display [display]. */
     fun launchScript(display: Int, command: String, wayland: Boolean = false, waylandGpu: Boolean = true,
-        appLog: String? = null, androidWindows: Boolean = true): String {
+        appLog: String? = null, androidWindows: Boolean = true, uiScale: Int = 100): String {
         require(appLog == null || appLog.matches(Regex("[A-Za-z0-9._-]+\\.log")))
         val logs = "/tmp/apps-$display.log" + (appLog?.let { " /tmp/$it" } ?: "")
         return """
@@ -339,12 +298,13 @@ internal object LinuxCatalog {
         # AWT otherwise waits for a reparent event and leaves its content at
         # the initial size (Arduino/Swing appears blank after window resize).
         export _JAVA_AWT_WM_NONREPARENTING=${'$'}{_JAVA_AWT_WM_NONREPARENTING:-1}
-        ${if (androidWindows) ANDROID_WINDOW_DECORATIONS else ""}
+        ${windowDecorations(androidWindows)}
         $RENDERER_OVERRIDE
         $GTK_FONT_SCHEMA_FIX
         ${if (wayland) (if (waylandGpu) WAYLAND_ENVIRONMENT else WAYLAND_TOOLKIT_ENVIRONMENT) else "unset WAYLAND_DISPLAY DEXTOP_WAYLAND_KGSL MESA_LOADER_DRIVER_OVERRIDE; export GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 SDL_VIDEO_DRIVER=x11 MOZ_ENABLE_WAYLAND=0 ELECTRON_OZONE_PLATFORM_HINT=x11"}
         $HARDWARE_TOOLKIT_ENVIRONMENT
-        cd /root
+        ${LinuxUiScale.script(uiScale)}
+        cd "${'$'}HOME"
         cmd=${shellQuote(command)}
         $CHROMIUM_SANDBOX_FIX
         # The output also goes to Dextop, which shows it while the window opens; the marker
@@ -354,20 +314,43 @@ internal object LinuxCatalog {
     }
 
     /**
-     * As Android windows, Android draws each window's caption with its own close and minimize
-     * buttons, so GTK's client-side title bars leave theirs out. A system settings file only for
-     * these launches; Dextop Plasma and Book keep them, since they leave client-decorated windows
-     * unframed, and so does the desktop session for its window manager.
+     * Window buttons of GTK's own title bars (Chrome, Firefox, GNOME applications). An Android
+     * window has Android's buttons, so its applications show only their menu; an application of
+     * the full Linux desktop or a Dextop desktop window needs minimize, maximize and close.
+     *
+     * Both kinds share one home, so the choice is not written to the user's settings.ini (the
+     * last launch would win for every window, including those started from the desktop's own
+     * menu). Each mode has a settings.ini of its own, put first in XDG_CONFIG_DIRS, which GTK 3
+     * and 4 read per process; the user's file must not set the key, since it is read last.
+     * Wayland applications take the layout from GSettings instead; only application windows run
+     * on Wayland, so it follows the launch.
      */
-    private val ANDROID_WINDOW_DECORATIONS = """
-        if [ ! -f /etc/dextop/app-xdg/gtk-4.0/settings.ini ]; then
-            for version in 3.0 4.0; do
-                mkdir -p /etc/dextop/app-xdg/gtk-${'$'}version
-                printf '[Settings]\ngtk-decoration-layout=menu:\n' >/etc/dextop/app-xdg/gtk-${'$'}version/settings.ini
-            done
+    internal fun windowDecorations(androidWindows: Boolean, gsettings: Boolean = true): String {
+        val layout = if (androidWindows) "menu:" else "appmenu:minimize,maximize,close"
+        val mode = if (androidWindows) "android" else "desktop"
+        return """
+        DEXTOP_LAYOUT='$layout'
+        DEXTOP_GTK_DIR="${'$'}{XDG_DATA_HOME:-${'$'}HOME/.local/share}/dextop/gtk-layout/$mode"
+        for version in 3.0 4.0; do
+            mkdir -p "${'$'}DEXTOP_GTK_DIR/gtk-${'$'}version"
+            printf '[Settings]\ngtk-decoration-layout=%s\n' "${'$'}DEXTOP_LAYOUT" >"${'$'}DEXTOP_GTK_DIR/gtk-${'$'}version/settings.ini"
+            # Earlier versions of Dextop wrote the layout here, where it overrides every mode.
+            settings="${'$'}{XDG_CONFIG_HOME:-${'$'}HOME/.config}/gtk-${'$'}version/settings.ini"
+            if grep -q '^[[:space:]]*gtk-decoration-layout[[:space:]]*=' "${'$'}settings" 2>/dev/null; then
+                grep -v '^[[:space:]]*gtk-decoration-layout[[:space:]]*=' "${'$'}settings" >"${'$'}settings.dextop" &&
+                    mv "${'$'}settings.dextop" "${'$'}settings"
+            fi
+        done
+        export XDG_CONFIG_DIRS="${'$'}DEXTOP_GTK_DIR:${'$'}{XDG_CONFIG_DIRS:-/etc/xdg}"
+        """.trimIndent() + if (!gsettings) "" else "\n" + """
+        if ! ls /usr/lib/*/gio/modules/libdconfsettings.so /usr/lib/gio/modules/libdconfsettings.so >/dev/null 2>&1; then
+            export GSETTINGS_BACKEND=keyfile
         fi
-        export XDG_CONFIG_DIRS=/etc/dextop/app-xdg:${'$'}{XDG_CONFIG_DIRS:-/etc/xdg}
-    """.trimIndent()
+        if command -v gsettings >/dev/null 2>&1; then
+            gsettings set org.gnome.desktop.wm.preferences button-layout "'${'$'}DEXTOP_LAYOUT'" 2>/dev/null || true
+        fi
+        """.trimIndent()
+    }
 
     /** Printed after a launched command ends, followed by its exit code. */
     const val LAUNCH_EXIT_MARKER = "dextop-launch-exit:"
@@ -393,6 +376,9 @@ internal object LinuxCatalog {
             fi
         fi
         if [ -n "${'$'}nosandbox" ]; then
+            if [ "${'$'}{DEXTOP_UI_SCALE:-1}" != 1 ]; then
+                case "${'$'}cmd" in *--force-device-scale-factor*) ;; *) cmd="${'$'}cmd --force-device-scale-factor=${'$'}DEXTOP_UI_SCALE" ;; esac
+            fi
             case "${'$'}cmd" in *--no-sandbox*) ;; *) cmd="${'$'}cmd --no-sandbox" ;; esac
             # PRoot cannot reliably clone Chromium's zygote/GPU subprocess
             # state. Use exec-based renderer children and an in-process GPU,
@@ -439,6 +425,7 @@ internal object LinuxCatalog {
      */
     private fun sessionSetup(dpi: Int): String = """
         [ ! -f /etc/dextop/session.env ] || . /etc/dextop/session.env
+        [ ! -f /etc/dextop/theme.env ] || . /etc/dextop/theme.env
         [ ! -r /etc/profile.d/dextop-path.sh ] || . /etc/profile.d/dextop-path.sh
         if command -v python3 >/dev/null 2>&1 && [ -f /usr/local/bin/dextop-keyring-repair ]; then
             python3 /usr/local/bin/dextop-keyring-repair || echo 'Keyring default recovery failed' >&2
@@ -453,7 +440,8 @@ internal object LinuxCatalog {
             mkdir -p /var/lib/dbus && cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null
             export DBUS_SESSION_BUS_ADDRESS=unix:abstract=/tmp/dextop-dbus-${'$'}D
             # Under PRoot the daemon may see the real uid while clients claim the fake root
-            # (or the reverse), so EXTERNAL alone can refuse every client; X is as open (-ac).
+            # (or the reverse), so EXTERNAL alone can refuse every client. Nobody may eavesdrop;
+            # X takes connections only with the container's cookie (LinuxXAuth).
             mkdir -p /etc/dextop
             printf '%s\n' '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"' \
                 ' "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">' \
@@ -466,10 +454,17 @@ internal object LinuxCatalog {
             DBPID=${'$'}(head -1 /tmp/dbus-${'$'}D.log)
             # A system bus too: many applications (software centres, network and disk tools)
             # give up without one. Its own permissive configuration, since the stock one
-            # switches to the messagebus user, which PRoot's shell user cannot.
+            # switches to the messagebus user, which PRoot's shell user cannot. A system bus delivers
+            # nothing a policy does not allow receiving, not even the reply to Hello: every client
+            # (gnome-keyring-daemon among them) would wait on it for D-Bus's 25 seconds.
             export DBUS_SYSTEM_BUS_ADDRESS=$SYSTEM_BUS_ADDRESS
             mkdir -p /run/dbus
             $BUS_PROBE
+            # A bus that does not answer (one an earlier version started, which delivered no replies) is replaced.
+            if dextop_bus system && ! timeout -k 1 3 dbus-send --system --reply-timeout=2000 --print-reply \
+                --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.Peer.Ping >/dev/null 2>&1; then
+                dextop_stop_system_bus; sleep 0.3
+            fi
             if ! dextop_bus system; then
             # No bus runs: a socket file left by an earlier session would make its bind fail.
             rm -f /run/dbus/system_bus_socket
@@ -479,9 +474,9 @@ internal object LinuxCatalog {
                 '<listen>unix:path=/run/dbus/system_bus_socket</listen><servicedir>/etc/dextop/system-services</servicedir>' \
                 '<auth>EXTERNAL</auth><auth>ANONYMOUS</auth><allow_anonymous/>' \
                 '<policy context="default"><allow user="*"/><allow own="*"/>' \
-                '<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/></policy>' \
+                '<allow send_destination="*"/><allow receive_sender="*"/></policy>' \
                 '</busconfig>' >/etc/dextop/dbus-system-${'$'}D.conf
-            pkill -f "^dbus-daemon --config-file=/etc/dextop/dbus-system-${'$'}D.conf" 2>/dev/null && sleep 0.3
+            dextop_stop_system_bus
             dbus-daemon --config-file=/etc/dextop/dbus-system-${'$'}D.conf --fork >/tmp/dbus-system-${'$'}D.log 2>&1
             fi
         fi
@@ -491,7 +486,18 @@ internal object LinuxCatalog {
             'XTerm*faceSize: 11' 'XTerm*locale: true' \
             'XTerm*VT100.translations: #override \n Ctrl Shift <Key>C: copy-selection(CLIPBOARD) \n Ctrl Shift <Key>V: insert-selection(CLIPBOARD)' \
             | xrdb -nocpp -merge
+        $KEYRING_UNLOCK
         [ ! -f /etc/dextop/start-session.sh ] || sh /etc/dextop/start-session.sh
+    """.trimIndent()
+
+    /** Passwords stay on stdin. Verify the optional PAM module through Secret Service,
+     * fall back to direct unlock, and preserve existing collections on failure. */
+    private val KEYRING_UNLOCK = """
+        rm -f /var/lib/dextop/keyring-unlock
+        if [ -n "${'$'}DEXTOP_KR" ] && command -v gnome-keyring-daemon >/dev/null 2>&1; then
+            printf '%s' "${'$'}DEXTOP_KR" | python3 /usr/local/libexec/dextop-keyring-unlock
+        fi
+        unset DEXTOP_KR
     """.trimIndent()
 
     /** Where the GPU package installs its Vulkan driver manifest (see [turnipScript]). */
@@ -501,6 +507,12 @@ internal object LinuxCatalog {
     private const val GPU_PREFIX = "/opt/dextop-mesa"
 
     /** Whether the GPU package drives [gpuModel] (KGSL's gpu_model, such as "Adreno750v2"). */
+    /**
+     * Shell condition for choosing Turnip. Prebuilt images hold the driver on every device, so
+     * its file alone does not mean this GPU can run it.
+     */
+    fun turnipUsableCheck(capable: Boolean = LinuxGraphics.turnipCapable) = "$capable && [ -f $TURNIP_ICD ]"
+
     fun turnipSupports(gpuModel: String?) = gpuModel != null &&
         (gpuModel.startsWith("Adreno6") || gpuModel.startsWith("Adreno7") || gpuModel.startsWith("Adreno8"))
 
@@ -640,13 +652,14 @@ internal object LinuxCatalog {
 
     /** Puts the current [CHROMIUM_VIRGL_FLAGS] into browser launchers written by earlier versions. */
     /**
-     * Sessions run as the real uid (see LinuxProot.guest), so package managers
-     * and sudo go through fakeroot; every file already belongs to that uid.
+     * Sessions run as the real uid (see LinuxProot.guest), so package managers go
+     * through fakeroot; every file already belongs to that uid. sudo is always the
+     * distribution's own, run under fakeroot by dextop-sudo once a user exists.
      * fakeroot-tcp: Android has no SysV IPC for the default faked.
      */
     private val ROOT_TOOLS: String get() = """
         fakeroot=${'$'}(command -v fakeroot-tcp || command -v fakeroot)
-        if [ -n "${'$'}fakeroot" ]; then
+        if [ -n "${'$'}fakeroot" ] && [ ! -f /etc/dextop/username ]; then
             mkdir -p /usr/local/sbin
             for tool in apt apt-get dpkg aptitude pacman; do
                 [ -x /usr/bin/${'$'}tool ] || continue
@@ -661,16 +674,18 @@ internal object LinuxCatalog {
                 } >/usr/local/sbin/${'$'}tool
                 chmod 755 /usr/local/sbin/${'$'}tool
             done
-            # Real sudo cannot work: Android starts the shell with no_new_privs.
-            {
-                echo '#!/bin/sh'
-                echo 'while [ ${'$'}# -gt 0 ]; do case "${'$'}1" in -u|-g|-C|-D|-h|-p|-r|-t|-U) shift 2 ;; --) shift; break ;; -*) shift ;; *) break ;; esac; done'
-                echo '[ "${'$'}(id -u)" = 0 ] && exec "${'$'}@"'
-                echo "exec ${'$'}fakeroot \"\${'$'}@\""
-            } >/usr/local/bin/sudo
-            chmod 755 /usr/local/bin/sudo
         fi
     """.trimIndent()
+
+    val packageFixups: String get() = "#!/bin/sh\n" + """
+        $BROWSER_LAUNCHER_MIGRATION
+        $ROOT_TOOLS
+        if command -v dbus-uuidgen >/dev/null 2>&1; then
+            grep -qE '^[0-9a-f]{32}${'$'}' /etc/machine-id 2>/dev/null || { chmod u+w /etc/machine-id 2>/dev/null; dbus-uuidgen >/etc/machine-id 2>/dev/null; }
+            mkdir -p /var/lib/dbus && cp -f /etc/machine-id /var/lib/dbus/machine-id 2>/dev/null
+        fi
+        exit 0
+    """.trimIndent() + "\n"
 
     private val BROWSER_LAUNCHER_MIGRATION = """
         for launcher in /usr/local/bin/dextop-chrome /usr/local/bin/dextop-chromium; do
@@ -750,5 +765,5 @@ internal object LinuxCatalog {
         "  export LD_LIBRARY_PATH=/opt/dextop-mesa/lib/aarch64-linux-gnu${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}\n" +
         "fi"
 
-    private fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
+    fun shellQuote(value: String) = "'" + value.replace("'", "'\\''") + "'"
 }

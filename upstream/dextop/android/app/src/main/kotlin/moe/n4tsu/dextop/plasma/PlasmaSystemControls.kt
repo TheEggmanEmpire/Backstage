@@ -138,7 +138,7 @@ internal class PlasmaSystemControls(
             "LTE", "LTE_CA" -> "LTE"
             "HSPAP", "HSPA", "HSDPA", "HSUPA", "UMTS", "TD_SCDMA", "EVDO_0", "EVDO_A", "EVDO_B", "EHRPD" -> "3G"
             "EDGE", "GPRS", "GSM", "CDMA", "1XRTT", "IDEN" -> "2G"
-            "IWLAN" -> "Wi-Fi Calling"
+            "IWLAN" -> moe.n4tsu.dextop.localText("uiWiFiCalling")
             else -> raw
         }
     }
@@ -249,8 +249,25 @@ internal class PlasmaSystemControls(
         }
     }.getOrNull()
 
-    /** The most relevant media session, read from `dumpsys media_session`. */
+    /**
+     * The most relevant media session: from the media sessions themselves with Dextop's
+     * notification access, else read from `dumpsys media_session` (a privileged process each time).
+     */
     fun nowPlaying(): MediaInfo? {
+        val sessions = runCatching {
+            context.getSystemService(android.media.session.MediaSessionManager::class.java)
+                .getActiveSessions(DextopNotificationListener.component(context))
+        }.getOrNull() ?: return nowPlayingFromDump()
+        val playing = sessions.mapNotNull { controller ->
+            val description = controller.metadata?.description ?: return@mapNotNull null
+            val title = description.title?.toString()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            MediaInfo(controller.packageName, title, description.subtitle?.toString()?.takeIf { it.isNotBlank() },
+                controller.playbackState?.state == android.media.session.PlaybackState.STATE_PLAYING)
+        }
+        return playing.firstOrNull { it.playing } ?: playing.firstOrNull()
+    }
+
+    private fun nowPlayingFromDump(): MediaInfo? {
         val dump = run("dumpsys", "media_session") ?: return null
         val sessions = dump.split(Regex("\\n\\s*package=")).drop(1).mapNotNull { block ->
             val packageName = block.lineSequence().first().trim()
@@ -328,5 +345,20 @@ internal class PlasmaSystemControls(
 
     fun setAutoBrightness(enabled: Boolean) =
         run("settings", "put", "system", Settings.System.SCREEN_BRIGHTNESS_MODE, if (enabled) "1" else "0") != null
+    // endregion
+
+    // region Book quick settings
+    fun doNotDisturb(): Boolean = globalInt("zen_mode") != 0
+    fun setDoNotDisturb(enabled: Boolean) = run("cmd", "notification", "set_dnd", if (enabled) "priority" else "off") != null
+
+    /** Night Light; ColorDisplayService follows the secure setting. */
+    fun nightLight(): Boolean =
+        runCatching { Settings.Secure.getInt(resolver, "night_display_activated") }.getOrDefault(0) == 1
+    fun setNightLight(enabled: Boolean) =
+        run("settings", "put", "secure", "night_display_activated", if (enabled) "1" else "0") != null
+
+    /** Blocks or allows every app's access to the microphone or camera ("microphone" / "camera"). */
+    fun setSensorBlocked(sensor: String, blocked: Boolean) =
+        run("cmd", "sensor_privacy", if (blocked) "enable" else "disable", "0", sensor) != null
     // endregion
 }

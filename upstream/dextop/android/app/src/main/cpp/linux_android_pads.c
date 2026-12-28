@@ -71,6 +71,7 @@ typedef void *(*mmap_fn)(void *, size_t, int, int, int, off_t);
 void *dextop_camera_mmap(mmap_fn real, void *address, size_t length, int prot, int flags, int fd, off_t offset, int *handled);
 void dextop_serial_close(int fd);
 int dextop_serial_stat(const char *path, struct stat *st);
+int dextop_serial_fstat(int fd, struct stat *st);
 
 static int raw_open(const char *path) { return (int)syscall(SYS_openat, AT_FDCWD, path, O_RDONLY | O_CLOEXEC); }
 
@@ -234,7 +235,11 @@ int ioctl(int fd, unsigned long request, ...) {
     if (dextop_camera_ioctl(fd, request, arg, &handled)) return handled;
     static ioctl_fn next;
     if (!next) next = (ioctl_fn)dlsym(RTLD_NEXT, "ioctl");
-    return next(fd, request, arg);
+    int result = next(fd, request, arg);
+    /* Android refuses ethtool to apps: answer as an interface without ethtool support does, which
+     * psutil, iftop and NetworkManager clients handle, instead of a permission error they do not. */
+    if (result < 0 && request == 0x8946 /* SIOCETHTOOL */ && errno == EACCES) errno = EOPNOTSUPP;
+    return result;
 }
 
 /* Picked folders (linux_android_folders.c), linked only into the Android-mode library. */
@@ -252,8 +257,14 @@ static void rumble(int fd, int pad, const struct input_event *event) {
     syscall(SYS_sendto, fd, frame, sizeof(frame), MSG_NOSIGNAL | MSG_DONTWAIT, NULL, 0);
 }
 
+/* USB storage (linux_android_disk.c): writes to /dev/sdX go to Dextop. */
+ssize_t dextop_disk_write(int fd, const void *buffer, size_t count, int *handled);
+
 typedef ssize_t (*write_fn)(int, const void *, size_t);
 ssize_t write(int fd, const void *buffer, size_t count) {
+    int handled = 0;
+    ssize_t written = dextop_disk_write(fd, buffer, count, &handled);
+    if (handled) return written;
     int pad = pad_of(fd);
     if (pad >= 0) {
         const struct input_event *events = buffer;
@@ -266,11 +277,15 @@ ssize_t write(int fd, const void *buffer, size_t count) {
 }
 
 typedef int (*close_fn)(int);
+/* Netlink emulation (linux_android_netlink.c), absent from the controller grab library. */
+__attribute__((weak)) void dextop_netlink_close(int fd);
+
 int close(int fd) {
     if (fd >= 0 && fd < MAX_FDS) tracked[fd] = 0;
     dextop_serial_close(fd);
     dextop_camera_close(fd);
     if (dextop_folder_close) dextop_folder_close(fd);
+    if (dextop_netlink_close) dextop_netlink_close(fd);
     static close_fn next;
     if (!next) next = (close_fn)dlsym(RTLD_NEXT, "close");
     return next(fd);
@@ -310,14 +325,20 @@ static int real_stat(const char *name, const char *xname, const char *path, stru
 int dextop_folder_missing(int dir, const char *path) __attribute__((weak));
 #define FOLDER_MISSING(dir, path) (result != 0 && errno == ENOENT && dextop_folder_missing && dextop_folder_missing(dir, path))
 
+/* Copies standing in for hard links report a link count of 2 to their creator (linux_android_proc.c). */
+/* Weak: the controller grab library links this file without linux_android_proc.c. */
+__attribute__((weak)) int dextop_link_counted(int result, struct stat *info);
+__attribute__((weak)) void dextop_link_counted_x(struct statx *info);
+#define LINK_COUNTED(result, st) (dextop_link_counted ? dextop_link_counted(result, st) : (result))
+
 int dextop_stat(const char *path, struct stat *st) __asm__("stat");
 int dextop_stat(const char *path, struct stat *st) {
     int result = real_stat("stat", "__xstat", path, st);
     if (FOLDER_MISSING(AT_FDCWD, path)) result = real_stat("stat", "__xstat", path, st);
     int pad = result == 0 ? pad_index_of_path(path) : -1;
     if (pad >= 0) as_device(st, pad);
-    if (result != 0 && (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0)) return 0;
-    return result;
+    if (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0) return 0;
+    return LINK_COUNTED(result, st);
 }
 
 int dextop_lstat(const char *path, struct stat *st) __asm__("lstat");
@@ -326,8 +347,8 @@ int dextop_lstat(const char *path, struct stat *st) {
     if (FOLDER_MISSING(AT_FDCWD, path)) result = real_stat("lstat", "__lxstat", path, st);
     int pad = result == 0 ? pad_index_of_path(path) : -1;
     if (pad >= 0) as_device(st, pad);
-    if (result != 0 && (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0)) return 0;
-    return result;
+    if (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0) return 0;
+    return LINK_COUNTED(result, st);
 }
 
 int dextop_xstat(int version, const char *path, struct stat *st) __asm__("__xstat");
@@ -338,8 +359,8 @@ int dextop_xstat(int version, const char *path, struct stat *st) {
     if (FOLDER_MISSING(AT_FDCWD, path)) result = next(version, path, st);
     int pad = result == 0 ? pad_index_of_path(path) : -1;
     if (pad >= 0) as_device(st, pad);
-    if (result != 0 && (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0)) return 0;
-    return result;
+    if (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0) return 0;
+    return LINK_COUNTED(result, st);
 }
 
 int dextop_fstatat(int dir, const char *path, struct stat *st, int flags) __asm__("fstatat");
@@ -350,7 +371,47 @@ int dextop_fstatat(int dir, const char *path, struct stat *st, int flags) {
     if (FOLDER_MISSING(dir, path)) result = next(dir, path, st, flags);
     int pad = result == 0 && path && path[0] == '/' ? pad_index_of_path(path) : -1;
     if (pad >= 0) as_device(st, pad);
-    if (result != 0 && (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0)) return 0;
+    if (dextop_serial_stat(path, st) == 0 || dextop_camera_stat(path, st) == 0) return 0;
+    return LINK_COUNTED(result, st);
+}
+
+int dextop_fstat(int fd, struct stat *st) __asm__("fstat");
+int dextop_fstat(int fd, struct stat *st) {
+    if (dextop_serial_fstat(fd, st) == 0) return 0;
+    int (*next)(int, struct stat *) = dlsym(RTLD_NEXT, "fstat");
+    if (!next) { errno = ENOSYS; return -1; }
+    return LINK_COUNTED(next(fd, st), st);
+}
+int __fxstat(int version, int fd, struct stat *st) { (void)version; return dextop_fstat(fd, st); }
+#if defined(__LP64__)
+_Static_assert(sizeof(struct stat) == sizeof(struct stat64), "LP64 stat layout");
+int fstat64(int fd, struct stat64 *st) { return dextop_fstat(fd, (struct stat *)st); }
+int __fxstat64(int version, int fd, struct stat64 *st) { (void)version; return fstat64(fd, st); }
+int stat64(const char *path, struct stat64 *st) { return dextop_stat(path, (struct stat *)st); }
+int lstat64(const char *path, struct stat64 *st) { return dextop_lstat(path, (struct stat *)st); }
+int fstatat64(int dir, const char *path, struct stat64 *st, int flags) { return dextop_fstatat(dir, path, (struct stat *)st, flags); }
+#endif
+
+int statx(int dir, const char *path, int flags, unsigned mask, struct statx *out) {
+    struct stat st;
+    int synthetic = path && path[0] == '\0' && (flags & AT_EMPTY_PATH)
+        ? dextop_serial_fstat(dir, &st) == 0
+        : dextop_serial_stat(path, &st) == 0 || dextop_camera_stat(path, &st) == 0;
+    if (synthetic) {
+        memset(out, 0, sizeof(*out));
+        out->stx_mask = STATX_BASIC_STATS;
+        out->stx_mode = st.st_mode;
+        out->stx_nlink = st.st_nlink;
+        out->stx_uid = st.st_uid;
+        out->stx_gid = st.st_gid;
+        out->stx_rdev_major = major(st.st_rdev);
+        out->stx_rdev_minor = minor(st.st_rdev);
+        return 0;
+    }
+    int (*next)(int, const char *, int, unsigned, struct statx *) = dlsym(RTLD_NEXT, "statx");
+    if (!next) { errno = ENOSYS; return -1; }
+    int result = next(dir, path, flags, mask, out);
+    if (result == 0 && dextop_link_counted_x) dextop_link_counted_x(out);
     return result;
 }
 

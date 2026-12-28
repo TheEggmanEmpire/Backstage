@@ -2756,7 +2756,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get linuxSetupIntro =>
-      '사용 방식에 맞게 Linux를 준비합니다. 데스크톱, 언어, 입력 방법, 앱을 차례로 고르세요.';
+      '사용 방식에 맞게 Linux를 준비합니다. 언어, 입력 방법, 앱을 차례로 고르세요.';
 
   @override
   String get linuxSetupExisting =>
@@ -2787,8 +2787,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get linuxSetupDone => 'Linux 준비가 끝났습니다';
 
   @override
-  String get linuxSetupDoneDetail =>
-      'Linux 탭에서 데스크톱을 열거나 Plasma에서 Linux 앱을 개별 실행할 수 있습니다. Fcitx 5의 입력 전환은 Ctrl+Space입니다.';
+  String get linuxSetupDoneDetail => 'Linux 탭에서 앱을 열 수 있습니다.';
 
   @override
   String get linuxSetupNext => '다음';
@@ -2907,10 +2906,6 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get linuxSetupSteamDetail =>
       'Valve의 Steam(ARM64). 처음 사용할 때 Valve에서 받으며, Proton과 FEX는 Steam이 설치합니다.';
-
-  @override
-  String get linuxSetupDroidDeckNote =>
-      'DroidDeck 런타임에는 KDE Plasma 데스크톱(KWin, Xwayland)과 글꼴, 입력기가 포함되어 있어 IceWM·언어·입력 단계를 건너뜁니다.';
 
   @override
   String get linuxSetupStorage =>
@@ -3072,7 +3067,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get linuxGpuTurnipSetup =>
-      '컨테이너 설정에서 3D 그래픽을 켜면 사용할 수 있습니다(빌드에 약 30분). 그 전까지는 VirGL을 사용합니다.';
+      '컨테이너를 복구하면 사용할 수 있습니다. 그 전까지는 VirGL을 사용합니다.';
 
   @override
   String get linuxSetupPhaseGpu => 'GPU 드라이버(Turnip) 빌드 중';
@@ -3164,4 +3159,40 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get nativeShortcutStartDisplay => 'Dextop 시작';
+
+  @override
+  String get androidDisplayTileLabel => 'Dextop 디스플레이';
+
+  @override
+  String get nativeVirtualPointerStoppedReconnecting =>
+      '가상 포인터가 중지되었습니다. 다시 연결하는 중…';
+
+  @override
+  String get nativeVirtualPointerRecovered => '가상 포인터가 다시 연결되었습니다';
+
+  @override
+  String get uiRunningVirtualPointerStopped => '실행 중 · 가상 포인터 중지됨(다시 연결하는 중)';
+
+  @override
+  String get uiGestureFingerCount => '제스처 손가락 수';
+
+  @override
+  String get uiGestureThreeFingers => '세 손가락';
+
+  @override
+  String get uiGestureFourFingers => '네 손가락';
+
+  @override
+  String get uiPenDirectInput => '펜 직접 입력';
+
+  @override
+  String get uiPenDirectInputHint =>
+      'S펜 등 스타일러스는 모든 모드에서 닿은 위치를 바로 조작하며, 손가락은 터치패드로 유지됩니다';
+
+  @override
+  String get uiFloatingMenuButton => '메뉴 버튼';
+
+  @override
+  String get uiFloatingMenuButtonHint =>
+      '손가락으로 화면을 터치하면 메뉴를 여는 버튼이 몇 초 동안 표시됩니다. 원하는 곳으로 드래그할 수 있고, 가장자리 근처에서 놓으면 가장자리에 붙습니다';
 }

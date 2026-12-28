@@ -21,11 +21,9 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.TextView
 import moe.n4tsu.dextop.plasma.LinuxPointerForwarder
 import moe.n4tsu.dextop.plasma.LinuxPointerState
-import org.json.JSONObject
 import kotlin.math.roundToInt
 
 /**
@@ -38,19 +36,8 @@ class LinuxDesktopActivity : Activity() {
         private const val EXTRA_CONTAINER = "container"
         private const val EXTRA_NAME = "name"
 
-        /**
-         * Opens [container]'s desktop. A DroidDeck container's desktop is its Plasma application,
-         * opened like any Linux application; the others get this window, one per container.
-         */
-        fun open(context: Context, container: String, name: String) {
-            LinuxContainerClient.call(context, { linux ->
-                JSONObject(linux.linuxSettings()).optJSONObject("containers")?.optJSONObject(container)?.optString("wmEffective")
-            }, { wm ->
-                if (wm == LinuxWindowManager.DROIDDECK.id) {
-                    LinuxAndroidWindows.launch(context, container, LinuxSteam.DROIDDECK_DESKTOP_ENTRY, name)
-                } else start(context, container, name)
-            }) { start(context, container, name) }
-        }
+        /** Opens one desktop window per container. */
+        fun open(context: Context, container: String, name: String) = start(context, container, name)
 
         private fun start(context: Context, container: String, name: String) {
             context.startActivity(Intent(context, LinuxDesktopActivity::class.java)
@@ -71,7 +58,7 @@ class LinuxDesktopActivity : Activity() {
     private var screenHeight = 0
     private var generation = 0
 
-    private fun text(ja: String, en: String) = moe.n4tsu.dextop.localText(ja, en)
+    private fun text(key: String) = moe.n4tsu.dextop.localText(key)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,19 +73,10 @@ class LinuxDesktopActivity : Activity() {
         status = TextView(this).apply {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            text = text("Linux のデスクトップを起動しています", "Starting the Linux desktop")
+            text = text("uiStartingTheLinuxDesktop")
         }
         root.addView(status, FrameLayout.LayoutParams(-1, -1))
-        val density = resources.displayMetrics.density
-        val keyboard = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_edit)
-            setBackgroundColor(0x66000000)
-            contentDescription = text("キーボード", "Keyboard")
-            alpha = .75f
-            setOnClickListener { screen.showKeyboard() }
-        }
-        root.addView(keyboard, FrameLayout.LayoutParams((44 * density).roundToInt(), (44 * density).roundToInt(),
-            Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, (12 * density).roundToInt(), (12 * density).roundToInt()) })
+        LinuxKeyboardButton(root) { screen.showKeyboard() }
         // Clear of the system bars and the keyboard, as other Linux windows are.
         root.setOnApplyWindowInsetsListener { view, insets ->
             val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
@@ -136,7 +114,7 @@ class LinuxDesktopActivity : Activity() {
         LinuxContainerClient.call(this, { linux ->
             linux.startDesktop(container, w, h, dpi)
             linux.updateDisplay(container, false, w, h, dpi, refresh)
-            check(linux.attachSurface(container, surface)) { text("Linux のデスクトップを表示できませんでした", "Unable to draw the Linux desktop") }
+            check(linux.attachSurface(container, surface)) { text("uiUnableToDrawTheLinuxDesktop") }
         }, {
             if (attempt != generation) return@call
             screenWidth = w
@@ -167,11 +145,16 @@ class LinuxDesktopActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        // Back stays Android's; everything else is the desktop's.
-        if (event.keyCode == KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
         if (LinuxAndroidPads.dispatch(this, container, event)) return true
         val linux = LinuxContainerClient.service() ?: return super.dispatchKeyEvent(event)
         val down = event.action == KeyEvent.ACTION_DOWN
+        // Back and Forward go to the desktop's applications; a mouse's side buttons already
+        // reached it as buttons 8 and 9.
+        LinuxNavigation.evdev(event)?.let { code ->
+            if (code != LinuxNavigation.FROM_MOUSE && (event.action == KeyEvent.ACTION_UP || event.repeatCount == 0) &&
+                event.action != KeyEvent.ACTION_MULTIPLE) runCatching { linux.key(container, code, down) }
+            return true
+        }
         val code = LinuxKeymap.evdev(event)
         runCatching {
             when {
