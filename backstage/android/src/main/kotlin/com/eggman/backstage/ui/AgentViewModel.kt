@@ -70,6 +70,9 @@ class AgentViewModel(app: Application, private val saved: SavedStateHandle) : An
     val snackbar = MutableStateFlow<String?>(null)
     val coreInstalled = MutableStateFlow(AgentAccess.controller() != null)
     val screen = MutableStateFlow(EntryRouter.Screen.CHAT)
+    /** The group [EntryRouter.Screen.SETTINGS] shows. */
+    internal val settingsGroup = MutableStateFlow(com.eggman.backstage.ui.settings.SettingsGroup.MODEL)
+    val revealMcpTools = MutableStateFlow(false)
     /** Source of the next submission when it is started by an entry point (assist, share, tile). */
     private var entrySource: Source? = null
     private var micJob: Job? = null

@@ -4,22 +4,28 @@ import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import java.util.Locale
 
 /** Stable destinations shared by the catalogue and the settings cards. No Android dependency. */
-internal enum class SettingsGroup(val title: String, val subtitle: String) {
-    APP("App settings", "Display, input, Linux and other app preferences"),
+/** Where a group stands in the app's one Settings list. */
+internal enum class SettingsArea { AGENT, DESKTOP, APP }
+
+internal enum class SettingsGroup(val title: String, val subtitle: String, val area: SettingsArea = SettingsArea.AGENT) {
     MODEL("Model & provider", "Choose the AI service, account and models used for tasks."),
     INSTRUCTIONS("Instructions", "Guide every task with instructions, app rules, memories and skills."),
     AGENT("How the agent works", "Choose how tasks are planned, where they run and when they stop."),
     SAFETY("Safety & approvals", "Control which actions need your permission and who may use the phone."),
     SCREEN("Screen & screenshots", "Control what the model sees and how the agent's actions are shown."),
-    DESKTOP("Desktop popup", "Choose how the desktop appears, starts and behaves while locked."),
     ACCESSIBILITY("Accessibility & modules", "Manage accessibility access and optional weather, search and calendar tools."),
     VOICE("Voice", "Speak tasks, hear replies and set up on-device wake-word recognition."),
     BUBBLE("Bubble", "Choose the floating chat button and how task results appear."),
     CONNECTIONS("Connections (MCP)", "Connect external clients to Backstage and give the agent remote tools."),
     AUTOMATION("Automation", "Connect Tasker, MacroDroid and Android broadcasts."),
     OMP("OMP", "Set up the harness, subagents and Termux shell access."),
-    UPDATES("Updates", "Check for and install Backstage app updates."),
-    ABOUT("Backup & about", "Export or restore settings, revisit setup and read version and license information."),
+    DESKTOP("Desktop popup", "Choose how the desktop appears, starts and behaves while locked.", SettingsArea.DESKTOP),
+    UPDATES("Updates", "Check for and install Backstage app updates.", SettingsArea.APP),
+    ABOUT("Backup & setup", "Export or restore settings and revisit setup.", SettingsArea.APP);
+
+    companion object {
+        fun parse(value: String?): SettingsGroup? = entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+    }
 }
 
 internal enum class CompanionSetting { SHELL, SKILL_SCRIPTS, ACCESSIBILITY, OMP }
@@ -57,7 +63,6 @@ internal object SettingsSearch {
         fun automation(t: String, d: String, k: String) = entry(SettingsGroup.AUTOMATION, t, d, k)
         fun omp(t: String, d: String, k: String) = entry(SettingsGroup.OMP, t, d, k, CompanionSetting.OMP)
         fun about(t: String, d: String, k: String) = entry(SettingsGroup.ABOUT, t, d, k)
-        entry(SettingsGroup.APP, "App settings", "Display, input, Linux and other app preferences. Opens Dextop settings.", "theme appearance dark light keyboard mouse touch resolution linux terminal preferences flutter")
         if (!PLAY_DISTRIBUTION) model("Agent engine", "Choose Backstage or OMP for chat tasks.", "harness native loop")
         model("AI provider", "Choose the service that receives AI requests.", "model llm ai openai anthropic claude google gemini chatgpt openrouter deepseek ollama local lan custom compatible endpoint service venice opencode go proxy gateway free models keyless kilocode ovhcloud")
         model("Free models", "Switch the keyless free models on or off; Free Auto picks the best one and switches when one is rate limited.", "free auto no account kilocode ovhcloud ranking order intelligence")
@@ -170,7 +175,6 @@ internal object SettingsSearch {
         about("Export settings", "Write a backup containing readable API keys and tokens.", "backup save export zip archive")
         about("Import settings", "Replace settings and user skills with a trusted backup; restart to reload.", "backup import restore load zip")
         about("Setup checklist", "Revisit permissions and device setup.", "onboarding configuration access permission")
-        about("Open-source licenses", "Offline licenses, copyright and source information.", "about legal gpl version build revision source")
     }
 
     private data class Document(val entry: SettingsSearchEntry, val fields: List<Pair<List<String>, Int>>)

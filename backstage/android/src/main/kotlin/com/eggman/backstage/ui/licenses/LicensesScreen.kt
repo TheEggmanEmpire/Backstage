@@ -22,6 +22,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.R
+import com.eggman.backstage.ui.PageHeader
 import com.eggman.backstage.ui.Section
 
 /** The bundled GPL text (offline), or null when the resource cannot be read. */
@@ -40,7 +41,7 @@ fun appVersionName(context: Context): String? = runCatching {
 }.getOrNull()
 
 @Composable
-fun LicensesScreen(modifier: Modifier = Modifier) {
+fun LicensesScreen(modifier: Modifier = Modifier, onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
     fun open(url: String) = runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -51,7 +52,7 @@ fun LicensesScreen(modifier: Modifier = Modifier) {
     val revision = com.eggman.backstage.BuildConfig.SOURCE_REVISION
     val sourceUrl = com.eggman.backstage.BuildConfig.SOURCE_URL
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Open-source licenses", style = MaterialTheme.typography.headlineMedium)
+        PageHeader("Open-source licenses", onBack)
         Section("Backstage", Licenses.APP_LICENSE) {
             Text(Licenses.COPYRIGHT, style = MaterialTheme.typography.bodyMedium)
             Text(Licenses.APP_NOTICE, style = MaterialTheme.typography.bodySmall)

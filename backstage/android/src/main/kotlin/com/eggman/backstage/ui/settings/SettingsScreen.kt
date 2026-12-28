@@ -50,7 +50,7 @@ import com.eggman.backstage.data.SettingsBackup
 import com.eggman.backstage.overlay.Overlay
 import com.eggman.backstage.ui.CodeBlock
 import com.eggman.backstage.ui.NumberSetting
-import com.eggman.backstage.ui.Section
+import com.eggman.backstage.ui.PageHeader
 import com.eggman.backstage.ui.SettingToggle
 import com.eggman.backstage.ui.ToggleRow
 import com.eggman.backstage.ui.copyToClipboard
@@ -73,109 +73,66 @@ object SettingsHooks {
     var mcpConfigChanged: (() -> Unit)? = null
 }
 
+/** One group of the app's Settings. Its list, with search, is the Settings page; [onBack] returns to it. */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     store: BackstageSettingsStore,
+    group: SettingsGroup,
+    onBack: () -> Unit,
     onOpenSetup: () -> Unit,
-    onOpenLicenses: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenSkills: () -> Unit = {},
-    onOpenAppSettings: (() -> Unit)? = null,
-    openUpdatesRequest: Int = 0,
+    revealMcpTools: Boolean = false,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var destination by rememberSaveable { mutableStateOf<SettingsGroup?>(null) }
-    var revealMcpTools by remember { mutableStateOf(false) }
-    val scroll = rememberScrollState()
-    val searching = query.isNotBlank() && destination == null
-    val updatesAvailable = com.eggman.backstage.update.AppUpdates.enabled(LocalContext.current)
-    androidx.compose.runtime.LaunchedEffect(openUpdatesRequest) {
-        if (openUpdatesRequest > 0 && updatesAvailable) { query = ""; destination = SettingsGroup.UPDATES }
-    }
-    val desktopAvailable = com.eggman.backstage.host.DesktopHosts.current != null
     val companionSettings = availableCompanionSettings()
     val adbAvailable = !PLAY_DISTRIBUTION || CompanionSetting.SHELL in companionSettings
     val skillScriptsAvailable = !PLAY_DISTRIBUTION || CompanionSetting.SKILL_SCRIPTS in companionSettings
     val ompAvailable = !PLAY_DISTRIBUTION || CompanionSetting.OMP in companionSettings
-    androidx.compose.runtime.LaunchedEffect(ompAvailable, destination) {
-        if (!ompAvailable && destination == SettingsGroup.OMP) destination = null
+    androidx.compose.runtime.LaunchedEffect(ompAvailable, group) {
+        if (!ompAvailable && group == SettingsGroup.OMP) onBack()
     }
-    val results = remember(query, desktopAvailable, updatesAvailable, onOpenAppSettings != null, companionSettings) {
-        val tools = if (query.isNotBlank()) SettingsSearch.mcpTools(McpToolChoices.all()) else emptyList()
-        SettingsSearch.search(query, tools, companionSettings).filter {
-            (it.group != SettingsGroup.DESKTOP || desktopAvailable) &&
-                (it.group != SettingsGroup.UPDATES || updatesAvailable) &&
-                (it.group != SettingsGroup.APP || onOpenAppSettings != null)
-        }
-    }
-    androidx.compose.runtime.LaunchedEffect(query, destination) {
-        if (destination == null) revealMcpTools = false // only an MCP-tool search result opens the tool list
-        scroll.scrollTo(0)
-    }
-    Column(modifier.fillMaxSize().verticalScroll(scroll).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Agent settings", style = MaterialTheme.typography.headlineMedium)
-        OutlinedTextField(query, { query = it; destination = null }, Modifier.fillMaxWidth(),
-            label = { Text("Search settings") }, placeholder = { Text("Try token, screenshots, approvals…") }, singleLine = true,
-            trailingIcon = {
-                if (query.isNotEmpty()) TextButton(onClick = { query = ""; destination = null }) { Text("Clear") }
-            })
-        if (searching) {
-            if (results.isEmpty()) Text("No settings match", style = MaterialTheme.typography.bodyMedium)
-            else {
-                Text("${results.size} settings found", style = MaterialTheme.typography.labelLarge)
-                results.forEach { entry ->
-                    androidx.compose.material3.ListItem(
-                        headlineContent = { Text(entry.title) },
-                        supportingContent = { Text("${entry.group.title} · ${entry.description}") },
-                        modifier = Modifier.clickable {
-                            when (entry.title) {
-                                "App settings" -> onOpenAppSettings?.invoke()
-                                "Skills" -> onOpenSkills()
-                                else -> {
-                                    revealMcpTools = entry.id.startsWith("mcp-tool:")
-                                    destination = entry.group
-                                }
-                            }
-                        },
-                    )
+    Column(modifier.fillMaxSize()) {
+        PageHeader(group.title, onBack)
+        androidx.compose.runtime.key(group) {
+            Column(
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(group.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SettingsPage(group) {
+                    when (group) {
+                        SettingsGroup.MODEL -> ProviderSection(store)
+                        SettingsGroup.INSTRUCTIONS -> {
+                            SettingsSection(group.title) { StandingInstructions(store) }
+                            GlobalInstructionsSection(store)
+                            RulesSection(store)
+                            MemorySection(store)
+                            SkillsSection(onOpenSkills)
+                        }
+                        SettingsGroup.AGENT -> SettingsSection(group.title) { AgentWorkflowSettings(store) }
+                        SettingsGroup.SAFETY -> {
+                            SettingsSection(group.title) { SafetySettings(store, adbAvailable) }
+                            if (skillScriptsAvailable) SkillScriptsSettingsSection(store)
+                        }
+                        SettingsGroup.SCREEN -> SettingsSection(group.title) { ScreenSettings(store) }
+                        SettingsGroup.DESKTOP -> DesktopPopupSettings(store)
+                        SettingsGroup.ACCESSIBILITY -> {
+                            AccessibilitySection(store)
+                            ModulesSection(store)
+                        }
+                        SettingsGroup.VOICE -> VoiceSection(store)
+                        SettingsGroup.BUBBLE -> BubbleSection(store)
+                        SettingsGroup.CONNECTIONS -> {
+                            McpSection(store, revealMcpTools)
+                            RemoteMcpSection(store)
+                        }
+                        SettingsGroup.AUTOMATION -> AutomationSection(store)
+                        SettingsGroup.OMP -> if (ompAvailable) DistributionOmpSettingsSection(store)
+                        SettingsGroup.UPDATES -> SettingsSection(SettingsGroup.UPDATES.title) { com.eggman.backstage.update.UpdatesSection() }
+                        SettingsGroup.ABOUT -> BackupSetupSettings(onOpenSetup)
+                    }
                 }
             }
-        } else {
-            if (destination != null) TextButton(onClick = { destination = null }) { Text("Back to search results") }
-            if (destination == null) onOpenAppSettings?.let { open ->
-                Section(SettingsGroup.APP.title, SettingsGroup.APP.subtitle) {
-                    OutlinedButton(onClick = open) { Text("Open app settings") }
-                }
-            }
-            SettingsCard(SettingsGroup.MODEL, destination) { ProviderSection(store) }
-            SettingsCard(SettingsGroup.INSTRUCTIONS, destination) {
-                StandingInstructions(store)
-                GlobalInstructionsSection(store)
-                RulesSection(store)
-                MemorySection(store)
-                SkillsSection(onOpenSkills)
-            }
-            SettingsCard(SettingsGroup.AGENT, destination) { AgentWorkflowSettings(store) }
-            SettingsCard(SettingsGroup.SAFETY, destination) {
-                SafetySettings(store, adbAvailable)
-                if (skillScriptsAvailable) SkillScriptsSettingsSection(store)
-            }
-            SettingsCard(SettingsGroup.SCREEN, destination) { ScreenSettings(store) }
-            if (desktopAvailable) SettingsCard(SettingsGroup.DESKTOP, destination) { DesktopPopupSettings(store) }
-            SettingsCard(SettingsGroup.ACCESSIBILITY, destination) {
-                AccessibilitySection(store)
-                ModulesSection(store)
-            }
-            SettingsCard(SettingsGroup.VOICE, destination) { VoiceSection(store) }
-            SettingsCard(SettingsGroup.BUBBLE, destination) { BubbleSection(store) }
-            SettingsCard(SettingsGroup.CONNECTIONS, destination) {
-                McpSection(store, revealMcpTools)
-                RemoteMcpSection(store)
-            }
-            SettingsCard(SettingsGroup.AUTOMATION, destination) { AutomationSection(store) }
-            if (ompAvailable) SettingsCard(SettingsGroup.OMP, destination) { DistributionOmpSettingsSection(store) }
-            if (updatesAvailable) SettingsCard(SettingsGroup.UPDATES, destination) { com.eggman.backstage.update.UpdatesSection() }
-            SettingsCard(SettingsGroup.ABOUT, destination) { BackupAboutSettings(onOpenSetup, onOpenLicenses) }
         }
     }
 }
@@ -217,10 +174,9 @@ private fun DesktopPopupSettings(store: BackstageSettingsStore) {
 }
 
 @Composable
-private fun BackupAboutSettings(onOpenSetup: () -> Unit, onOpenLicenses: () -> Unit) {
-    SettingsSection("About") {
+private fun BackupSetupSettings(onOpenSetup: () -> Unit) {
+    SettingsSection("Backup") {
         val context = LocalContext.current
-        val version = remember { com.eggman.backstage.ui.licenses.appVersionName(context) }
         val backupScope = rememberCoroutineScope()
         var backupBusy by remember { mutableStateOf(false) }
         var backupMessage by remember { mutableStateOf<String?>(null) }
@@ -258,27 +214,6 @@ private fun BackupAboutSettings(onOpenSetup: () -> Unit, onOpenLicenses: () -> U
         val backupImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) transferBackup(uri, exporting = false)
         }
-        Text("Backstage ${version.orEmpty()} — ${com.eggman.backstage.ui.licenses.Licenses.APP_LICENSE}", style = MaterialTheme.typography.bodyMedium)
-        Text(com.eggman.backstage.ui.licenses.Licenses.OWN_COPYRIGHT, style = MaterialTheme.typography.bodySmall)
-        Text(com.eggman.backstage.ui.licenses.Licenses.sourceLine(version, com.eggman.backstage.BuildConfig.SOURCE_REVISION, com.eggman.backstage.BuildConfig.SOURCE_URL), style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onOpenSetup) { Text("Setup checklist") }
-            OutlinedButton(onClick = onOpenLicenses) { Text("Open-source licenses") }
-        }
-        androidx.compose.foundation.Image(
-            androidx.compose.ui.res.painterResource(com.eggman.backstage.R.drawable.get_it_on_github),
-            contentDescription = "Backstage on GitHub",
-            modifier = Modifier.heightIn(max = 48.dp).clickable {
-                runCatching {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(com.eggman.backstage.BuildConfig.SOURCE_URL))
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            },
-        )
-        Text("Desktop access", style = MaterialTheme.typography.labelLarge)
-        Text("The desktop needs Stellar or Shizuku Plus.", style = MaterialTheme.typography.bodySmall)
-        com.eggman.backstage.ui.components.PrivilegeManagerButtons()
-        Text("Backup", style = MaterialTheme.typography.labelLarge)
         Text("Save or restore all Backstage, desktop and Linux settings, API keys and tokens, and your own skills as a .zip file. Skills synced from GitHub are downloaded again after import; skills too large for the backup are left out with a warning.", style = MaterialTheme.typography.bodySmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { confirmExport = true }, enabled = !backupBusy) { Text("Export settings") }
@@ -311,6 +246,10 @@ private fun BackupAboutSettings(onOpenSetup: () -> Unit, onOpenLicenses: () -> U
             },
             dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("Cancel") } },
         )
+    }
+    SettingsSection("Setup", "The desktop needs Stellar or Shizuku Plus.") {
+        OutlinedButton(onClick = onOpenSetup) { Text("Setup checklist") }
+        com.eggman.backstage.ui.components.PrivilegeManagerButtons()
     }
 }
 

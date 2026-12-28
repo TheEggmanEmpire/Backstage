@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -113,12 +114,13 @@ class DesktopSettingsRobolectricTest {
         assertFalse(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertEquals("home", started.getStringExtra(ShellPage.EXTRA))
     }
-    @Test fun linuxAndSettingsReturnToTheirAppPageAndAiTabsStayLocal() {
+    @Test fun linuxAndSettingsReturnToTheirAppPageAndTheMenuStaysLocal() {
         val home = ComponentName(app.packageName, com.eggman.backstage.notify.SessionNotification.HOME_ACTIVITY)
         shadowOf(app.packageManager).addActivityIfNotPresent(home)
         start()
-        tab("History")
-        compose.onNodeWithText("Task history").assertExists()
+        compose.onNodeWithContentDescription("Menu").performClick()
+        tab("Task history")
+        compose.onNodeWithContentDescription("Refresh").assertExists()
         assertNull(startedFromActivity())
         for ((label, page) in listOf("Linux" to "linux", "Settings" to "settings")) {
             tab(label)

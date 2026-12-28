@@ -21,6 +21,10 @@ object EntryRouter {
     val trustToken: String = java.util.UUID.randomUUID().toString()
     const val EXTRA_SCREEN = "com.eggman.backstage.extra.SCREEN"
 
+    /** With [Screen.SETTINGS]: the settings group to open, and whether its list of MCP tools starts open. Own intents only. */
+    const val EXTRA_SETTINGS_GROUP = "com.eggman.backstage.extra.SETTINGS_GROUP"
+    const val EXTRA_REVEAL_TOOLS = "com.eggman.backstage.extra.REVEAL_TOOLS"
+
     const val MAX_PREFILL = 4000
 
     enum class Screen { CHAT, HISTORY, DESKTOP, SCHEDULES, SETTINGS, SETUP, LICENSES, SKILLS }

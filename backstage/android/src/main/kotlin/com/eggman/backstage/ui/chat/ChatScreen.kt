@@ -86,7 +86,7 @@ private val examples = listOf(
 )
 
 @Composable
-fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier = Modifier) {
+fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier = Modifier, menu: @Composable () -> Unit = {}) {
     val state by vm.agent.collectAsState()
     val transcript by vm.transcript.collectAsState()
     val coreInstalled by vm.coreInstalled.collectAsState()
@@ -103,12 +103,11 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
     }
 
     Column(modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Backstage", style = MaterialTheme.typography.titleLarge)
-                Text(StatusText.line(state), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        Row(Modifier.fillMaxWidth().heightIn(min = com.eggman.backstage.ui.HEADER_HEIGHT).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            menu()
+            Text("Backstage", Modifier.padding(start = 4.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+            Text(StatusText.line(state), Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ThreadButtons(vm)
         }
         // the live desktop at the top (DeX desktop / Auto chip only); the popup chat does not get it.

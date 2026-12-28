@@ -11,7 +11,7 @@ class SettingsSearchTest {
             "export" to "Backup", "dex" to "Desktop popup", "pictures" to "Screenshots",
             "plann" to "Plan Mode", "modde" to "Plan Mode", "confrm" to "When nobody can confirm", "PLANS" to "Plan Mode", "planning" to "Plan Mode",
             "credentials" to "API key", "microphone" to "Wake word",
-            "plugins" to "Skills", "linux" to "App settings",
+            "plugins" to "Skills",
         ).forEach { (query, title) ->
             assertTrue("$query should find $title", SettingsSearch.search(query).any { it.title == title })
         }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0
+
+- **One Settings:** the agent's settings, the desktop's settings and the app's own are one list under **Settings**, with one search across all of them. The separate "Agent settings" page is gone.
+- **One update checker:** **Settings > Updates** checks for, shows and installs updates. The second check on the app information page is gone.
+- **One menu on every main page:** the menu button in front of the title opens Chat, Task history and Automate. The Agent tab opens straight into the chat, without the bar at the top.
+- Every main page has the same single title row. In the chat, the title, status and chat buttons share one line.
+- Backup and the setup checklist are together in **Backup & setup**. Version, source code and licenses are under **App information**.
+- Agent links and widgets that opened the old settings page open the matching page in Settings.
+
 ## 1.2.0
 
 - **Dextop updated to v2.0.0**, with its redesigned Home, Linux, Settings and setup screens.

@@ -36,7 +36,6 @@ internal data class UpdateState(
 
 /** Entry point for update checks, scheduling and user-confirmed installation. */
 object AppUpdates {
-    const val EXTRA_OPEN = "com.eggman.backstage.extra.UPDATES"
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @android.annotation.SuppressLint("StaticFieldLeak") // repository receives only applicationContext
     @Volatile private var instance: UpdateRepository? = null
@@ -72,7 +71,8 @@ object AppUpdates {
         if (!enabled(context)) return
         context.startActivity(Intent(context, AgentScreenActivity::class.java)
             .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
-            .putExtra(EntryRouter.EXTRA_SCREEN, "settings").putExtra(EXTRA_OPEN, true)
+            .putExtra(EntryRouter.EXTRA_SCREEN, "settings")
+            .putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, com.eggman.backstage.ui.settings.SettingsGroup.UPDATES.name)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
 }

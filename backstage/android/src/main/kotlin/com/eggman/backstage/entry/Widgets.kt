@@ -60,7 +60,8 @@ object Widgets {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         } else {
             PendingIntent.getActivity(context, 11, Intent(context, AgentScreenActivity::class.java)
-                .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken).putExtra(EntryRouter.EXTRA_SCREEN, EntryRouter.Screen.SETTINGS.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken).putExtra(EntryRouter.EXTRA_SCREEN, EntryRouter.Screen.SETTINGS.name)
+                .putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, com.eggman.backstage.ui.settings.SettingsGroup.BUBBLE.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         }
         return views(context, if (shown) "Hide bubble" else "Show bubble", pi)

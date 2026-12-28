@@ -90,9 +90,11 @@ class ComposerDraftRobolectricTest {
         openApp()
         field().performTextInput("book a table for two")
         compose.onNodeWithText("Plan").performClick()
-        // Another tab and back.
-        compose.onAllNodesWithText("History")[0].performClick(); idle()
-        compose.onAllNodesWithText("Chat")[0].performClick(); idle()
+        // Another page of the menu and back.
+        for (page in listOf("Task history", "Chat")) {
+            compose.onNodeWithContentDescription("Menu").performClick(); idle()
+            compose.onAllNodesWithText(page)[0].performClick(); idle()
+        }
         field().assertTextContains("book a table for two")
         // Rotation / recreation of the Agent tab.
         inApp!!.recreate(); idle()

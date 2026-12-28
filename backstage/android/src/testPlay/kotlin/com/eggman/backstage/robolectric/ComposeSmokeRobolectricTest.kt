@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -19,6 +20,7 @@ import com.eggman.backstage.agent.api.AgentState
 import com.eggman.backstage.agent.api.PendingQuestion
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.entry.AgentAccess
+import com.eggman.backstage.entry.EntryRouter
 import com.eggman.backstage.surfaces.FakeAgent
 import com.eggman.backstage.surfaces.memorySettings
 import com.eggman.backstage.ui.AgentScreenActivity
@@ -65,25 +67,32 @@ class ComposeSmokeRobolectricTest {
         compose.waitForIdle()
     }
 
-    private fun tab(label: String) = compose.onAllNodesWithText(label)[0].performClick().also { compose.waitForIdle() }
+    private fun menu(label: String) {
+        compose.onNodeWithContentDescription("Menu").performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(label)[0].performClick()
+        compose.waitForIdle()
+    }
+
+    private fun own(screen: String, group: String? = null) = Intent(app, AgentScreenActivity::class.java)
+        .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken).putExtra(EntryRouter.EXTRA_SCREEN, screen)
+        .putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, group)
 
     @Test fun everyTabRenders() {
         start()
         compose.onNodeWithText("Backstage").assertExists()
-        tab("History")
-        compose.onNodeWithText("Task history").assertExists()
+        menu("Task history")
+        compose.onNodeWithContentDescription("Refresh").assertExists()
         // "Home" is not a screen here: it goes back to Backstage's Home (DesktopSettingsRobolectricTest).
         compose.onNodeWithText("Home").assertExists()
-        tab("Automate")
+        menu("Automate")
         compose.onNodeWithText("Scheduled tasks").assertExists()
-        tab("Agent settings")
-        compose.onAllNodesWithText("Agent settings").fetchSemanticsNodes().let { assertTrue(it.size >= 2) }
-        // Setting cards start collapsed: open "Backup & about" first.
-        compose.onNode(hasScrollAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("Backup & about"))).performScrollToNode(hasText("Backup & about"))
-        compose.onNodeWithText("Backup & about").performClick()
-        compose.onNode(hasScrollAction() and androidx.compose.ui.test.hasAnyDescendant(hasText("Open-source licenses"))).performScrollToNode(hasText("Open-source licenses"))
-        compose.onNodeWithText("Open-source licenses").performClick()
-        compose.waitForIdle()
+        menu("Chat")
+        compose.onNodeWithText("Backstage").assertExists()
+    }
+
+    @Test fun licensesOpenFromTheAppsSettings() {
+        start(intent = own("licenses"))
         compose.onNodeWithText("Read the GPL-3.0").assertExists()
     }
 

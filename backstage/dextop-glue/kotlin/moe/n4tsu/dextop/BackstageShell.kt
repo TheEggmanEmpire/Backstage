@@ -20,6 +20,7 @@ import com.eggman.backstage.ui.AgentScreenActivity
 import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.shell.ShellLifecycle
 import com.eggman.backstage.ui.hidden.AppScreens
+import com.eggman.backstage.ui.settings.SettingsCatalog
 import com.eggman.backstage.ui.settings.SettingsStores
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -159,7 +160,10 @@ internal object BackstageShell {
                         com.eggman.backstage.update.AppUpdates.open(activity)
                         result.success(true)
                     }
-                    "openAgent" -> { restorePreview(session); result.success(openAgent(activity, call.argument<String>("screen"))) }
+                    "openAgent" -> { restorePreview(session); result.success(openAgent(activity,
+                        call.argument<String>("screen"), call.argument<String>("group"), call.argument<Boolean>("tools") == true)) }
+                    "settingsGroups" -> result.success(SettingsCatalog.groups(activity))
+                    "searchSettings" -> result.success(SettingsCatalog.search(activity, call.argument<String>("query").orEmpty()))
                     "onboardingDone" -> result.success(SettingsStores.get(activity).onboardingDone)
                     "playerAttach" -> result.success(playerAttach(session))
                     "playerDetach" -> result.success(releasePlayer(session).let { true })
@@ -269,11 +273,12 @@ internal object BackstageShell {
     }
 
     /** The Agent tab: the agent screen in the same task (shared affinity), no transition, never a second recents card. */
-    private fun openAgent(activity: Activity, screen: String?): Boolean = runCatching {
+    private fun openAgent(activity: Activity, screen: String?, group: String?, tools: Boolean): Boolean = runCatching {
         activity.startActivity(
             Intent(activity, AgentScreenActivity::class.java)
                 .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
-                .putExtra(EntryRouter.EXTRA_SCREEN, screen?.takeIf { it == "settings" })
+                .putExtra(EntryRouter.EXTRA_SCREEN, screen?.takeIf { it in setOf("chat", "history", "schedules", "settings", "skills", "licenses") })
+                .putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, group).putExtra(EntryRouter.EXTRA_REVEAL_TOOLS, tools)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION),
         )
         @Suppress("DEPRECATION")

@@ -32,6 +32,7 @@ import com.eggman.backstage.agent.api.TaskSnapshot
 import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.ui.AgentViewModel
 import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.PageHeader
 import com.eggman.backstage.ui.StatusText
 import com.eggman.backstage.ui.chat.PlanCard
 import com.eggman.backstage.ui.chat.SubAgentsCard
@@ -40,15 +41,14 @@ import java.text.DateFormat
 import java.util.Date
 
 @Composable
-fun HistoryScreen(vm: AgentViewModel, modifier: Modifier = Modifier) {
+fun HistoryScreen(vm: AgentViewModel, modifier: Modifier = Modifier, menu: @Composable () -> Unit = {}) {
     var items by remember { mutableStateOf<List<TaskSnapshot>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var expanded by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(reload) { items = vm.history() }
 
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Task history", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+        PageHeader("Task history", menu = menu) {
             IconButton(onClick = { reload++ }) { Icon(Icons.Default.Refresh, "Refresh") }
         }
         val list = items

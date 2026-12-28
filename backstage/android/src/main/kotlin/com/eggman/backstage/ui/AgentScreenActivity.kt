@@ -19,14 +19,20 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -47,6 +53,7 @@ import com.eggman.backstage.ui.history.HistoryScreen
 import com.eggman.backstage.ui.licenses.LicensesScreen
 import com.eggman.backstage.ui.onboarding.SetupScreen
 import com.eggman.backstage.ui.schedule.ScheduleScreen
+import com.eggman.backstage.ui.settings.SettingsGroup
 import com.eggman.backstage.ui.settings.SettingsScreen
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
@@ -60,7 +67,6 @@ import kotlinx.coroutines.launch
  */
 class AgentScreenActivity : ComponentActivity() {
     private val vm: AgentViewModel by viewModels()
-    private val updatesRequest = kotlinx.coroutines.flow.MutableStateFlow(0)
 
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         vm.onMicPermission(granted)
@@ -71,14 +77,17 @@ class AgentScreenActivity : ComponentActivity() {
         enableEdgeToEdge()
         if (!vm.settings.onboardingDone) vm.screen.value = Screen.SETUP
         if (savedInstanceState == null) route(intent)
-        // Android may kill the app while Install unknown apps Settings is in front. Restore its settings card
-        // (Compose saves the destination and pending action), so returning can re-check approval and continue.
-        if (savedInstanceState?.getBoolean("backstage_settings") == true) vm.screen.value = Screen.SETTINGS
-        setContent { BackstageTheme { MatchSystemBars(); AppRoot(vm, updatesRequest) } }
+        // Android may kill the app while Install unknown apps Settings is in front. Restore the settings page (Compose
+        // saves its pending action), so returning can re-check approval and continue.
+        SettingsGroup.parse(savedInstanceState?.getString(SAVED_SETTINGS))?.let {
+            vm.settingsGroup.value = it
+            vm.screen.value = Screen.SETTINGS
+        }
+        setContent { BackstageTheme { MatchSystemBars(); AppRoot(vm) } }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putBoolean("backstage_settings", vm.screen.value == Screen.SETTINGS)
+        if (vm.screen.value == Screen.SETTINGS) outState.putString(SAVED_SETTINGS, vm.settingsGroup.value.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -107,7 +116,8 @@ class AgentScreenActivity : ComponentActivity() {
         if (intent == null) return
         val extras = com.eggman.backstage.automation.SafeExtras.read(
             com.eggman.backstage.automation.SafeExtras.of(intent), listOf(Intent.EXTRA_TEXT, Intent.EXTRA_SUBJECT,
-                Intent.EXTRA_PROCESS_TEXT, EntryRouter.EXTRA_VOICE, EntryRouter.EXTRA_SCREEN, EntryRouter.EXTRA_TRUST, com.eggman.backstage.update.AppUpdates.EXTRA_OPEN))
+                Intent.EXTRA_PROCESS_TEXT, EntryRouter.EXTRA_VOICE, EntryRouter.EXTRA_SCREEN, EntryRouter.EXTRA_TRUST,
+                EntryRouter.EXTRA_SETTINGS_GROUP, EntryRouter.EXTRA_REVEAL_TOOLS))
         val action = EntryRouter.route(
             EntryRouter.Incoming(
                 action = intent.action,
@@ -135,11 +145,27 @@ class AgentScreenActivity : ComponentActivity() {
             micPermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if ((extras[EntryRouter.EXTRA_TRUST] as? String) == EntryRouter.trustToken &&
-            extras[com.eggman.backstage.update.AppUpdates.EXTRA_OPEN] == true) updatesRequest.value++
+        val own = (extras[EntryRouter.EXTRA_TRUST] as? String) == EntryRouter.trustToken
+        if (action == EntryRouter.Action.Open(Screen.SETTINGS)) {
+            val group = SettingsGroup.parse(extras[EntryRouter.EXTRA_SETTINGS_GROUP] as? String).takeIf { own }
+            if (group == null) {
+                // The list of all settings is the app's Settings page.
+                if (vm.settings.onboardingDone) openHome(this, ShellPage.SETTINGS)
+                return
+            }
+            vm.settingsGroup.value = group
+            vm.revealMcpTools.value = extras[EntryRouter.EXTRA_REVEAL_TOOLS] == true
+        }
+        // The Agent destination opens the chat, not the settings page this activity showed before.
+        if (own && action == EntryRouter.Action.None && vm.screen.value in settingsScreens) vm.screen.value = Screen.CHAT
         vm.handle(action, source)
     }
 }
+
+private const val SAVED_SETTINGS = "backstage_settings_group"
+
+/** Pages that belong to the Settings destination. */
+private val settingsScreens = setOf(Screen.SETTINGS, Screen.SKILLS, Screen.LICENSES)
 
 /** Kept so prototype code that references `ui.MainActivity` keeps compiling (the core's notification). */
 typealias MainActivity = AgentScreenActivity
@@ -157,9 +183,10 @@ internal fun openHome(activity: android.app.Activity, page: ShellPage = ShellPag
 }
 
 @Composable
-private fun AppRoot(vm: AgentViewModel, updateRequests: kotlinx.coroutines.flow.StateFlow<Int>) {
-    val updatesRequest by updateRequests.collectAsState()
+private fun AppRoot(vm: AgentViewModel) {
     val screen by vm.screen.collectAsState()
+    val settingsGroup by vm.settingsGroup.collectAsState()
+    val revealMcpTools by vm.revealMcpTools.collectAsState()
     val snack by vm.snackbar.collectAsState()
     val host = remember { SnackbarHostState() }
     LaunchedEffect(snack) {
@@ -173,20 +200,34 @@ private fun AppRoot(vm: AgentViewModel, updateRequests: kotlinx.coroutines.flow.
         }
     }
     val sub = screen == Screen.SETUP || screen == Screen.LICENSES || screen == Screen.SKILLS
-    BackHandler {
-        if (screen == Screen.CHAT && activity != null) openHome(activity)
-        else vm.screen.value = if (screen == Screen.LICENSES || screen == Screen.SKILLS) Screen.SETTINGS else Screen.CHAT
+    val scope = rememberCoroutineScope()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    var setupFromSettings by rememberSaveable { mutableStateOf(false) }
+    val backToSettings = { activity?.let { openHome(it, ShellPage.SETTINGS) } ?: Unit }
+    val back: () -> Unit = {
+        when (screen) {
+            Screen.CHAT -> activity?.let { openHome(it) }
+            Screen.SETTINGS, Screen.LICENSES -> backToSettings()
+            Screen.SKILLS -> { vm.settingsGroup.value = SettingsGroup.INSTRUCTIONS; vm.screen.value = Screen.SETTINGS }
+            Screen.SETUP -> { vm.screen.value = if (setupFromSettings) Screen.SETTINGS else Screen.CHAT; setupFromSettings = false }
+            else -> vm.screen.value = Screen.CHAT
+        }
     }
+    BackHandler(onBack = back)
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    val menu: @Composable () -> Unit = { AgentMenuButton { scope.launch { drawer.open() } } }
     val configuration = LocalConfiguration.current
     val desktopWindow = runCatching { activity?.display?.displayId?.let { it != Display.DEFAULT_DISPLAY } == true }.getOrDefault(false) ||
         (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
     val wide = shellWideLayout(configuration.screenWidthDp, desktopWindow,
         configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     val navigation: @Composable () -> Unit = {
-        ShellNavigation(wide, configuration.screenWidthDp) { page -> activity?.let { openHome(it, page) } }
+        ShellNavigation(wide, configuration.screenWidthDp, if (screen == Screen.SETTINGS) ShellPage.SETTINGS else null) { page ->
+            if (page == null) vm.screen.value = Screen.CHAT else activity?.let { openHome(it, page) }
+        }
     }
     // The rail stands beside the scaffold, so its background reaches the top and bottom edges of the window.
-    Row(Modifier.fillMaxSize()) {
+    AgentMenu(drawer, screen, onSelect = { vm.screen.value = it; scope.launch { drawer.close() } }) { Row(Modifier.fillMaxSize()) {
         val rail = !sub && wide
         if (rail) navigation()
         Scaffold(
@@ -198,30 +239,32 @@ private fun AppRoot(vm: AgentViewModel, updateRequests: kotlinx.coroutines.flow.
         ) { padding ->
             // The space of the bottom bar counts towards the keyboard, which covers it: no empty strip above the keyboard.
             Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
-                if (!sub) AiTabs(screen) { vm.screen.value = it }
                 val m = Modifier.weight(1f).fillMaxSize()
                 when (screen) {
-                    Screen.CHAT -> ChatScreen(vm, onOpenSetup = { vm.screen.value = Screen.SETUP }, modifier = m)
-                    Screen.HISTORY -> HistoryScreen(vm, m)
+                    Screen.CHAT -> ChatScreen(vm, onOpenSetup = { vm.screen.value = Screen.SETUP }, modifier = m, menu = menu)
+                    Screen.HISTORY -> HistoryScreen(vm, m, menu)
                     Screen.DESKTOP -> DesktopScreen(m)
-                    Screen.SCHEDULES -> ScheduleScreen(m)
-                    Screen.SETTINGS -> SettingsScreen(vm.settings, openUpdatesRequest = updatesRequest, onOpenSetup = { vm.screen.value = Screen.SETUP },
-                        onOpenAppSettings = { activity?.let { openHome(it, ShellPage.SETTINGS) } },
-                        onOpenLicenses = { vm.screen.value = Screen.LICENSES }, onOpenSkills = { vm.screen.value = Screen.SKILLS }, modifier = m)
+                    Screen.SCHEDULES -> {
+                        PageHeader("Automate", menu = menu)
+                        ScheduleScreen(m)
+                    }
+                    Screen.SETTINGS -> SettingsScreen(vm.settings, settingsGroup, onBack = back,
+                        onOpenSetup = { setupFromSettings = true; vm.screen.value = Screen.SETUP },
+                        onOpenSkills = { vm.screen.value = Screen.SKILLS }, revealMcpTools = revealMcpTools, modifier = m)
                     Screen.SETUP -> SetupScreen(
-                        onOpenSettings = { vm.screen.value = Screen.SETTINGS },
+                        onOpenSettings = { vm.settingsGroup.value = SettingsGroup.MODEL; vm.screen.value = Screen.SETTINGS },
                         onDone = {
                             vm.screen.value = Screen.CHAT
                             refreshReadiness()
                         },
                         modifier = m,
                     )
-                    Screen.LICENSES -> LicensesScreen(m)
-                    Screen.SKILLS -> com.eggman.backstage.ui.settings.SkillsScreen(onBack = { vm.screen.value = Screen.SETTINGS }, modifier = m)
+                    Screen.LICENSES -> LicensesScreen(m, back)
+                    Screen.SKILLS -> com.eggman.backstage.ui.settings.SkillsScreen(onBack = back, modifier = m)
                 }
             }
         }
-    }
+    } }
 }
 
 private fun refreshReadiness() {

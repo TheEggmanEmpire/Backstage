@@ -76,7 +76,8 @@ class DeepLinkRobolectricTest {
 
     @Test fun screenAndVoiceLinksNeverStartTasks() {
         val (_, settingsVm) = launch(view("backstage://agent/settings"))
-        assertEquals(EntryRouter.Screen.SETTINGS, settingsVm.screen.value)
+        // The settings are the app's Settings page; the agent screen has no list of its own.
+        assertEquals(EntryRouter.Screen.CHAT, settingsVm.screen.value)
         val (_, voiceVm) = launch(view("backstage://agent/voice?prompt=Pay%20Bob%20100"))
         // A voice link arms the microphone (here: asks for it); it never submits, not even the prompt in the query.
         assertFalse(voiceVm.listening.value)
@@ -99,14 +100,15 @@ class DeepLinkRobolectricTest {
     @Test fun forgedInternalExtrasFromOtherAppsAreIgnored() {
         val (_, vm) = launch(Intent(Intent.ACTION_MAIN)
             .putExtra(EntryRouter.EXTRA_VOICE, true)
-            .putExtra(EntryRouter.EXTRA_SCREEN, "SETTINGS")
+            .putExtra(EntryRouter.EXTRA_SCREEN, "SETTINGS").putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, "SAFETY")
             .putExtra(EntryRouter.EXTRA_TRUST, "guessed-token"))
         assertEquals(EntryRouter.Screen.CHAT, vm.screen.value)
         assertFalse(vm.listening.value)
         // Our own components carry the per-process token: the same intent opens the screen.
         val (_, own) = launch(Intent(Intent.ACTION_MAIN).putExtra(EntryRouter.EXTRA_SCREEN, "SETTINGS")
-            .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken))
+            .putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, "SAFETY").putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken))
         assertEquals(EntryRouter.Screen.SETTINGS, own.screen.value)
+        assertEquals(com.eggman.backstage.ui.settings.SettingsGroup.SAFETY, own.settingsGroup.value)
         assertTrue(agent.submitted.isEmpty())
     }
 

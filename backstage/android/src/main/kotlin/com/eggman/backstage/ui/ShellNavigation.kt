@@ -13,11 +13,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.ripple
@@ -39,54 +51,50 @@ import com.eggman.backstage.R
 import com.eggman.backstage.entry.EntryRouter.Screen
 import com.eggman.backstage.shell.ShellPage
 
-private data class AiTab(val screen: Screen, val label: String)
-private val aiTabs = listOf(AiTab(Screen.CHAT, "Chat"), AiTab(Screen.HISTORY, "History"),
-    AiTab(Screen.SCHEDULES, "Automate"), AiTab(Screen.SETTINGS, "Agent settings"))
+/** The Agent destination's other pages. The chat is its first page and always one tap or Back away. */
+private val agentPages = listOf(
+    Triple(Screen.CHAT, "Chat", Icons.Outlined.ChatBubbleOutline),
+    Triple(Screen.HISTORY, "Task history", Icons.Outlined.History),
+    Triple(Screen.SCHEDULES, "Automate", Icons.Outlined.Schedule),
+)
 
-/** The Agent destination's own pages, as a connected button group: the selected segment is a full pill. */
 @Composable
-internal fun AiTabs(screen: Screen, onSelect: (Screen) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).height(IntrinsicSize.Min).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        aiTabs.forEachIndexed { index, tab ->
-            val selected = screen == tab.screen
-            val start = if (selected || index == 0) 24.dp else 8.dp
-            val end = if (selected || index == aiTabs.lastIndex) 24.dp else 8.dp
-            val shape = RoundedCornerShape(topStart = start, bottomStart = start, topEnd = end, bottomEnd = end)
-            Box(
-                // The longest label gets the room to stay on one line on a phone.
-                Modifier.weight(if (tab.label.length > 10) 1.35f else 1f).fillMaxHeight().heightIn(min = 48.dp).clip(shape)
-                    .background(if (selected) colors.secondary else colors.secondaryContainer)
-                    .selectable(selected, role = Role.Tab) { onSelect(tab.screen) }
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(tab.label, color = if (selected) colors.onSecondary else colors.onSecondaryContainer,
-                    style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center)
+internal fun AgentMenuButton(onClick: () -> Unit) = IconButton(onClick) { Icon(Icons.Outlined.Menu, "Menu") }
+
+/** The menu behind [AgentMenuButton]. Only the button opens it: a swipe from the edge belongs to the live desktop. */
+@Composable
+internal fun AgentMenu(state: DrawerState, screen: Screen, onSelect: (Screen) -> Unit, content: @Composable () -> Unit) {
+    ModalNavigationDrawer(
+        drawerContent = {
+            ModalDrawerSheet(state, Modifier.width(280.dp)) {
+                Text("Agent", Modifier.padding(start = 28.dp, top = 24.dp, bottom = 12.dp), style = MaterialTheme.typography.titleLarge)
+                agentPages.forEach { (target, label, icon) ->
+                    NavigationDrawerItem({ Text(label) }, selected = target == screen, onClick = { onSelect(target) },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding), icon = { Icon(icon, null) })
+                }
             }
-        }
-    }
+        },
+        drawerState = state, gesturesEnabled = state.isOpen, content = content,
+    )
 }
 
 /**
  * The shell's bottom bar or, in a wide window, its rail, with the same destinations, glyphs and measurements as the one
- * on the Flutter pages, so nothing moves when changing between them. Agent stays selected.
+ * on the Flutter pages, so nothing moves when changing between them. [page] is the selected one; null is Agent.
  */
 @Composable
-internal fun ShellNavigation(wide: Boolean, windowWidthDp: Int, onSelect: (ShellPage) -> Unit) {
+internal fun ShellNavigation(wide: Boolean, windowWidthDp: Int, page: ShellPage?, onSelect: (ShellPage?) -> Unit) {
     val labels = listOf(stringResource(R.string.bs_nav_home), "Agent", stringResource(R.string.bs_nav_linux),
         stringResource(R.string.bs_nav_settings))
     val pages = listOf(ShellPage.HOME, null, ShellPage.LINUX, ShellPage.SETTINGS)
-    val select: (Int) -> Unit = { index -> pages[index]?.let(onSelect) }
-    if (wide) ShellRail(labels, extended = windowWidthDp >= 1200, select) else ShellBar(labels, inline = windowWidthDp >= 600, select)
+    val selected = pages.indexOf(page)
+    val select: (Int) -> Unit = { index -> onSelect(pages[index]) }
+    if (wide) ShellRail(labels, selected, extended = windowWidthDp >= 1200, select)
+    else ShellBar(labels, selected, inline = windowWidthDp >= 600, select)
 }
 
 @Composable
-private fun ShellBar(labels: List<String>, inline: Boolean, select: (Int) -> Unit) {
+private fun ShellBar(labels: List<String>, selected: Int, inline: Boolean, select: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
@@ -96,25 +104,25 @@ private fun ShellBar(labels: List<String>, inline: Boolean, select: (Int) -> Uni
     ) {
         labels.forEachIndexed { index, label ->
             val pressed = remember { MutableInteractionSource() }
-            val cell = Modifier.destination(index, pressed, select).fillMaxHeight()
+            val cell = Modifier.destination(index == selected, pressed) { select(index) }.fillMaxHeight()
             if (inline) Box(cell.widthIn(min = 104.dp), contentAlignment = Alignment.Center) {
-                Row(Modifier.pill(index, pressed).heightIn(min = 40.dp).widthIn(min = 104.dp).padding(horizontal = 16.dp),
+                Row(Modifier.pill(index == selected, pressed).heightIn(min = 40.dp).widthIn(min = 104.dp).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
-                    ShellIcon(index)
-                    ShellLabel(index, label)
+                    ShellIcon(index, index == selected)
+                    ShellLabel(index == selected, label)
                 }
             } else Column(cell.weight(1f).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                IconPill(index, pressed)
-                ShellLabel(index, label)
+                IconPill(index, index == selected, pressed)
+                ShellLabel(index == selected, label)
             }
         }
     }
 }
 
 @Composable
-private fun ShellRail(labels: List<String>, extended: Boolean, select: (Int) -> Unit) {
+private fun ShellRail(labels: List<String>, selected: Int, extended: Boolean, select: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(Modifier.fillMaxHeight()) {
         Column(
@@ -125,14 +133,14 @@ private fun ShellRail(labels: List<String>, extended: Boolean, select: (Int) -> 
             Box(Modifier.width(if (extended) 184.dp else 76.dp).padding(vertical = 24.dp), contentAlignment = Alignment.Center) { AppIcon() }
             labels.forEachIndexed { index, label ->
                 val pressed = remember { MutableInteractionSource() }
-                val cell = Modifier.fillMaxWidth().destination(index, pressed, select)
+                val cell = Modifier.fillMaxWidth().destination(index == selected, pressed) { select(index) }
                 if (extended) Row(cell.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) { IconPill(index, pressed) }
-                    ShellLabel(index, label)
+                    Box(Modifier.width(76.dp), contentAlignment = Alignment.Center) { IconPill(index, index == selected, pressed) }
+                    ShellLabel(index == selected, label)
                 } else Column(cell.padding(start = 8.dp, end = 8.dp, bottom = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconPill(index, pressed)
-                    ShellLabel(index, label)
+                    IconPill(index, index == selected, pressed)
+                    ShellLabel(index == selected, label)
                 }
             }
         }
@@ -140,27 +148,25 @@ private fun ShellRail(labels: List<String>, extended: Boolean, select: (Int) -> 
     }
 }
 
-private const val AGENT = 1
-
 /** The whole cell reacts to a tap; only its pill shows the ripple. */
-private fun Modifier.destination(index: Int, pressed: MutableInteractionSource, select: (Int) -> Unit) =
-    selectable(index == AGENT, pressed, indication = null, role = Role.Tab) { select(index) }
+private fun Modifier.destination(selected: Boolean, pressed: MutableInteractionSource, onClick: () -> Unit) =
+    selectable(selected, pressed, indication = null, role = Role.Tab, onClick = onClick)
 
 @Composable
-private fun Modifier.pill(index: Int, pressed: MutableInteractionSource): Modifier = clip(CircleShape)
-    .then(if (index == AGENT) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+private fun Modifier.pill(selected: Boolean, pressed: MutableInteractionSource): Modifier = clip(CircleShape)
+    .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
     .indication(pressed, ripple())
 
 @Composable
-private fun IconPill(index: Int, pressed: MutableInteractionSource) {
-    Box(Modifier.size(56.dp, 32.dp).pill(index, pressed), contentAlignment = Alignment.Center) { ShellIcon(index) }
+private fun IconPill(index: Int, selected: Boolean, pressed: MutableInteractionSource) {
+    Box(Modifier.size(56.dp, 32.dp).pill(selected, pressed), contentAlignment = Alignment.Center) { ShellIcon(index, selected) }
 }
 
 @Composable
-private fun ShellLabel(index: Int, label: String) {
+private fun ShellLabel(selected: Boolean, label: String) {
     Text(label, style = MaterialTheme.typography.labelMedium,
-        fontWeight = if (index == AGENT) FontWeight.Bold else FontWeight.Medium,
-        color = if (index == AGENT) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         maxLines = if (LocalDensity.current.fontScale > 1f) 2 else 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
 }
 
@@ -173,15 +179,16 @@ private fun AppIcon() {
     }
 }
 
+/** Only Agent and Settings have pages here, so only they need a selected form. */
 @Composable
-private fun ShellIcon(index: Int) {
+private fun ShellIcon(index: Int, selected: Boolean) {
     val colors = MaterialTheme.colorScheme
-    CompositionLocalProvider(LocalContentColor provides if (index == AGENT) colors.onSecondaryContainer else colors.onSurfaceVariant) {
+    CompositionLocalProvider(LocalContentColor provides if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant) {
         when (index) {
             0 -> Icon(Icons.Outlined.Home, null)
-            AGENT -> Icon(Icons.Filled.AutoAwesome, null)
+            1 -> Icon(if (selected) Icons.Filled.AutoAwesome else Icons.Outlined.AutoAwesome, null)
             2 -> Icon(painterResource(R.drawable.bs_nav_penguin), null)
-            else -> Icon(Icons.Outlined.Tune, null)
+            else -> Icon(if (selected) Icons.Rounded.Tune else Icons.Outlined.Tune, null)
         }
     }
 }

@@ -1,8 +1,9 @@
 package com.eggman.backstage.ui
 
 import android.content.Context
-import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
@@ -15,7 +16,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -75,24 +75,24 @@ class SharedLookRobolectricTest {
         assertEquals(null, ThemeMode.read(preferences))
     }
 
-    @Test fun theBottomBarIs80DpHighAndKeepsAgentSelected() {
-        val opened = mutableListOf<ShellPage>()
-        compose.setContent { BackstageTheme { Box(Modifier.testTag("bar")) { ShellNavigation(false, 411, opened::add) } } }
+    @Test fun theBottomBarIs80DpHighAndSelectsAgent() {
+        val opened = mutableListOf<ShellPage?>()
+        compose.setContent { BackstageTheme { Box(Modifier.testTag("bar")) { ShellNavigation(false, 411, null, opened::add) } } }
         compose.onNodeWithTag("bar").assertHeightIsEqualTo(80.dp)
         compose.onNodeWithText("Agent").assertIsSelected().performClick()
         for (label in listOf("Home", "Linux", "Settings")) compose.onNodeWithText(label).assertIsNotSelected().performClick()
-        assertEquals(listOf(ShellPage.HOME, ShellPage.LINUX, ShellPage.SETTINGS), opened)
+        assertEquals(listOf(null, ShellPage.HOME, ShellPage.LINUX, ShellPage.SETTINGS), opened)
     }
 
     @Test @Config(qualifiers = "w700dp-h900dp") fun aMediumWindowShowsTheLabelsBesideTheIcons() {
-        compose.setContent { BackstageTheme { Box(Modifier.testTag("bar")) { ShellNavigation(false, 700) {} } } }
+        compose.setContent { BackstageTheme { Box(Modifier.testTag("bar")) { ShellNavigation(false, 700, null) {} } } }
         compose.onNodeWithTag("bar").assertHeightIsEqualTo(80.dp)
         compose.onNodeWithText("Agent").assertIsSelected()
     }
 
     @Test @Config(qualifiers = "w1280dp-h800dp") fun theRailWidensWithTheWindow() {
         var width by mutableIntStateOf(900)
-        compose.setContent { BackstageTheme { Box(Modifier.testTag("rail")) { ShellNavigation(true, width) {} } } }
+        compose.setContent { BackstageTheme { Box(Modifier.testTag("rail")) { ShellNavigation(true, width, ShellPage.SETTINGS) {} } } }
         compose.onNodeWithTag("rail").assertWidthIsEqualTo(77.dp)
         width = 1200
         compose.waitForIdle()
@@ -100,13 +100,11 @@ class SharedLookRobolectricTest {
         assertEquals(4, compose.onAllNodes(isSelectable()).fetchSemanticsNodes().size)
     }
 
-    @Test fun thePageSwitchHasFourTouchableSegments() {
+    @Test fun theMenuHoldsTheAgentsPages() {
         val chosen = mutableListOf<Screen>()
-        compose.setContent { BackstageTheme { Column { AiTabs(Screen.HISTORY, chosen::add) } } }
-        compose.onNodeWithText("History").assertIsSelected()
-        for (label in listOf("Chat", "History", "Automate", "Agent settings"))
-            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
-        assertEquals(listOf(Screen.CHAT, Screen.HISTORY, Screen.SCHEDULES, Screen.SETTINGS), chosen)
-        assertEquals(1, compose.onAllNodesWithText("Agent settings").fetchSemanticsNodes().size)
+        compose.setContent { BackstageTheme { AgentMenu(rememberDrawerState(DrawerValue.Open), Screen.CHAT, chosen::add) {} } }
+        compose.onNodeWithText("Chat").assertIsSelected()
+        for (label in listOf("Task history", "Automate")) compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf(Screen.HISTORY, Screen.SCHEDULES), chosen)
     }
 }
