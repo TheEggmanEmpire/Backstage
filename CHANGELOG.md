@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- **Menu:** the menu button also opens Home, Agent, Linux and Settings, next to Task history and Automate.
+- **Per-app screen size:** a menu on Home and **Settings > Popups & per-app screens** set the size of the screen new per-app screens give their app: like this phone, small or large phone, tablet, tablet in landscape, or a custom size. Foldables also offer their inner and outer screen, so an app can use the inner screen's layout while the phone is folded.
+- **DeX resolution** is a menu next to the desktop on Home and offers a foldable's inner and outer screen as well.
+- **Pop-out size:** the same page sets how large per-app screens pop out: small, medium, large or as last used.
+- Per-app screens show the app's icon next to its title.
+- Popped-out per-app screens can be resized from both top corners, by dragging sideways or up and down, and can be made smaller than before.
+- Fixed: the DeX popup stayed invisible while a per-app screen was popped out.
+
 ## 1.3.0
 
 - **One Settings:** the agent's settings, the desktop's settings and the app's own are one list under **Settings**, with one search across all of them. The separate "Agent settings" page is gone.

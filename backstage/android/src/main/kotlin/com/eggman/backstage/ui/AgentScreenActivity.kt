@@ -227,7 +227,13 @@ private fun AppRoot(vm: AgentViewModel) {
         }
     }
     // The rail stands beside the scaffold, so its background reaches the top and bottom edges of the window.
-    AgentMenu(drawer, screen, onSelect = { vm.screen.value = it; scope.launch { drawer.close() } }) { Row(Modifier.fillMaxSize()) {
+    AgentMenu(drawer, screen, onSelect = { target ->
+        scope.launch { drawer.close() }
+        when (target) {
+            is MenuTarget.Agent -> vm.screen.value = target.screen
+            is MenuTarget.Page -> activity?.let { openHome(it, target.page) }
+        }
+    }) { Row(Modifier.fillMaxSize()) {
         val rail = !sub && wide
         if (rail) navigation()
         Scaffold(

@@ -185,7 +185,16 @@ internal object BackstageShell {
                         val screens = runCatching { appScreens(session) }.onFailure { Log.w(TAG, "listing per-app screens failed", it) }.getOrNull()
                         main.post { result.success(screens) }
                     }
+                    "appScreenIcon" -> screensWorker.execute {
+                        val icon = (call.arguments as? String)?.let { AppScreens.icon(activity, it) }
+                        main.post { result.success(icon) }
+                    }
                     "appScreensShown" -> { AppScreens.onHome = call.arguments == true; result.success(true) }
+                    "deviceScreens" -> screensWorker.execute {
+                        val sizes = runCatching { sizes(activity) }.getOrDefault(emptyList())
+                        main.post { result.success(sizes) }
+                    }
+                    "appScreenSize" -> result.success(AppScreens.setSize(activity, call.arguments as? String))
                     "appScreenPick" -> result.success(AppScreens.pick(activity))
                     "appScreenPopOut" -> result.success(owner(call).let { AppScreens.popOut(activity, it); true })
                     "appScreenPopIn" -> result.success(owner(call).let { AppScreens.popIn(it); true })
@@ -247,6 +256,10 @@ internal object BackstageShell {
     private fun owner(call: MethodCall): String = requireNotNull(call.argument<String>("owner")) { "owner is missing" }
 
     /** Home's per-app screens, or null where Home does not offer them. */
+    private fun sizes(activity: Activity) = AppScreens.sizes(activity).map {
+        mapOf("id" to it.size.name, "label" to it.size.label, "detail" to it.detail, "width" to it.width, "height" to it.height)
+    }
+
     private fun appScreens(session: Session): Map<String, Any?>? {
         if (BuildConfig.DISTRIBUTION_CHANNEL == "play" || !session.phoneUi || !SettingsStores.get(session.activity).onboardingDone) return null
         val problem = AppScreens.problem()
@@ -256,9 +269,11 @@ internal object BackstageShell {
             "canAdd" to AppScreens.canAdd(problem),
             "opening" to opening.app,
             "failure" to opening.failure,
+            "size" to AppScreens.size(session.activity).name,
+            "sizes" to sizes(session.activity),
             "screens" to AppScreens.list().map {
                 mapOf("owner" to it.id, "title" to it.title, "width" to it.width, "height" to it.height, "poppedOut" to it.poppedOut,
-                    "agentWorking" to it.agentWorking)
+                    "agentWorking" to it.agentWorking, "package" to it.packageName)
             },
         )
     }

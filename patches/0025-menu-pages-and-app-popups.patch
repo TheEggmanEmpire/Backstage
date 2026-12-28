@@ -1,0 +1,933 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 18:45:30 +0900
+Subject: [PATCH] menu-pages-and-app-popups
+
+---
+ .../kotlin/moe/n4tsu/dextop/MirrorService.kt  |  16 +-
+ .../n4tsu/dextop/MirrorServiceBackstage.kt    |  44 +++-
+ .../n4tsu/dextop/BackstageMiniGeometryTest.kt |  30 +++
+ lib/backstage_app_screens.dart                | 238 +++++++++++++++++-
+ lib/backstage_shell.dart                      | 132 +++++++++-
+ lib/home_content.dart                         |   4 +-
+ lib/home_screen.dart                          |  38 ++-
+ lib/resolution_ui.dart                        |   7 +-
+ test/backstage_shell_test.dart                | 130 ++++++++++
+ 9 files changed, 603 insertions(+), 36 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
+index 24e0629b17930650071edc1ec171679161640690..2657078fa66afdc3b9f1715ec1f5cd83626fdc8e 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorService.kt
+@@ -305,6 +305,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+ 
+     private fun backstageProbeMiniObstacles() {
+         if (backstagePresentation != BackstagePresentation.MINI || instance !== this) return
++        // A per-app popup being resized: its reported size lags behind, look again when the finger is up.
++        if (Backstage.appPopupMoving) return
+         if (playDistribution) {
+             if (playObstacleQueryRunning) return
+             playObstacleQueryRunning = true
+@@ -338,7 +340,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             }
+         val screenHeight = runCatching { windowManager?.currentWindowMetrics?.bounds?.height() }.getOrNull()
+             ?: resources.displayMetrics.heightPixels
+-        return BackstageMiniObstacles.from(boxes, screenHeight, Backstage.miniPanelTop)
++        return BackstageMiniObstacles.from(boxes, screenHeight, Backstage.miniPanelTop, Backstage.appPopups())
+     }
+ 
+     /**
+@@ -2128,6 +2130,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
+             main.post { instance?.backstageProbeMiniObstacles() }
+         }
+ 
++        private val appPopupPlaces = BackstageAppPopupPlaces()
++
++        internal fun appPopups(): List<BackstageMiniGeometry.Box> = appPopupPlaces.at(android.os.SystemClock.uptimeMillis())
++        internal val appPopupMoving: Boolean get() = appPopupPlaces.moving
++
++        /** A per-app popup reports its [place], null once it is gone, and whether a finger is [moving] it. Main thread. */
++        fun setAppPopup(popup: Any, place: Rect?, moving: Boolean = false) {
++            val box = place?.let { BackstageMiniGeometry.Box(it.left, it.top, it.right, it.bottom) }
++            appPopupPlaces.report(popup, box, moving, android.os.SystemClock.uptimeMillis())
++            if (!appPopupMoving) instance?.backstageOnWindowsChanged()
++        }
++
+         /** Agent progress line shown as the MINI caption; null/blank hides it. */
+         fun setMiniStatus(text: String?) {
+             miniStatus = text?.replace('\n', ' ')?.trim()?.take(160)?.ifEmpty { null }
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorServiceBackstage.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorServiceBackstage.kt
+index ddf74bb79a875c122594ac960c78d86c5deeedd7..a1acea0cea3429854298d586d41c29c16d4a743e 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorServiceBackstage.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MirrorServiceBackstage.kt
+@@ -501,18 +501,58 @@ internal object BackstageMiniObstacles {
+      * [panelTop]: top edge (screen pixels) of Backstage's own chat panel at the bottom of the phone screen, opened from
+      * the tile's chat button; the tile keeps clear of it like of the keyboard (it is an ordinary app window, so it
+      * cannot be told apart from other apps' windows here: the app reports it through Backstage.setMiniPanelTop).
++     *
++     * [ownPopups]: Backstage's popped-out per-app screens. Android reports every app overlay as a system window, so
++     * without them a tall one would count as system UI and hide the desktop's tile.
+      */
+-    fun from(windows: List<Window>, screenHeight: Int, panelTop: Int? = null): State {
++    fun from(windows: List<Window>, screenHeight: Int, panelTop: Int? = null, ownPopups: List<BackstageMiniGeometry.Box> = emptyList()): State {
+         val visible = windows.filter { it.right > it.left && it.bottom > it.top }
+         val imeTop = (visible.filter { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }.map { it.top } + listOfNotNull(panelTop))
+             .minOrNull()
+         // The status and navigation bars are thin system windows; the expanded shade, quick settings, the power menu
+         // and system dialogs are tall ones.
+         val systemUi = visible.any {
+-            it.type == AccessibilityWindowInfo.TYPE_SYSTEM && (it.bottom - it.top) * 3 >= screenHeight.coerceAtLeast(1)
++            it.type == AccessibilityWindowInfo.TYPE_SYSTEM && (it.bottom - it.top) * 3 >= screenHeight.coerceAtLeast(1) &&
++                ownPopups.none { popup -> isPopup(it, popup) }
+         }
+         return State(imeTop, systemUi)
+     }
++
++    private fun isPopup(window: Window, popup: BackstageMiniGeometry.Box): Boolean =
++        listOf(window.left - popup.left, window.top - popup.top, window.right - popup.right, window.bottom - popup.bottom)
++            .all { kotlin.math.abs(it) <= POPUP_TOLERANCE_PX }
++
++    private const val POPUP_TOLERANCE_PX = 8
++}
++
++/**
++ * Where the popped-out per-app screens are. Android reports a window's place a moment late, so the places of the last
++ * [LAG_MS] count as well.
++ */
++internal class BackstageAppPopupPlaces {
++    private val places = HashMap<Any, ArrayDeque<Pair<Long, BackstageMiniGeometry.Box>>>()
++    private val held = HashSet<Any>()
++
++    /** A finger moves or resizes one of them. */
++    val moving: Boolean @Synchronized get() = held.isNotEmpty()
++
++    @Synchronized
++    fun report(popup: Any, place: BackstageMiniGeometry.Box?, moving: Boolean, now: Long) {
++        if (moving && place != null) held += popup else held -= popup
++        if (place == null) { places -= popup; return }
++        val known = places.getOrPut(popup) { ArrayDeque() }
++        // The time is when the popup left the place before.
++        known.lastOrNull()?.let { if (it.second != place) known[known.lastIndex] = now to it.second }
++        if (known.lastOrNull()?.second != place) known.addLast(now to place)
++        while (known.size > 1 && now - known.first().first > LAG_MS) known.removeFirst()
++    }
++
++    @Synchronized
++    fun at(now: Long): List<BackstageMiniGeometry.Box> = places.values.flatMap { known ->
++        known.filterIndexed { index, (left, _) -> index == known.lastIndex || now - left <= LAG_MS }.map { it.second }
++    }
++
++    private companion object { const val LAG_MS = 1_500L }
+ }
+ 
+ /** Pure decisions of the presentation state machine (no Android types; unit-tested in BackstagePresentationPolicyTest). */
+diff --git a/android/app/src/test/kotlin/moe/n4tsu/dextop/BackstageMiniGeometryTest.kt b/android/app/src/test/kotlin/moe/n4tsu/dextop/BackstageMiniGeometryTest.kt
+index 92073c1c6c8292cea3568edaeb4cf5f4601651fb..e234beec3caf778524ac7e67401d91adacadbbc1 100644
+--- a/android/app/src/test/kotlin/moe/n4tsu/dextop/BackstageMiniGeometryTest.kt
++++ b/android/app/src/test/kotlin/moe/n4tsu/dextop/BackstageMiniGeometryTest.kt
+@@ -361,4 +361,34 @@ class BackstageMiniGeometryTest {
+         val shade = bars + BackstageMiniObstacles.Window(system, 0, 0, 1080, 2400)
+         assertEquals(BackstageMiniObstacles.State(null, true), BackstageMiniObstacles.from(shade, 2400))
+     }
++
++    @Test
++    fun aPoppedOutAppDoesNotHideTheDesktopPopup() {
++        val system = android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM
++        val popup = BackstageMiniGeometry.Box(500, 900, 1050, 2150)
++        val shown = BackstageMiniObstacles.Window(system, 500, 900, 1050, 2150)
++        assertEquals(true, BackstageMiniObstacles.from(listOf(shown), 2400).systemUi)
++        assertEquals(false, BackstageMiniObstacles.from(listOf(shown), 2400, ownPopups = listOf(popup)).systemUi)
++        val dialog = BackstageMiniObstacles.Window(system, 520, 1000, 1000, 2000)
++        assertEquals(true, BackstageMiniObstacles.from(listOf(shown, dialog), 2400, ownPopups = listOf(popup)).systemUi)
++        val shade = BackstageMiniObstacles.Window(system, 0, 0, 1080, 2400)
++        assertEquals(true, BackstageMiniObstacles.from(listOf(shown, shade), 2400, ownPopups = listOf(popup)).systemUi)
++    }
++
++    @Test
++    fun poppedOutAppsKeepTheirLastPlacesForAMoment() {
++        val places = BackstageAppPopupPlaces()
++        val first = BackstageMiniGeometry.Box(0, 0, 100, 300)
++        val second = BackstageMiniGeometry.Box(50, 0, 150, 300)
++        places.report("a", first, moving = true, now = 1_000)
++        places.report("b", first, moving = true, now = 1_000)
++        places.report("a", second, moving = false, now = 9_000)
++        assertEquals(true, places.moving)
++        assertEquals(listOf(first, second, first), places.at(9_100))
++        places.report("b", null, moving = false, now = 9_200)
++        assertEquals(false, places.moving)
++        assertEquals(listOf(second), places.at(20_000))
++        places.report("a", null, moving = false, now = 20_000)
++        assertEquals(emptyList<BackstageMiniGeometry.Box>(), places.at(20_000))
++    }
+ }
+diff --git a/lib/backstage_app_screens.dart b/lib/backstage_app_screens.dart
+index 601edd62ea819be8696e25d4bd2f2d82d3650d6e..2aa6cd453cc4feb10c16ec89fd808d10e8dcf59e 100644
+--- a/lib/backstage_app_screens.dart
++++ b/lib/backstage_app_screens.dart
+@@ -12,6 +12,7 @@ class BackstageAppScreen {
+     required this.height,
+     required this.poppedOut,
+     required this.agentWorking,
++    this.package,
+   });
+ 
+   factory BackstageAppScreen.parse(Map<Object?, Object?> map) =>
+@@ -22,6 +23,7 @@ class BackstageAppScreen {
+         height: (map['height'] as num?)?.toInt() ?? 0,
+         poppedOut: map['poppedOut'] == true,
+         agentWorking: map['agentWorking'] == true,
++        package: map['package'] as String?,
+       );
+ 
+   final String owner;
+@@ -31,9 +33,125 @@ class BackstageAppScreen {
+   final bool poppedOut;
+   final bool agentWorking;
+ 
++  /// The app in front there, for its icon.
++  final String? package;
++
+   double get aspect => width > 0 && height > 0 ? width / height : 9 / 20;
+ }
+ 
++/// A size new per-app screens can have.
++class BackstageScreenSize {
++  const BackstageScreenSize({
++    required this.id,
++    required this.label,
++    required this.detail,
++    required this.width,
++    required this.height,
++  });
++
++  factory BackstageScreenSize.parse(Map<Object?, Object?> map) =>
++      BackstageScreenSize(
++        id: map['id'] as String? ?? '',
++        label: map['label'] as String? ?? '',
++        detail: map['detail'] as String? ?? '',
++        width: (map['width'] as num?)?.toInt() ?? 0,
++        height: (map['height'] as num?)?.toInt() ?? 0,
++      );
++
++  final String id;
++  final String label;
++  final String detail;
++  final int width;
++  final int height;
++
++  /// One of a foldable's own screens; [width] and [height] are its pixels.
++  bool get builtIn => id.endsWith('_SCREEN');
++}
++
++class BackstageSizeEntry {
++  const BackstageSizeEntry(this.label, this.detail, this.selected, this.onTap);
++
++  final String label;
++  final String detail;
++  final bool selected;
++  final VoidCallback onTap;
++}
++
++/// A tile that shows the chosen size and opens a menu with the others.
++class BackstageSizeMenu extends StatelessWidget {
++  const BackstageSizeMenu({
++    super.key,
++    required this.title,
++    required this.selected,
++    required this.entries,
++    required this.moreLabel,
++    required this.onMore,
++    this.note,
++    this.enabled = true,
++  });
++
++  final String title;
++  final String selected;
++  final String? note;
++  final bool enabled;
++  final List<BackstageSizeEntry> entries;
++  final String moreLabel;
++  final VoidCallback onMore;
++
++  @override
++  Widget build(BuildContext context) {
++    final colors = Theme.of(context).colorScheme;
++    return Padding(
++      padding: const EdgeInsets.only(bottom: 12),
++      child: PopupMenuButton<VoidCallback>(
++        tooltip: title,
++        position: PopupMenuPosition.under,
++        onSelected: (choose) => choose(),
++        itemBuilder: (context) => [
++          for (final entry in entries)
++            PopupMenuItem(
++              value: entry.onTap,
++              enabled: enabled,
++              child: ListTile(
++                contentPadding: EdgeInsets.zero,
++                enabled: enabled,
++                leading: Icon(
++                  entry.selected
++                      ? M3EIcons.check_circle_rounded
++                      : M3EIcons.monitor_rounded,
++                  color: entry.selected ? colors.primary : null,
++                ),
++                title: Text(entry.label),
++                subtitle: Text(entry.detail),
++              ),
++            ),
++          const PopupMenuDivider(),
++          PopupMenuItem(
++            value: onMore,
++            child: ListTile(
++              contentPadding: EdgeInsets.zero,
++              leading: const Icon(M3EIcons.tune_rounded),
++              title: Text(moreLabel),
++            ),
++          ),
++        ],
++        child: IgnorePointer(
++          child: DextopGroup(
++            children: [
++              M3EListItem(
++                leading: const Icon(M3EIcons.monitor_rounded),
++                headline: title,
++                supportingText: note == null ? selected : '$selected. $note',
++                trailing: const Icon(M3EIcons.expand_more_rounded),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++}
++
+ enum BackstageHomeTab { desktop, appScreens }
+ 
+ /// The tab Home shows: the user's choice, otherwise the desktop unless only per-app screens are in use.
+@@ -48,7 +166,15 @@ BackstageHomeTab backstageHomeTab(
+         : BackstageHomeTab.desktop);
+ 
+ class BackstageHomeScreens extends StatefulWidget {
+-  const BackstageHomeScreens({super.key});
++  const BackstageHomeScreens({
++    super.key,
++    required this.desktopSize,
++    required this.onSizeSettings,
++  });
++
++  /// The resolution menu of the desktop, given a foldable's own screens.
++  final Widget Function(List<BackstageScreenSize> own) desktopSize;
++  final VoidCallback onSizeSettings;
+ 
+   @override
+   State<BackstageHomeScreens> createState() => _BackstageHomeScreensState();
+@@ -67,6 +193,8 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+ 
+   /// Null where Home offers no per-app screens: then only the desktop player shows.
+   List<BackstageAppScreen>? screens;
++  List<BackstageScreenSize> sizes = const [];
++  String? size;
+   bool canAdd = false;
+   String? problem;
+   String? opening;
+@@ -116,6 +244,10 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+   BackstageHomeTab get currentTab {
+     final count = screens?.length ?? 0;
+     if (screens == null) return BackstageHomeTab.desktop;
++    // Nothing to choose between: Home shows no tabs then.
++    if (!desktopRunning && count == 0 && opening == null) {
++      return BackstageHomeTab.desktop;
++    }
+     // Without a desktop to play here (it runs on a monitor) there are no tabs to choose from.
+     if (!desktopAvailable) {
+       return count > 0 ? BackstageHomeTab.appScreens : BackstageHomeTab.desktop;
+@@ -139,6 +271,10 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+     final state = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
+       'appScreens',
+     );
++    // Without per-app screens the desktop still offers a foldable's screens.
++    final offered = state == null
++        ? await BackstageShellBridge.invoke<List<Object?>>('deviceScreens')
++        : state['sizes'] as List<Object?>?;
+     refreshing = false;
+     if (!mounted) return;
+     setState(() {
+@@ -146,6 +282,11 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+           ?.whereType<Map<Object?, Object?>>()
+           .map(BackstageAppScreen.parse)
+           .toList();
++      sizes = [
++        for (final map in offered ?? const [])
++          if (map is Map<Object?, Object?>) BackstageScreenSize.parse(map),
++      ];
++      size = state?['size'] as String?;
+       canAdd = state?['canAdd'] == true;
+       problem = state?['problem'] as String?;
+       opening = state?['opening'] as String?;
+@@ -221,8 +362,14 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+             padding: EdgeInsets.only(bottom: 16),
+             child: Text('DeX is not running. Start it below.'),
+           ),
+-        if (showScreens) appScreensCard(open),
+-        if (open != null && !tabs && !showScreens)
++        if (!showScreens)
++          widget.desktopSize([
++            for (final size in sizes)
++              if (size.builtIn) size,
++          ]),
++        if (showScreens) ...[sizeMenu(), appScreensCard(open)],
++        if (open != null && !tabs && !showScreens) ...[
++          sizeMenu(),
+           Padding(
+             padding: const EdgeInsets.only(bottom: 16),
+             child: M3EButton.outlined(
+@@ -232,11 +379,37 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+               label: const Text('Open an app on its own screen'),
+             ),
+           ),
++        ],
+         if (!showScreens && (opening != null || failure != null)) statusLine(),
+       ],
+     );
+   }
+ 
++  /// The size of the next per-app screen; open ones keep theirs.
++  Widget sizeMenu() {
++    final current = sizes.where((item) => item.id == size).firstOrNull;
++    if (current == null) return const SizedBox.shrink();
++    return BackstageSizeMenu(
++      key: const ValueKey('backstage-app-screen-size'),
++      title: 'Size of new per-app screens',
++      selected: '${current.label} · ${current.detail}',
++      entries: [
++        for (final item in sizes)
++          BackstageSizeEntry(
++            item.label,
++            item.detail,
++            item.id == size,
++            () async {
++              await BackstageShellBridge.invoke<bool>('appScreenSize', item.id);
++              await refresh();
++            },
++          ),
++      ],
++      moreLabel: 'Custom and pop-out size',
++      onMore: widget.onSizeSettings,
++    );
++  }
++
+   Widget statusLine() {
+     final colors = Theme.of(context).colorScheme;
+     final failed = opening == null && failure != null;
+@@ -308,8 +481,14 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+     );
+   }
+ 
+-  Widget appScreen(BackstageAppScreen screen, double height) {
+-    final width = max(height * screen.aspect, 152.0);
++  Widget appScreen(BackstageAppScreen screen, double maxHeight) {
++    // A landscape screen is as wide as the card at most and only as high as its picture.
++    final widest = max(
++      152.0,
++      min(MediaQuery.sizeOf(context).width - 68, 560.0),
++    );
++    final width = max(152.0, min(maxHeight * screen.aspect, widest));
++    final height = min(maxHeight, max(width / screen.aspect, 120.0));
+     return SizedBox(
+       width: width,
+       child: Column(
+@@ -349,7 +528,22 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+             ),
+           ),
+           const SizedBox(height: 6),
+-          Text(screen.title, maxLines: 1, overflow: TextOverflow.ellipsis),
++          Row(
++            mainAxisAlignment: MainAxisAlignment.center,
++            children: [
++              if (screen.package case final package?) ...[
++                BackstageAppIcon(key: ValueKey(package), package: package),
++                const SizedBox(width: 6),
++              ],
++              Flexible(
++                child: Text(
++                  screen.title,
++                  maxLines: 1,
++                  overflow: TextOverflow.ellipsis,
++                ),
++              ),
++            ],
++          ),
+           Row(
+             mainAxisAlignment: MainAxisAlignment.center,
+             children: [
+@@ -380,3 +574,35 @@ class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+     );
+   }
+ }
++
++/// An app's icon, asked for once per app; empty while it loads or when the app has none.
++class BackstageAppIcon extends StatefulWidget {
++  const BackstageAppIcon({super.key, required this.package});
++
++  final String package;
++
++  static final Map<String, Future<Uint8List?>> _icons = {};
++
++  @override
++  State<BackstageAppIcon> createState() => _BackstageAppIconState();
++}
++
++class _BackstageAppIconState extends State<BackstageAppIcon> {
++  late final Future<Uint8List?> icon = BackstageAppIcon._icons.putIfAbsent(
++    widget.package,
++    () =>
++        BackstageShellBridge.invoke<Uint8List>('appScreenIcon', widget.package),
++  );
++
++  @override
++  Widget build(BuildContext context) => SizedBox.square(
++    dimension: 20,
++    child: FutureBuilder<Uint8List?>(
++      future: icon,
++      builder: (context, loaded) => switch (loaded.data) {
++        final bytes? => Image.memory(bytes, gaplessPlayback: true),
++        null => const SizedBox.shrink(),
++      },
++    ),
++  );
++}
+diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index 5366c4cb70dc865eac995751884c34459fcbfa44..ec6be3c6b2ee85a00d8ff34d34abb7f883be4303 100644
+--- a/lib/backstage_shell.dart
++++ b/lib/backstage_shell.dart
+@@ -136,25 +136,64 @@ extension _BackstageShell on _HomeScreenState {
+ 
+   Widget? backstageMenu() {
+     if (!backstageAiTab) return null;
+-    const pages = [
+-      ('chat', M3EIcons.chat_bubble_outline_rounded, 'Chat'),
+-      ('history', M3EIcons.history_rounded, 'Task history'),
+-      ('schedules', M3EIcons.schedule_rounded, 'Automate'),
++    // An agent page by its name, or the index of one of the four main pages.
++    final entries = <(String?, int, Widget, Widget, String)>[
++      (
++        null,
++        0,
++        const Icon(M3EIcons.home_outlined),
++        const Icon(M3EIcons.home_rounded),
++        currentLocalizations().home,
++      ),
++      for (final (screen, icon, label) in const [
++        ('chat', M3EIcons.auto_awesome_outlined, 'Agent'),
++        ('history', M3EIcons.history_rounded, 'Task history'),
++        ('schedules', M3EIcons.schedule_rounded, 'Automate'),
++      ])
++        (screen, 1, Icon(icon), Icon(icon), label),
++      (
++        null,
++        2,
++        const PenguinIcon(),
++        const PenguinIcon(filled: true),
++        currentLocalizations().nativePlasmaCategoryLinux,
++      ),
++      (
++        null,
++        3,
++        const Icon(M3EIcons.tune_outlined),
++        const Icon(M3EIcons.tune_rounded),
++        currentLocalizations().settings,
++      ),
+     ];
+     return NavigationDrawer(
+-      selectedIndex: null,
++      selectedIndex: entries.indexWhere(
++        (entry) => entry.$1 == null && entry.$2 == backstageNavIndex(page),
++      ),
+       onDestinationSelected: (index) {
+         backstageScaffold.currentState?.closeDrawer();
++        final (screen, target, _, _, _) = entries[index];
++        if (screen == null) {
++          backstageNavSelect(target);
++          return;
++        }
+         BackstageShellBridge.homeVisible.value = false;
+-        BackstageShellBridge.openAgent(screen: pages[index].$1);
++        BackstageShellBridge.openAgent(screen: screen);
+       },
+       children: [
+         Padding(
+           padding: const EdgeInsets.fromLTRB(28, 24, 16, 12),
+-          child: Text('Agent', style: Theme.of(context).textTheme.titleLarge),
++          child: Text(
++            backstageAppName,
++            style: Theme.of(context).textTheme.titleLarge,
++          ),
+         ),
+-        for (final (_, icon, label) in pages)
+-          NavigationDrawerDestination(icon: Icon(icon), label: Text(label)),
++        for (final (_, _, icon, selected, label) in entries)
++          NavigationDrawerDestination(
++            icon: icon,
++            selectedIcon: selected,
++            label: Text(label),
++          ),
+       ],
+     );
+   }
+@@ -177,9 +216,82 @@ extension _BackstageShell on _HomeScreenState {
+       ),
+   ];
+ 
++  /// The resolution DeX starts with: the saved ones and a foldable's own screens.
++  Widget backstageDesktopSize(List<BackstageScreenSize> own) {
++    // The desktop is laid out in landscape at the density of the device profile.
++    final density = profiles.isEmpty ? profile.density : profiles.first.density;
++    final screens = [
++      for (final screen in own)
++        (
++          'backstage:${screen.id}',
++          screen.label,
++          max(screen.width, screen.height),
++          min(screen.width, screen.height),
++        ),
++    ];
++    final ids = {for (final screen in screens) screen.$1};
++    final selected = screens.where((s) => s.$1 == profile.id).firstOrNull;
++    return BackstageSizeMenu(
++      key: const ValueKey('backstage-desktop-size'),
++      title: 'DeX resolution',
++      selected: selected == null
++          ? '${profile.name} · ${profile.detail}'
++          : '${selected.$2} · ${profile.name}',
++      note: active ? 'Stop DeX to change it' : null,
++      enabled: !active,
++      entries: [
++        for (final item in profiles)
++          if (!ids.contains(item.id))
++            BackstageSizeEntry(
++              item.name,
++              item.detail,
++              item.id == profile.id,
++              () => backstageSelectProfile(item),
++            ),
++        for (final (id, label, width, height) in screens)
++          BackstageSizeEntry(
++            label,
++            '$width × $height',
++            id == profile.id,
++            () => backstageSelectProfile(
++              DisplayProfile(
++                '$width × $height',
++                '$density dpi',
++                width,
++                height,
++                density,
++                M3EIcons.smartphone_rounded,
++                id: id,
++              ),
++            ),
++          ),
++      ],
++      moreLabel: 'Magnification and custom resolutions',
++      onMore: showResolutionSheet,
++    );
++  }
++
++  Future<void> backstageSelectProfile(DisplayProfile chosen) async {
++    if (active) return;
++    mutate(() {
++      final at = profiles.indexWhere((item) => item.id == chosen.id);
++      if (at < 0) {
++        profiles.add(chosen);
++      } else {
++        profiles[at] = chosen;
++      }
++      profile = chosen;
++    });
++    await _saveProfiles();
++  }
++
+   /// The live desktop and the per-app screens at the top of Home (phone UI only).
+   List<Widget> backstageHomePlayer() => [
+-    if (!widget.desktopWindow) const BackstageHomeScreens(),
++    if (!widget.desktopWindow)
++      BackstageHomeScreens(
++        desktopSize: backstageDesktopSize,
++        onSizeSettings: () => backstageOpenSettings('DESKTOP'),
++      ),
+   ];
+ }
+ 
+diff --git a/lib/home_content.dart b/lib/home_content.dart
+index 7c99d8006a721d6d34cb58b6d661e5baa7d2421e..cb5e4d308786a98a9a4eae0ce4932c0d83d614b5 100644
+--- a/lib/home_content.dart
++++ b/lib/home_content.dart
+@@ -78,8 +78,8 @@ extension _HomeContent on _HomeScreenState {
+     ];
+     final display = <Widget>[
+       DextopSection(currentLocalizations().display),
+-      profileGrid(),
+-      const SizedBox(height: 12),
++      // The phone UI has the resolution at the top, with the desktop itself.
++      if (!backstageAiTab) ...[profileGrid(), const SizedBox(height: 12)],
+       orientationControl(),
+       if (error != null) ...[const SizedBox(height: 16), errorPanel()],
+     ];
+diff --git a/lib/home_screen.dart b/lib/home_screen.dart
+index 9a73187bb1821ec40a89a2817fccbae2e6c9b157..0cf986bd1cd266d7550178852d85a9230a90e0cd 100644
+--- a/lib/home_screen.dart
++++ b/lib/home_screen.dart
+@@ -389,6 +389,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   StreamSubscription<void>? shortcutActionSubscription;
+   StreamSubscription<String>? backstagePageSubscription;
+   final backstageScaffold = GlobalKey<ScaffoldState>();
++  Future<void> backstageProfileSave = Future.value();
++  int backstageProfileEdits = 0;
+   late final BackstageSettingsModel backstageSettings = BackstageSettingsModel(
+     () {
+       if (mounted) mutate(() {});
+@@ -875,7 +877,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     DisplayProfile deviceProfile,
+     int defaultDeviceDensity,
+   ) async {
++    await backstageProfileSave;
++    final edits = backstageProfileEdits;
+     final prefs = await SharedPreferences.getInstance();
++    // The native resolution screen writes the same list.
++    await prefs.reload();
+     final deviceDpi = defaultDeviceDensity;
+     final device = DisplayProfile(
+       deviceProfile.name,
+@@ -903,6 +909,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     }
+     final selectedId = prefs.getString('selected_resolution_id') ?? 'device';
+     if (!mounted) return;
++    // A choice made in the meantime is newer than what was read.
++    if (edits != backstageProfileEdits) {
++      return _loadProfiles(deviceProfile, defaultDeviceDensity);
++    }
+     setState(() {
+       profiles = [device, ...custom];
+       profile =
+@@ -910,19 +920,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     });
+   }
+ 
+-  Future<void> _saveProfiles() async {
+-    final prefs = await SharedPreferences.getInstance();
+-    await prefs.remove('device_resolution_dpi');
+-    await prefs.setString(
+-      'custom_resolution_profiles',
+-      jsonEncode(
+-        profiles
+-            .where((item) => !item.isDevice)
+-            .map((item) => item.toJson())
+-            .toList(),
+-      ),
++  /// Writes one after the other; loading waits for them.
++  Future<void> _saveProfiles() {
++    backstageProfileEdits++;
++    // Folding the phone rebuilds both while this is being written.
++    final custom = jsonEncode(
++      profiles
++          .where((item) => !item.isDevice)
++          .map((item) => item.toJson())
++          .toList(),
+     );
+-    await prefs.setString('selected_resolution_id', profile.id);
++    final selected = profile.id;
++    return backstageProfileSave = backstageProfileSave.then((_) async {
++      final prefs = await SharedPreferences.getInstance();
++      await prefs.remove('device_resolution_dpi');
++      await prefs.setString('custom_resolution_profiles', custom);
++      await prefs.setString('selected_resolution_id', selected);
++    });
+   }
+ 
+   @override
+diff --git a/lib/resolution_ui.dart b/lib/resolution_ui.dart
+index f1c567bd28dfdf6273fc5d7bf2a93ad50a8a0521..3e3541a58e04ba8aeb808c3673f9db2c58e10ca7 100644
+--- a/lib/resolution_ui.dart
++++ b/lib/resolution_ui.dart
+@@ -299,9 +299,10 @@ extension _ResolutionUi on _HomeScreenState {
+                     isDevice
+                         ? M3EIcons.smartphone_rounded
+                         : M3EIcons.monitor_rounded,
+-                    id:
+-                        existing?.id ??
+-                        DateTime.now().microsecondsSinceEpoch.toString(),
++                    // An edited built-in screen becomes a resolution of the user's own.
++                    id: existing == null || existing.id.startsWith('backstage:')
++                        ? DateTime.now().microsecondsSinceEpoch.toString()
++                        : existing.id,
+                     isDevice: isDevice,
+                   );
+                   mutate(() {
+diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index 001b0521448c3adf6235946c43768762a2b6c8a3..e3083cff82bef5a4bd89b54afc2b2a126cbacf94 100644
+--- a/test/backstage_shell_test.dart
++++ b/test/backstage_shell_test.dart
+@@ -1,3 +1,5 @@
++import 'dart:convert';
++
+ import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:free_dextop/main.dart';
+@@ -20,6 +22,7 @@ void main() {
+   var automaticSucceeds = true;
+   var previewOwned = false;
+   Map<String, Object?>? appScreens;
++  var deviceScreens = <Object?>[];
+ 
+   setUp(() {
+     shellCalls = [];
+@@ -27,6 +30,7 @@ void main() {
+     automaticSucceeds = true;
+     previewOwned = false;
+     appScreens = null;
++    deviceScreens = [];
+     shellState = {
+       'playerAllowed': true,
+       'onboardingDone': true,
+@@ -126,6 +130,13 @@ void main() {
+           return shellState['onboardingDone'];
+         case 'appScreens':
+           return appScreens;
++        case 'deviceScreens':
++          return deviceScreens;
++        case 'appScreenIcon':
++          // A transparent pixel.
++          return base64Decode(
++            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
++          );
+         case 'homeShown':
+           return null;
+         case 'playerAttach':
+@@ -605,6 +616,125 @@ void main() {
+     await tester.pump(const Duration(seconds: 20));
+   });
+ 
++  testWidgets('a per-app screen shows its icon beside the title', (
++    tester,
++  ) async {
++    appScreens = openScreens([
++      {...screen('user-1', 'Airbnb'), 'package': 'com.airbnb.android'},
++      screen('user-2', 'Maps'),
++    ]);
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(find.text('Airbnb'), findsOneWidget);
++    expect(
++      find.descendant(
++        of: find.byType(BackstageAppIcon),
++        matching: find.byType(Image),
++      ),
++      findsOneWidget,
++    );
++    // Asked for once, not with every refresh of the list.
++    await tester.pump(const Duration(seconds: 3));
++    await settle(tester);
++    expect(shellCalls.where((c) => c.method == 'appScreenIcon').length, 1);
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('Home sets the size of new per-app screens and of DeX', (
++    tester,
++  ) async {
++    const sizes = [
++      {'id': 'PHONE', 'label': 'Like this phone', 'detail': 'In use'},
++      {
++        'id': 'INNER_SCREEN',
++        'label': 'Inner screen',
++        'detail': '1968 × 2184',
++        'width': 1968,
++        'height': 2184,
++      },
++    ];
++    appScreens = {
++      ...openScreens([screen('user-1', 'Airbnb')]),
++      'size': 'PHONE',
++      'sizes': sizes,
++    };
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    await tester.tap(find.byKey(const ValueKey('backstage-app-screen-size')));
++    await settle(tester);
++    await tester.tap(find.text('Inner screen'));
++    await settle(tester);
++    expect(
++      shellCalls.singleWhere((c) => c.method == 'appScreenSize').arguments,
++      'INNER_SCREEN',
++    );
++    await tester.pumpWidget(const SizedBox());
++
++    appScreens = {...openScreens([]), 'size': 'PHONE', 'sizes': sizes};
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    await tester.tap(find.byKey(const ValueKey('backstage-desktop-size')));
++    await settle(tester);
++    await tester.tap(find.text('Inner screen'));
++    await settle(tester);
++    final prefs = await SharedPreferences.getInstance();
++    expect(prefs.getString('selected_resolution_id'), 'backstage:INNER_SCREEN');
++    expect(
++      prefs.getString('custom_resolution_profiles'),
++      contains('"width":2184,"height":1968'),
++    );
++    expect(find.textContaining('Inner screen · 2184 × 1968'), findsOneWidget);
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('without per-app screens DeX still offers the inner screen', (
++    tester,
++  ) async {
++    deviceScreens = [
++      {
++        'id': 'INNER_SCREEN',
++        'label': 'Inner screen',
++        'detail': '1968 × 2184',
++        'width': 1968,
++        'height': 2184,
++      },
++    ];
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    expect(
++      find.byKey(const ValueKey('backstage-app-screen-size')),
++      findsNothing,
++    );
++    await tester.tap(find.byKey(const ValueKey('backstage-desktop-size')));
++    await settle(tester);
++    expect(find.text('Inner screen'), findsOneWidget);
++    await tester.pumpWidget(const SizedBox());
++  });
++
++  testWidgets('the menu also holds the main pages', (tester) async {
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++    Finder entry(String label) => find.descendant(
++      of: find.byType(NavigationDrawer),
++      matching: find.text(label),
++    );
++    await tester.tap(find.byTooltip('Menu'));
++    await settle(tester);
++    for (final label in ['Home', 'Agent', 'Linux', 'Settings']) {
++      expect(entry(label), findsOneWidget, reason: label);
++    }
++    await tester.tap(entry('Settings'));
++    await settle(tester);
++    expect(find.byType(NavigationDrawer), findsNothing);
++    expect(
++      tester
++          .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
++          .selectedIndex,
++      3,
++    );
++    await tester.pumpWidget(const SizedBox());
++  });
++
+   testWidgets('one search finds agent settings and desktop categories', (
+     tester,
+   ) async {

@@ -54,7 +54,7 @@ import kotlinx.coroutines.withContext
 
 /** One screen as the pane lists it. */
 internal data class HiddenScreenCard(val owner: String, val app: String?, val width: Int, val height: Int, val screen: HiddenScreen? = null,
-    val agentWorking: Boolean = false) {
+    val agentWorking: Boolean = false, val packageName: String? = null) {
     val title: String get() = (if (HiddenScreenHost.isUsers(owner) && !agentWorking) "" else "Agent · ") + (app ?: "no app open")
 }
 
@@ -125,13 +125,18 @@ internal fun HiddenScreensPane(
         if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             cards.forEach { card ->
                 key(card.screen ?: card.owner) {
-                    val width = (height * (card.width.toFloat() / card.height.coerceAtLeast(1))).coerceAtLeast(148.dp)
+                    // A landscape screen is as wide as the pane at most; its picture stays whole inside.
+                    val widest = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 48).coerceIn(148, 560).dp
+                    val width = (height * (card.width.toFloat() / card.height.coerceAtLeast(1))).coerceIn(148.dp, widest)
                     Column(Modifier.width(width)) {
                         if (pictures) Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
                             if (card.owner in popped) TextButton(onClick = { HiddenScreenPopups.hide(card.owner) }) { Text("Popped out. Show here") }
                             else AndroidView(factory = { HiddenScreenView(it, card.owner, card.screen) }, modifier = Modifier.fillMaxSize())
                         }
-                        Text(card.title, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            card.packageName?.let { AppIcon(it, 20.dp) }
+                            Text(card.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Row {
                             val small = Modifier.size(36.dp)
                             IconButton(onClick = { HiddenScreenPopups.show(context, card.owner, card.screen) }, small) { Icon(Icons.Default.PictureInPictureAlt, "Pop out") }

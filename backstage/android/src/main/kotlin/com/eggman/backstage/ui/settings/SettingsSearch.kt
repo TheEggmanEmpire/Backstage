@@ -19,7 +19,7 @@ internal enum class SettingsGroup(val title: String, val subtitle: String, val a
     CONNECTIONS("Connections (MCP)", "Connect external clients to Backstage and give the agent remote tools."),
     AUTOMATION("Automation", "Connect Tasker, MacroDroid and Android broadcasts."),
     OMP("OMP", "Set up the harness, subagents and Termux shell access."),
-    DESKTOP("Desktop popup", "Choose how the desktop appears, starts and behaves while locked.", SettingsArea.DESKTOP),
+    DESKTOP("Popups & per-app screens", "Choose how the desktop and per-app screens appear and how large they are.", SettingsArea.DESKTOP),
     UPDATES("Updates", "Check for and install Backstage app updates.", SettingsArea.APP),
     ABOUT("Backup & setup", "Export or restore settings and revisit setup.", SettingsArea.APP);
 
@@ -102,6 +102,10 @@ internal object SettingsSearch {
         desktop("Pop out when leaving the app", "Bring the running desktop back as a popup when you leave Backstage.", "dex window floating background exit")
         desktop("Start desktop when Backstage opens", "Start the desktop in the Home player when it is not running.", "dex launch startup automatic boot")
         desktop("Mini window shape", "Rounded or Circle desktop popup.", "dex window circle rounded crop appearance")
+        if (!PLAY_DISTRIBUTION) {
+            desktop("Per-app screen size", "Like this phone, a foldable's inner or outer screen, small or large phone, tablet, or custom: Width in dp (240–1920), Height in dp (240–1920).", "hidden display resolution dimensions fold unfolded cover landscape portrait width height")
+            desktop("Pop-out size", "How large a per-app screen pops out: last used, small, medium or large.", "popup window floating resize per-app pip")
+        }
         desktop("Keep the desktop running while locked", "Keep tasks and desktop apps awake while the phone is locked.", "dex lockscreen awake background automation")
         desktop("Locked mode", "Desktop lock diagnostics, Restart the desktop now or Allow waking the desktop.", "lockscreen wake permission repair display")
         desktop("Desktop focus", "Own or Shared keyboard focus, applied the next time the desktop starts.", "keyboard typing dex input quiet")

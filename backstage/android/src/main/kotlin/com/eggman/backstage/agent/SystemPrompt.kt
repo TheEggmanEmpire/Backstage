@@ -84,7 +84,7 @@ object SystemPrompt {
 
     fun hiddenScreenRules(phoneAllowed: Boolean): String = """
         ## Per-app screen
-        The per-app screen (users may also say hidden screen) is a phone-sized screen of its own. Work on it in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. The user can watch and touch it.
+        The per-app screen (users may also say hidden screen) is a screen of its own, phone-sized unless the user chose another size. Work on it in its own pixel coordinates. It shows one fullscreen app at a time and has no Home, Recents or notifications view. The user can watch and touch it.
         - Open and change apps with launch_app, web pages and links with open_url. Each call wakes the screen, starts the app, waits for it and repairs the screen itself if needed. When it says the app opened, start working with the screen it returned.
         - If launch_app fails, try it once more at most. Then stop and tell the user the reason it gave. Never start, wake or inspect apps on the per-app screen with adb_command (am, monkey, input, dumpsys, wm), and never move to the desktop or the phone on your own.
         - A dark picture alone is no failure: protected apps show black in screenshots. If the screen listing has elements, work with them.

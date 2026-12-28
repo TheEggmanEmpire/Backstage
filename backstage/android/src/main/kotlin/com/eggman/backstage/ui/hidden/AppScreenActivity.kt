@@ -112,9 +112,9 @@ class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
             HiddenScreenPopups.hide(owner)
             onStopOrDispose { HiddenScreenPopups.fullScreen -= owner }
         }
-        val title by produceState("") {
+        val app by produceState<com.eggman.backstage.host.DesktopTask?>(null) {
             while (true) {
-                value = withContext(Dispatchers.IO) { HiddenScreensTool.appOn(screen) }.orEmpty()
+                value = withContext(Dispatchers.IO) { HiddenScreensTool.taskOn(screen) }
                 delay(1_000)
             }
         }
@@ -124,7 +124,8 @@ class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
                     IconButton(onClick = {
                         SurfaceScope.launch(Dispatchers.IO) { runCatching { screen.key(KeyEvent.KEYCODE_BACK) } }
                     }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back in the app") }
-                    Text(title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    app?.let { AppIcon(it.packageName, 24.dp) }
+                    Text(app?.name.orEmpty(), Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     IconButton(onClick = { HiddenScreenPopups.show(this@AppScreenActivity, owner, screen); finish() }) {
                         Icon(Icons.Default.PictureInPictureAlt, "Pop out")
                     }
@@ -180,7 +181,7 @@ internal fun AppPicker(onDismiss: () -> Unit, onPick: (InstalledApp) -> Unit) {
                     items(apps.orEmpty().filter { it.label.contains(filter.trim(), ignoreCase = true) }, key = { it.packageName }) { app ->
                         Row(Modifier.fillMaxWidth().clickable { onPick(app) }.padding(vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AppIcon(app.packageName, icons)
+                            AppIcon(app.packageName, 40.dp, icons)
                             Text(app.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -193,15 +194,14 @@ internal fun AppPicker(onDismiss: () -> Unit, onPick: (InstalledApp) -> Unit) {
 }
 
 @Composable
-private fun AppIcon(packageName: String, loaded: MutableMap<String, Bitmap>) {
+internal fun AppIcon(packageName: String, size: androidx.compose.ui.unit.Dp, loaded: MutableMap<String, Bitmap>? = null) = androidx.compose.runtime.key(packageName, size) {
     val context = LocalContext.current
-    val side = with(androidx.compose.ui.platform.LocalDensity.current) { ICON.roundToPx() }
-    val icon by produceState(loaded[packageName], packageName) {
+    val side = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx() }
+    val icon by produceState(loaded?.get(packageName)) {
         if (value == null) value = withContext(Dispatchers.IO) {
             runCatching { context.packageManager.getApplicationIcon(packageName).toBitmap(side, side) }.getOrNull()
-        }?.also { loaded[packageName] = it }
+        }?.also { loaded?.put(packageName, it) }
     }
-    Box(Modifier.size(ICON)) { icon?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) } }
+    Box(Modifier.size(size)) { icon?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize()) } }
 }
 
-private val ICON = 40.dp

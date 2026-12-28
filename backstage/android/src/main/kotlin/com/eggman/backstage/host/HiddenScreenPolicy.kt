@@ -58,6 +58,20 @@ object HiddenScreenPolicy {
     const val IN_USE = "This app is open on a per-app screen. Opening it here would take it away from there. " +
         "Work in it on that screen (launch_app with screen hidden) if this task may, otherwise ask the user to close it there."
 
+    /** A screen of [widthDp] x [heightDp] at the phone's density, scaled down like the phone-sized one. */
+    fun geometryOf(id: Int, widthDp: Int, heightDp: Int, dpi: Int): DesktopHost.Geometry =
+        scaled(id, widthDp.coerceAtLeast(1) * dpi / 160.0, heightDp.coerceAtLeast(1) * dpi / 160.0, dpi)
+
+    /** A screen that lays apps out like [screen] of a foldable. */
+    fun geometryOf(id: Int, screen: DeviceScreen): DesktopHost.Geometry =
+        scaled(id, screen.width.toDouble(), screen.height.toDouble(), screen.densityDpi)
+
+    private fun scaled(id: Int, width: Double, height: Double, dpi: Int): DesktopHost.Geometry {
+        val scale = minOf(1.0, 1080.0 / minOf(width, height), 2560.0 / maxOf(width, height))
+        return DesktopHost.Geometry(id, (width * scale).roundToInt(), (height * scale).roundToInt(),
+            (dpi * scale).roundToInt().coerceAtLeast(72))
+    }
+
     fun geometry(id: Int, width: Int, height: Int, dpi: Int): DesktopHost.Geometry {
         val short = minOf(width, height).coerceAtLeast(1)
         val scale = minOf(1.0, 1080.0 / short)

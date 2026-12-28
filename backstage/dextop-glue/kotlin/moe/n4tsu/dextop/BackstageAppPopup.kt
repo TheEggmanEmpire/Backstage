@@ -26,6 +26,7 @@ import android.widget.TextView
 import com.eggman.backstage.a11y.AgentAccessibility
 import com.eggman.backstage.host.AppPopup
 import com.eggman.backstage.host.AppPopupActions
+import com.eggman.backstage.host.AppPopupResize
 import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.ui.hidden.HiddenScreenView
 import kotlin.math.hypot
@@ -41,8 +42,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * A popped-out per-app screen. It is handled like the desktop's popup and shares its geometry, sizes, icons and shape
- * setting (MirrorServiceBackstage.kt): grip on top, resize handle in the corner facing the screen centre, two-finger
- * resize, snapping, and the button row along the bottom: background, chat, open Backstage, full screen, close.
+ * setting (MirrorServiceBackstage.kt): grip on top with a resize handle in both corners, two-finger resize, snapping, and the button row along the bottom: background, chat, open Backstage, full screen, close.
  * Main thread only.
  */
 internal class BackstageAppPopup(
@@ -85,12 +85,17 @@ internal class BackstageAppPopup(
     init {
         chrome.applyShape()
         manager.addView(chrome, params)
+        reportPlace()
         updateCircleTouch()
         scope.launch { watch() }
     }
 
+    private var removed = false
+
     override fun remove() {
+        removed = true
         scope.cancel()
+        MirrorService.Backstage.setAppPopup(this, null)
         chrome.cancelTouch()
         circleTouch?.remove()
         circleTouch = null
@@ -119,7 +124,7 @@ internal class BackstageAppPopup(
         desktopHeight = if (circle) 1 else screen.height,
         chromeHeight = if (circle) 0 else dp(BackstageUi.GRIP_DP),
         margin = dp(BackstageUi.MARGIN_DP),
-        minWidth = dp(if (circle) BackstageUi.MIN_CIRCLE_DP else BackstageUi.MIN_WIDTH_DP),
+        minWidth = dp(if (circle) BackstageUi.MIN_CIRCLE_DP else MIN_WIDTH_DP),
         snapDistance = dp(BackstageUi.SNAP_DP),
     )
 
@@ -127,10 +132,11 @@ internal class BackstageAppPopup(
     private fun initialTile(index: Int): BackstageMiniGeometry.Tile {
         val area = area()
         val spec = spec()
-        val last = if (prefs.contains(KEY_WIDTH)) BackstageMiniGeometry.restore(
+        val chosen = com.eggman.backstage.data.Settings(context).appPopupSize.fraction
+        val last = BackstageMiniGeometry.restore(
             prefs.getFloat(KEY_X, 1f), prefs.getFloat(KEY_Y, 1f),
-            prefs.getFloat(KEY_WIDTH, BackstageMiniGeometry.DEFAULT_WIDTH_FRACTION), area, spec,
-        ) else BackstageMiniGeometry.defaultTile(area, spec)
+            chosen ?: prefs.getFloat(KEY_WIDTH, DEFAULT_WIDTH_FRACTION), area, spec,
+        )
         val step = index * dp(BackstageUi.BUTTON_DP)
         val inward = if (last.x + last.width / 2 > (area.left + area.right) / 2) -step else step
         return BackstageMiniGeometry.clampPosition(last.copy(x = last.x + inward, y = last.y - step), area, spec.margin)
@@ -194,12 +200,21 @@ internal class BackstageAppPopup(
         chrome.layoutContent(tile)
         runCatching { manager.updateViewLayout(chrome, params) }
         chrome.onTileMoved()
+        reportPlace()
+    }
+
+    /** The desktop's popup must not take this window for system UI covering the screen. */
+    private fun reportPlace() {
+        // A layout pass may still be queued when the window goes.
+        if (!removed) MirrorService.Backstage.setAppPopup(
+            this, Rect(shown.x, shown.y, shown.x + shown.width, shown.y + shown.height), chrome.gestureActive(),
+        )
     }
 
     @SuppressLint("ViewConstructor")
     private inner class Chrome : FrameLayout(context) {
         private val grip = dp(BackstageUi.GRIP_DP)
-        private val handleSize = dp(28)
+        private val handleSize = dp(40)
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private val gripPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(240, 30, 31, 34) }
         private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 255, 255, 255) }
@@ -231,7 +246,6 @@ internal class BackstageAppPopup(
         private var start = home
         private var downX = 0f
         private var downY = 0f
-        private var grabOffset = 0f
         private var pinchDistance = 1f
         private var resizeFromLeft = true
         private var dragged = false
@@ -339,7 +353,7 @@ internal class BackstageAppPopup(
             caption.visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE
         }
 
-        /** The handle and the button row face the screen centre. */
+        /** The button row faces the screen centre. */
         fun onTileMoved() {
             val area = area()
             val onLeft = shown.x + shown.width / 2 > (area.left + area.right) / 2
@@ -363,6 +377,7 @@ internal class BackstageAppPopup(
             super.onConfigurationChanged(newConfig)
             // Folding, unfolding and rotating change the space there is.
             post {
+                if (removed) return@post
                 if (mode != BackstageUi.MODE_BUTTON) cancelTouch()
                 reclamp()
             }
@@ -383,20 +398,17 @@ internal class BackstageAppPopup(
             canvas.drawRoundRect(pill, pillHeight, pillHeight, pillPaint)
             val inset = dp(7).toFloat()
             val size = grip - 2 * inset
-            val x = if (handleOnLeft) inset else w - inset - size
-            if (handleOnLeft) {
-                canvas.drawLine(x, inset + size, x + size, inset, linePaint)
-                canvas.drawLine(x, inset + size * 0.45f, x + size * 0.45f, inset, linePaint)
-            } else {
-                canvas.drawLine(x, inset, x + size, inset + size, linePaint)
-                canvas.drawLine(x + size * 0.55f, inset, x + size, inset + size * 0.45f, linePaint)
-            }
+            canvas.drawLine(inset, inset + size, inset + size, inset, linePaint)
+            canvas.drawLine(inset, inset + size * 0.45f, inset + size * 0.45f, inset, linePaint)
+            val x = w - inset - size
+            canvas.drawLine(x, inset, x + size, inset + size, linePaint)
+            canvas.drawLine(x + size * 0.55f, inset, x + size, inset + size * 0.45f, linePaint)
         }
 
         fun gestureActive() = mode != BackstageUi.MODE_NONE
 
         private fun inHandle(x: Float, y: Float) =
-            !circle && y < grip + dp(6) && if (handleOnLeft) x < handleSize else x > width - handleSize
+            !circle && y < grip + dp(10) && min(handleSize, width / 3).let { x < it || x > width - it }
 
         private fun inRowButton(x: Float, y: Float) = rowButtons.values.any {
             it.visibility == View.VISIBLE && x >= it.left && x < it.right && y >= it.top && y < it.bottom
@@ -405,7 +417,7 @@ internal class BackstageAppPopup(
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN) begin(event)
             if (event.actionMasked == MotionEvent.ACTION_POINTER_DOWN && event.pointerCount == 2 &&
-                (mode == BackstageUi.MODE_FORWARD || circle && mode == BackstageUi.MODE_GRIP)
+                (mode == BackstageUi.MODE_FORWARD || mode == BackstageUi.MODE_GRIP)
             ) {
                 // Two fingers resize the window instead of reaching the app.
                 cancelTouch()
@@ -425,7 +437,10 @@ internal class BackstageAppPopup(
                     MotionEvent.ACTION_CANCEL -> if (dragged) { home = start; layout() }
                 }
             }
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) mode = BackstageUi.MODE_NONE
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                mode = BackstageUi.MODE_NONE
+                reportPlace()
+            }
             return true
         }
 
@@ -442,8 +457,7 @@ internal class BackstageAppPopup(
             downX = event.rawX
             downY = event.rawY
             // Fixed for the whole gesture, even when the window crosses the screen centre.
-            resizeFromLeft = handleOnLeft
-            grabOffset = if (resizeFromLeft) event.rawX - start.x else start.x + start.width - event.rawX
+            resizeFromLeft = event.x < width / 2f
         }
 
         private fun distance(event: MotionEvent) =
@@ -461,9 +475,9 @@ internal class BackstageAppPopup(
                 }
                 BackstageUi.MODE_RESIZE -> {
                     val anchor = if (resizeFromLeft) start.x + start.width else start.x
-                    val requested = if (resizeFromLeft) anchor - (event.rawX - grabOffset) else event.rawX + grabOffset - anchor
+                    val requested = AppPopupResize.width(start.width, start.height - grip, if (resizeFromLeft) -dx else dx, -dy)
                     BackstageMiniGeometry.resizeAnchored(
-                        anchor, start.y + start.height, anchorOnRight = resizeFromLeft, requested.roundToInt(), area(), spec(),
+                        anchor, start.y + start.height, anchorOnRight = resizeFromLeft, requested, area(), spec(),
                     )
                 }
                 else -> {
@@ -513,5 +527,8 @@ internal class BackstageAppPopup(
         const val KEY_Y = "app_popup_center_y"
         const val KEY_WIDTH = "app_popup_width_fraction"
         const val WATCH_MS = 250L
+        /** Three buttons fit; the row leaves out the others (BackstagePresentationPolicy.fitButtons). */
+        const val MIN_WIDTH_DP = 136
+        const val DEFAULT_WIDTH_FRACTION = 0.6f
     }
 }

@@ -207,6 +207,7 @@ class AutomaticWorkflowTest(unittest.TestCase):
         self.assertFalse(flag['default'])
         release = wf['jobs']['release']
         self.assertIn("refs/tags/v", release['if'])
-        self.assertEqual(['build', 'release-secrets'], release['needs'])
+        self.assertEqual(['build', 'release-secrets', 'published'], release['needs'])
+        self.assertIn("needs.published.outputs.done != 'true'", release['if'])
         publish = next(s for s in release['steps'] if str(s.get('uses', '')).startswith('softprops/action-gh-release'))
         self.assertIn('inputs.prerelease', publish['with']['prerelease'])

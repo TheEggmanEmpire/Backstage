@@ -2,14 +2,18 @@ package com.eggman.backstage.ui.hidden
 
 import android.content.Context
 import android.view.View
+import androidx.core.graphics.drawable.toBitmap
 import com.eggman.backstage.agent.AgentScreens
 import com.eggman.backstage.agent.SessionStop
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.SurfaceScope
+import com.eggman.backstage.host.AppScreenSize
 import com.eggman.backstage.host.DesktopHosts
+import com.eggman.backstage.host.DeviceScreens
 import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.hidden
 import com.eggman.backstage.tools.HiddenScreensTool
+import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +23,8 @@ import kotlinx.coroutines.launch
 /** The user's side of the per-app screens, shared by the chat, Home and the floating windows. */
 object AppScreens {
     /** One screen as Home lists it. [id] names this very screen: one that replaces it under the same owner has another. */
-    class Info(val id: String, val title: String, val width: Int, val height: Int, val poppedOut: Boolean, val agentWorking: Boolean)
+    class Info(val id: String, val title: String, val width: Int, val height: Int, val poppedOut: Boolean, val agentWorking: Boolean,
+        val packageName: String?)
 
     /** What the last "open an app" is doing: the app being opened, or why it did not open. */
     data class Opening(val app: String? = null, val failure: String? = null)
@@ -27,10 +32,35 @@ object AppScreens {
     private val _opening = MutableStateFlow(Opening())
     val opening: StateFlow<Opening> = _opening.asStateFlow()
 
+    /** One size to choose for new screens. [width] and [height] are pixels of the phone's own screens, dp otherwise, 0 when they vary. */
+    class SizeChoice(val size: AppScreenSize, val detail: String, val width: Int, val height: Int)
+
+    /** The sizes this phone offers, a foldable's own screens included. */
+    fun sizes(context: Context): List<SizeChoice> {
+        val own = DeviceScreens.choices(context)
+        val settings = SettingsStores.get(context)
+        return AppScreenSize.entries.mapNotNull { size ->
+            when (size) {
+                AppScreenSize.PHONE -> SizeChoice(size, "The screen in use when the app opens", 0, 0)
+                AppScreenSize.INNER_SCREEN, AppScreenSize.MIDDLE_SCREEN, AppScreenSize.OUTER_SCREEN ->
+                    own[size]?.let { SizeChoice(size, "${it.width} × ${it.height}", it.width, it.height) }
+                AppScreenSize.CUSTOM -> SizeChoice(size, "${settings.appScreenWidthDp} × ${settings.appScreenHeightDp} dp", settings.appScreenWidthDp, settings.appScreenHeightDp)
+                else -> SizeChoice(size, "${size.widthDp} × ${size.heightDp} dp", size.widthDp, size.heightDp)
+            }
+        }
+    }
+
+    fun size(context: Context): AppScreenSize = SettingsStores.get(context).appScreenSize
+    fun setSize(context: Context, name: String?): Boolean {
+        SettingsStores.get(context).appScreenSize = AppScreenSize.entries.firstOrNull { it.name == name } ?: return false
+        return true
+    }
+
     /** Asks the system for each screen's app: never on the main thread. */
     internal fun cards(): List<HiddenScreenCard> =
         DesktopHosts.hidden()?.hiddenScreens().orEmpty().filter { HiddenScreensPaneRules.listed(it.owner) }.map { screen ->
-            HiddenScreenCard(screen.owner, HiddenScreensTool.appOn(screen), screen.width, screen.height, screen, AgentScreens.working(screen.owner))
+            val task = HiddenScreensTool.taskOn(screen)
+            HiddenScreenCard(screen.owner, task?.name, screen.width, screen.height, screen, AgentScreens.working(screen.owner), task?.packageName)
         }
 
     /** Whether Home shows its per-app tab: the user works with these screens, whatever the agent's chip says. */
@@ -38,8 +68,18 @@ object AppScreens {
 
     fun list(): List<Info> {
         val popped = HiddenScreenPopups.shown.value
-        return cards().map { Info(it.screen?.let(::id) ?: it.owner, it.title, it.width, it.height, it.owner in popped, it.agentWorking) }
+        return cards().map { Info(it.screen?.let(::id) ?: it.owner, it.title, it.width, it.height, it.owner in popped, it.agentWorking, it.packageName) }
     }
+
+    /** The icon of [packageName] as a PNG, or null. Never on the main thread. */
+    fun icon(context: Context, packageName: String): ByteArray? = runCatching {
+        java.io.ByteArrayOutputStream().also { out ->
+            context.packageManager.getApplicationIcon(packageName).toBitmap(ICON_PX, ICON_PX)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+        }.toByteArray()
+    }.getOrNull()
+
+    private const val ICON_PX = 96
 
     /** Why no further screen can be opened, or null. */
     fun problem(): String? {

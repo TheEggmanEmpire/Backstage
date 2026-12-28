@@ -5,6 +5,7 @@ import android.content.Intent
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -91,9 +92,10 @@ class ComposerDraftRobolectricTest {
         field().performTextInput("book a table for two")
         compose.onNodeWithText("Plan").performClick()
         // Another page of the menu and back.
-        for (page in listOf("Task history", "Chat")) {
+        for (page in listOf("Task history", "Agent")) {
             compose.onNodeWithContentDescription("Menu").performClick(); idle()
-            compose.onAllNodesWithText(page)[0].performClick(); idle()
+            // The bottom bar has an Agent entry as well; the menu lies over it.
+            compose.onAllNodesWithText(page).onLast().performClick(); idle()
         }
         field().assertTextContains("book a table for two")
         // Rotation / recreation of the Agent tab.

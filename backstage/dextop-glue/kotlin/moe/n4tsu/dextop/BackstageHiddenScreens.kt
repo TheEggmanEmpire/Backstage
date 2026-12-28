@@ -24,7 +24,9 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.Surface
 import com.eggman.backstage.exec.DesktopKeyPolicy
+import com.eggman.backstage.host.AppScreenSize
 import com.eggman.backstage.host.DesktopHost
+import com.eggman.backstage.host.DeviceScreens
 import com.eggman.backstage.host.DesktopHostExtras
 import com.eggman.backstage.host.DesktopInputMath
 import com.eggman.backstage.host.DesktopTask
@@ -195,12 +197,21 @@ internal class BackstageHiddenScreens(
         return gone().also { if (it) backing.sink.close() }
     }
 
-    /** Creates the first display Android accepts, leaving out the kinds in [except]. */
+    /** Creates the first display Android accepts, leaving out the kinds in [except]; sized like [like] or as the settings say. */
     @Suppress("DEPRECATION")
-    private fun createDisplay(except: Set<HiddenScreenPolicy.Kind>): Backing {
+    private fun createDisplay(except: Set<HiddenScreenPolicy.Kind>, like: DesktopHost.Geometry? = null): Backing {
         val metrics = DisplayMetrics()
         checkNotNull(displays.getDisplay(Display.DEFAULT_DISPLAY)) { "The phone display is unavailable." }.getRealMetrics(metrics)
-        val geometry = HiddenScreenPolicy.geometry(-1, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        val settings = com.eggman.backstage.data.Settings(context)
+        val size = settings.appScreenSize
+        fun phoneSized() = HiddenScreenPolicy.geometry(-1, metrics.widthPixels, metrics.heightPixels, metrics.densityDpi)
+        val geometry = like?.copy(displayId = -1) ?: when (size) {
+            AppScreenSize.PHONE -> phoneSized()
+            AppScreenSize.INNER_SCREEN, AppScreenSize.MIDDLE_SCREEN, AppScreenSize.OUTER_SCREEN ->
+                DeviceScreens.choices(context)[size]?.let { HiddenScreenPolicy.geometryOf(-1, it) } ?: phoneSized()
+            AppScreenSize.CUSTOM -> HiddenScreenPolicy.geometryOf(-1, settings.appScreenWidthDp, settings.appScreenHeightDp, metrics.densityDpi)
+            else -> HiddenScreenPolicy.geometryOf(-1, size.widthDp, size.heightDp, metrics.densityDpi)
+        }
         val name = prefix + UUID.randomUUID()
         val service = checkNotNull(host.systemService("display", HiddenDisplayPlatform.INTERFACE)) {
             "The privileged display service is unavailable."
@@ -737,7 +748,7 @@ internal class BackstageHiddenScreens(
         /** Puts another kind of display in place of one that shows nothing; false when there is no other kind. */
         private fun replaceDisplay(tried: Set<HiddenScreenPolicy.Kind>): Boolean {
             if (operationProblem() != null) return false
-            val next = runCatching { createDisplay(tried) }
+            val next = runCatching { createDisplay(tried, like = backing.geometry) }
                 .onFailure { Log.w(TAG, "No other kind of hidden display", it) }.getOrNull() ?: return false
             val old = synchronized(awakeLock) {
                 letSleep()

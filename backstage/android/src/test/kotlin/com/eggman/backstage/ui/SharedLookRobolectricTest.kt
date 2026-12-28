@@ -100,11 +100,13 @@ class SharedLookRobolectricTest {
         assertEquals(4, compose.onAllNodes(isSelectable()).fetchSemanticsNodes().size)
     }
 
-    @Test fun theMenuHoldsTheAgentsPages() {
-        val chosen = mutableListOf<Screen>()
+    @Test fun theMenuHoldsEveryPageOfTheApp() {
+        val chosen = mutableListOf<MenuTarget>()
         compose.setContent { BackstageTheme { AgentMenu(rememberDrawerState(DrawerValue.Open), Screen.CHAT, chosen::add) {} } }
-        compose.onNodeWithText("Chat").assertIsSelected()
-        for (label in listOf("Task history", "Automate")) compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
-        assertEquals(listOf(Screen.HISTORY, Screen.SCHEDULES), chosen)
+        compose.onNodeWithText("Agent").assertIsSelected()
+        for (label in listOf("Home", "Agent", "Task history", "Automate", "Linux", "Settings"))
+            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
+        assertEquals(listOf(MenuTarget.Page(ShellPage.HOME), MenuTarget.Agent(Screen.CHAT), MenuTarget.Agent(Screen.HISTORY),
+            MenuTarget.Agent(Screen.SCHEDULES), MenuTarget.Page(ShellPage.LINUX), MenuTarget.Page(ShellPage.SETTINGS)), chosen)
     }
 }

@@ -1,5 +1,6 @@
 package com.eggman.backstage.ui.settings
 
+import com.eggman.backstage.host.hidden
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import androidx.compose.foundation.clickable
 import android.Manifest
@@ -115,7 +116,10 @@ internal fun SettingsScreen(
                             if (skillScriptsAvailable) SkillScriptsSettingsSection(store)
                         }
                         SettingsGroup.SCREEN -> SettingsSection(group.title) { ScreenSettings(store) }
-                        SettingsGroup.DESKTOP -> DesktopPopupSettings(store)
+                        SettingsGroup.DESKTOP -> {
+                            DesktopPopupSettings(store)
+                            if (!com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION && com.eggman.backstage.host.DesktopHosts.hidden() != null) AppScreenSettings(store)
+                        }
                         SettingsGroup.ACCESSIBILITY -> {
                             AccessibilitySection(store)
                             ModulesSection(store)

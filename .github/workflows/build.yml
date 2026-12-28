@@ -153,10 +153,36 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           fi
 
+  published:
+    name: Release already published
+    # scripts/release-local.sh publishes the APKs together with the tag: a second build would replace them with files
+    # of other checksums.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      done: ${{ steps.check.outputs.done }}
+    steps:
+      - name: Look for the checksums of a published release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if names=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.assets[].name' 2> "$RUNNER_TEMP/error"); then
+            if grep -qx SHA256SUMS <<< "$names"; then echo "done=true"; else echo "done=false"; fi >> "$GITHUB_OUTPUT"
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/error"; then
+            echo "done=false" >> "$GITHUB_OUTPUT"
+          else
+            cat "$RUNNER_TEMP/error" >&2
+            exit 1
+          fi
+
   release:
     name: Signed release
-    if: startsWith(github.ref, 'refs/tags/v') && needs.release-secrets.outputs.present == 'true'
-    needs: [build, release-secrets]
+    if: startsWith(github.ref, 'refs/tags/v') && needs.release-secrets.outputs.present == 'true' && needs.published.outputs.done != 'true'
+    needs: [build, release-secrets, published]
     runs-on: ubuntu-latest
     timeout-minutes: 150
     permissions:
@@ -249,31 +275,7 @@ jobs:
 
       - name: Release notes (changelog + source code)
         run: |
-          # The "## <version>" section of CHANGELOG.md (up to the next "## " heading) opens the release notes.
-          version="${GITHUB_REF_NAME#v}"
-          awk -v h="## $version" '$0 == h { on = 1; next } on && /^## / { exit } on' CHANGELOG.md \
-            | sed -e '/./,$!d' > "$RUNNER_TEMP/changelog-section.md"
-          if [ ! -s "$RUNNER_TEMP/changelog-section.md" ]; then
-            echo "::warning::CHANGELOG.md has no '## $version' section: the release notes carry no change description"
-          fi
-          {
-            if [ -s "$RUNNER_TEMP/changelog-section.md" ]; then
-              echo "## What's new in $version"
-              echo
-              cat "$RUNNER_TEMP/changelog-section.md"
-              echo
-            fi
-            echo "## Source code"
-            echo
-            echo "Backstage is GPL-3.0-or-later (a modified version of Dextop). The corresponding source of these APKs is this"
-            echo "repository at tag \`$GITHUB_REF_NAME\` (commit \`$GITHUB_SHA\`): the \"Source code\" archives of this release."
-            echo "The main app APKs name that commit in \`assets/backstage/THIRD_PARTY_NOTICES.txt\`."
-            echo
-            echo "Prebuilt third-party binaries inside the APK are redistributed unchanged; NOTICE.md and"
-            echo "\`licenses/third-party-sources.tsv\` name each one and where its source is published."
-            echo
-            echo "The APK also contains closed-source Google SDKs inherited from upstream Dextop (see NOTICE.md)."
-          } > "$RUNNER_TEMP/release-notes.md"
+          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" > "$RUNNER_TEMP/release-notes.md"
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2

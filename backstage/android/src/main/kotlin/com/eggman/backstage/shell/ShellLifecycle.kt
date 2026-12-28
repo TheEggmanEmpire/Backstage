@@ -232,6 +232,7 @@ object ShellLifecycle {
     @Synchronized
     internal fun resetForTests() {
         (app as? Application)?.unregisterActivityLifecycleCallbacks(callbacks)
+        app?.unregisterComponentCallbacks(screenWatch)
         app = null
         registeredHost?.removeListener(hostListener)
         registeredHost = null
@@ -256,6 +257,16 @@ object ShellLifecycle {
         stateFollowed = false
     }
 
+    /** Folding and unfolding show which built-in screens there are. */
+    private val screenWatch = object : android.content.ComponentCallbacks {
+        override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { app?.let(::noteScreens) }
+        @Deprecated("Deprecated in Java") override fun onLowMemory() = Unit
+    }
+
+    private fun noteScreens(context: Context) {
+        SurfaceScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { com.eggman.backstage.host.DeviceScreens.refresh(context) } }
+    }
+
     /** Process start (SurfacesInitProvider). Idempotent. */
     @Synchronized
     fun start(context: Context) {
@@ -263,6 +274,8 @@ object ShellLifecycle {
         if (app == null) {
             app = application
             application.registerActivityLifecycleCallbacks(callbacks)
+            noteScreens(application)
+            application.registerComponentCallbacks(screenWatch)
         }
         if (!chipKnown) {
             chip = runCatching { SettingsStores.get(application).defaultTarget }.getOrDefault(Target.DESKTOP)

@@ -6,6 +6,8 @@ import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -66,7 +68,8 @@ class ComposeSmokeRobolectricTest {
     private fun menu(label: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(label)[0].performClick()
+        // The bottom bar has some of the entries as well; the menu lies over it.
+        compose.onAllNodesWithText(label).onLast().performClick()
         compose.waitForIdle()
     }
 
@@ -76,15 +79,15 @@ class ComposeSmokeRobolectricTest {
 
     @Test fun everyTabRenders() {
         start()
-        compose.onNodeWithText("Backstage").assertExists()
+        compose.onAllNodesWithText("Backstage").onFirst().assertExists()
         menu("Task history")
         compose.onNodeWithContentDescription("Refresh").assertExists()
         // "Home" is not a screen here: it goes back to Backstage's Home (DesktopSettingsRobolectricTest).
-        compose.onNodeWithText("Home").assertExists()
+        compose.onAllNodesWithText("Home").onFirst().assertExists()
         menu("Automate")
         compose.onNodeWithText("Scheduled tasks").assertExists()
-        menu("Chat")
-        compose.onNodeWithText("Backstage").assertExists()
+        menu("Agent")
+        compose.onNodeWithContentDescription("Message to the agent").assertExists()
     }
 
     @Test fun licensesOpenFromTheAppsSettings() {
@@ -112,7 +115,8 @@ class ComposeSmokeRobolectricTest {
         compose.waitForIdle()
         fun allow(title: String) {
             val button = androidx.compose.ui.test.hasText("Allow") and androidx.compose.ui.test.hasAnySibling(hasText("$title · optional"))
-            compose.onNode(hasScrollAction()).performScrollToNode(button)
+            // The closed menu has a scroll area of its own.
+            compose.onNode(hasScrollAction() and hasAnyDescendant(button)).performScrollToNode(button)
             compose.onNode(button).performClick()
             compose.waitForIdle()
         }

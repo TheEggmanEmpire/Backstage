@@ -27,9 +27,18 @@ This repository is public. Commit only code, build files, tests and the user-fac
 - Test names say what they test (`UpdateVerificationTest`), never where they came from (`ReviewMinorsTest`,
   `…Round3Test`).
 
+## Releases
+
+- Build release APKs on the local machine and upload them; never wait for CI to build them. After all tests pass and
+  the commit is on `origin main`: `scripts/release-local.sh` (`--build-only`, then `--publish-only`, to look at the APKs
+  in between).
+- The script builds and verifies the three signed APKs, writes `SHA256SUMS` and publishes the release with its tag. Do
+  not push a `v*` tag by hand: CI would then build and publish the APKs itself.
+- CI still runs all checks on the tag and leaves published APKs as they are.
+
 ## Release notes
 
-Each version's `## <version>` section in `CHANGELOG.md` is copied by CI onto the GitHub release page.
+Each version's `## <version>` section in `CHANGELOG.md` is copied onto the GitHub release page (`scripts/release-notes.sh`).
 
 - Only what changed for the user, in concise technical terms: features, fixes, behaviour changes, new permissions.
 - Never mention the repository, its history, versioning decisions, the release process, CI, tests, tooling or reviews.

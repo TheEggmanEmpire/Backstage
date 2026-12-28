@@ -453,6 +453,20 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
     var conversationIdleMin: Int get() = p.getInt("conv_idle_min", 30); set(v) = p.putInt("conv_idle_min", v.coerceIn(1, 1440))
     /** The agent chat's desktop view is collapsed. */
     var agentDesktopCollapsed: Boolean get() = p.getBoolean("agent_desktop_collapsed", false); set(v) = p.putBoolean("agent_desktop_collapsed", v)
+    /** The size of the screen the next per-app screen gives its app. */
+    var appScreenSize: com.eggman.backstage.host.AppScreenSize
+        get() = com.eggman.backstage.host.AppScreenSize.parse(p.getString("app_screen_size"))
+        set(v) = p.putString("app_screen_size", v.name)
+    var appScreenWidthDp: Int
+        get() = p.getInt("app_screen_width_dp", 412).coerceIn(com.eggman.backstage.host.AppScreenSize.CUSTOM_RANGE)
+        set(v) = p.putInt("app_screen_width_dp", v.coerceIn(com.eggman.backstage.host.AppScreenSize.CUSTOM_RANGE))
+    var appScreenHeightDp: Int
+        get() = p.getInt("app_screen_height_dp", 915).coerceIn(com.eggman.backstage.host.AppScreenSize.CUSTOM_RANGE)
+        set(v) = p.putInt("app_screen_height_dp", v.coerceIn(com.eggman.backstage.host.AppScreenSize.CUSTOM_RANGE))
+    /** How large a per-app screen pops out. */
+    var appPopupSize: com.eggman.backstage.host.AppPopupSize
+        get() = com.eggman.backstage.host.AppPopupSize.parse(p.getString("app_popup_size"))
+        set(v) = p.putString("app_popup_size", v.name)
     var appScreensCollapsed: Boolean get() = p.getBoolean("app_screens_collapsed", false); set(v) = p.putBoolean("app_screens_collapsed", v)
     /** How many chat threads are kept (the least recently used go first). */
     var chatThreadsMax: Int

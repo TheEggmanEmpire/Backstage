@@ -79,8 +79,10 @@ class HiddenScreensTool(private val host: () -> HiddenScreenHost? = { DesktopHos
         const val NAME = "app_screens"
 
         /** The app in front on [screen], or null. */
-        internal fun appOn(screen: HiddenScreen): String? = runCatching { screen.tasks() }.getOrNull()
-            ?.let { tasks -> tasks.firstOrNull { it.focused || it.visible } ?: tasks.firstOrNull() }?.name
+        internal fun appOn(screen: HiddenScreen): String? = taskOn(screen)?.name
+
+        internal fun taskOn(screen: HiddenScreen): com.eggman.backstage.host.DesktopTask? = runCatching { screen.tasks() }.getOrNull()
+            ?.let { tasks -> tasks.firstOrNull { it.focused || it.visible } ?: tasks.firstOrNull() }
 
         internal class Opened(val owner: String?, val problem: String?)
 

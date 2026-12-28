@@ -55,7 +55,7 @@ class SettingsSearchTest {
         val channel = if (PLAY_DISTRIBUTION) "play" else "github"
         val variant = root.resolve("../../../../../$channel/kotlin/com/eggman/backstage").normalize()
         val shared = listOf("SettingsScreen.kt", "ModulesSettings.kt")
-        val githubOnly = listOf("OmpSettings.kt", "SkillScriptsSettings.kt")
+        val githubOnly = listOf("AppScreenSettings.kt", "OmpSettings.kt", "SkillScriptsSettings.kt")
         val sources = (shared + if (PLAY_DISTRIBUTION) emptyList() else githubOnly)
             .map { root.resolve("ui/settings/$it") } + variant.resolve("ui/settings/AccessibilitySection.kt")
         assertTrue("Settings sources must be available", sources.all { it.isFile })

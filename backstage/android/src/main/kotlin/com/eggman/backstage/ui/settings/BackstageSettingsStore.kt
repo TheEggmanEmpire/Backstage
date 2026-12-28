@@ -174,6 +174,10 @@ interface BackstageSettingsStore {
     // ---- desktop in the app ------------------------------------------------------------------
     var popOutOnLeave: Boolean
     var startDesktopOnOpen: Boolean
+    var appScreenSize: com.eggman.backstage.host.AppScreenSize
+    var appScreenWidthDp: Int
+    var appScreenHeightDp: Int
+    var appPopupSize: com.eggman.backstage.host.AppPopupSize
 
     // ---- OMP harness -------------------------------------------------------------------------
     var ompEnabled: Boolean get() = false; set(@Suppress("UNUSED_PARAMETER") v) = Unit
@@ -336,6 +340,10 @@ class CoreSettingsStore(private val s: Settings) : BackstageSettingsStore {
     override var notifyResults: Boolean get() = s.notifyResults; set(v) { s.notifyResults = v }
     override var popOutOnLeave: Boolean get() = s.popOutOnLeave; set(v) { s.popOutOnLeave = v }
     override var startDesktopOnOpen: Boolean get() = s.startDesktopOnOpen; set(v) { s.startDesktopOnOpen = v }
+    override var appScreenSize: com.eggman.backstage.host.AppScreenSize get() = s.appScreenSize; set(v) { s.appScreenSize = v }
+    override var appScreenWidthDp: Int get() = s.appScreenWidthDp; set(v) { s.appScreenWidthDp = v }
+    override var appScreenHeightDp: Int get() = s.appScreenHeightDp; set(v) { s.appScreenHeightDp = v }
+    override var appPopupSize: com.eggman.backstage.host.AppPopupSize get() = s.appPopupSize; set(v) { s.appPopupSize = v }
 
     override var agentEngine: com.eggman.backstage.data.AgentEngine get() = s.agentEngine; set(v) { s.agentEngine = v }
     override var ompEnabled: Boolean get() = s.ompEnabled; set(v) { s.ompEnabled = v }
