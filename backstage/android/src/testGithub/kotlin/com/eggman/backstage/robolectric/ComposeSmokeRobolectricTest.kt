@@ -68,7 +68,6 @@ class ComposeSmokeRobolectricTest {
     private fun menu(label: String) {
         compose.onNodeWithContentDescription("Menu").performClick()
         compose.waitForIdle()
-        // The bottom bar has some of the entries as well; the menu lies over it.
         compose.onAllNodesWithText(label).onLast().performClick()
         compose.waitForIdle()
     }
@@ -82,11 +81,9 @@ class ComposeSmokeRobolectricTest {
         compose.onAllNodesWithText("Backstage").onFirst().assertExists()
         menu("Task history")
         compose.onNodeWithContentDescription("Refresh").assertExists()
-        // "Home" is not a screen here: it goes back to Backstage's Home (DesktopSettingsRobolectricTest).
-        compose.onAllNodesWithText("Home").onFirst().assertExists()
         menu("Automate")
         compose.onNodeWithText("Scheduled tasks").assertExists()
-        menu("Agent")
+        menu("Home")
         compose.onNodeWithContentDescription("Message to the agent").assertExists()
     }
 

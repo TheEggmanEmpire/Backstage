@@ -7,6 +7,15 @@ package com.eggman.backstage.host
  * (standalone / phone-only builds). Kept separate so the frozen contract's signatures stay unchanged.
  */
 interface DesktopHostExtras {
+    /** One resolution the desktop can start with; [selected] is the one it uses. */
+    class Resolution(val id: String, val label: String, val detail: String, val selected: Boolean)
+
+    /** The resolutions to choose from: the phone's, a foldable's own screens and the saved ones. Not on the main thread. */
+    fun resolutions(): List<Resolution> = emptyList()
+
+    /** The next desktop start uses [id]; false while a desktop runs or when it is unknown. */
+    fun selectResolution(id: String): Boolean = false
+
     /** One-line agent status shown as the mini window's caption; null hides it. Any thread. */
     fun setMiniStatus(text: String?)
 
@@ -147,14 +156,14 @@ interface DesktopHostExtras {
 
     /**
      * The agent chat's live desktop player: its Surface, or null when it goes. Shown while the desktop is IN_APP;
-     * Home's player gets the slot back afterwards ([PlayerSurfaceOwner]). Main thread. False when not supported.
+     * without it the display renders into the background sink. Main thread. False when not supported.
    */
     fun setChatPlayerSurface(surface: android.view.Surface?): Boolean = false
 
     /**
      * One touch on the chat's player, already mapped to desktop display pixels through the fitted picture
      * ([PlayerFit]): [action] is [PlayerFit.DOWN], [PlayerFit.MOVE], [PlayerFit.UP] or [PlayerFit.CANCEL]. Forwarded
-     * like Home's player touches (one ordered lane with the agent's input). False when not supported.
+     * in one ordered lane with the agent's input. False when not supported.
    */
     fun playerTouch(action: Int, x: Float, y: Float): Boolean = false
 

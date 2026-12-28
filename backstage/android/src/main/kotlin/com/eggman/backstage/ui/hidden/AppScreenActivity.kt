@@ -69,7 +69,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * What the per-app screens need the whole phone screen for: one of them in full screen, or the list of apps to open on
- * a new one. The chat, Home and the floating windows all open it.
+ * a new one. The chat and the floating windows all open it.
  */
 class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
     private var owner by mutableStateOf<String?>(null)

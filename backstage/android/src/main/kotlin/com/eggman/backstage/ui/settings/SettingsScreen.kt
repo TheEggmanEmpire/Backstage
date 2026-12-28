@@ -146,12 +146,12 @@ private fun DesktopPopupSettings(store: BackstageSettingsStore) {
     SettingsSection(
         "Desktop popup",
         "How the desktop shows while you use other apps: a floating popup window (like a video), or nothing at all " +
-            "while it keeps running in the background. Inside Backstage it plays in the Home screen.",
+            "while it keeps running in the background. Inside Backstage it plays on the start screen.",
     ) {
         SettingToggle("Pop out when leaving the app", "The running desktop comes back as the popup whenever you leave " +
             "Backstage, also after you sent it to the background. So does a per-app screen when it is the only one open and " +
             "you work with per-app screens", { store.popOutOnLeave }) { store.popOutOnLeave = it }
-        SettingToggle("Start desktop when Backstage opens", "Opening Backstage starts the desktop in the Home player " +
+        SettingToggle("Start desktop when Backstage opens", "Opening Backstage starts the desktop on the start screen " +
             "when it is not running", { store.startDesktopOnOpen }) { store.startDesktopOnOpen = it }
         com.eggman.backstage.ui.desktop.MiniShapeChips()
         (com.eggman.backstage.host.DesktopHosts.current as? com.eggman.backstage.host.DesktopHostExtras)?.let { extras ->

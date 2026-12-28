@@ -3,7 +3,7 @@ package com.eggman.backstage.host
 import android.graphics.Bitmap
 
 /**
- * Home's in-app preview can come up black (the display keeps rendering into the background sink, or the player
+ * The live picture on the start screen can come up black (the display keeps rendering into the background sink, or the player
  * Surface never receives a frame). The shell checks the player a few seconds after it attaches and repairs it in
  * steps: rebind the player first, then restart the desktop once, never while the agent is working on it.
  */

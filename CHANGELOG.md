@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- **One start screen:** Home and Agent are one page. The live desktop and the per-app screens are at the top, the conversation below.
+- **No navigation bar:** the bottom bar, and the side bar on wide screens, are gone. The menu button leads to Home, Task history, Automate, Linux and Settings.
+- **Desktop on the start screen:** start it in the background or full screen, stop it and choose its resolution, whatever the agent's target is. Per-app screens have their size menu next to them.
+- **Desktop options:** the app launcher, workspaces, orientation, custom resolutions and repair are on a page of their own, opened from the desktop's menu.
+- **Back:** Linux, Settings and Desktop options lead back to the start screen. Opening Backstage from its icon returns to the page you left.
+
 ## 1.4.0
 
 - **Menu:** the menu button also opens Home, Agent, Linux and Settings, next to Task history and Automate.

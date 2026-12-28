@@ -90,10 +90,10 @@ class PhoneModeTest {
     }
 
     @Test fun theChatHidesItsPlayerInPhoneMode() {
-        assertFalse(DesktopPaneRules.visible(Target.PHONE, hostPresent = true))
-        assertFalse(DesktopPaneRules.visible(Target.DESKTOP, hostPresent = true, phoneMode = true))
-        assertFalse(DesktopPaneRules.visible(Target.AUTO, hostPresent = true, phoneMode = true))
-        assertTrue(DesktopPaneRules.visible(Target.AUTO, hostPresent = true, phoneMode = false))
+        assertFalse(DesktopPaneRules.playsHere(Target.PHONE, hostPresent = true))
+        assertFalse(DesktopPaneRules.playsHere(Target.DESKTOP, hostPresent = true, phoneMode = true))
+        assertFalse(DesktopPaneRules.playsHere(Target.AUTO, hostPresent = true, phoneMode = true))
+        assertTrue(DesktopPaneRules.playsHere(Target.AUTO, hostPresent = true, phoneMode = false))
     }
 
     @Test fun theNotificationSaysDexIsInTheBackgroundAndOffersToShowIt() {

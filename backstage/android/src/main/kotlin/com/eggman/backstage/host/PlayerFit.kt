@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
  * unit-tested in PlayerFitTest.
  *
  * The whole desktop frame is fitted into the box keeping its aspect ratio and centred (letterbox / pillarbox), the way
- * Home's player and the popup show it. The chat's player lays its SurfaceView out at [fit] and gives the Surface the
+ * the popup shows it. The chat's player lays its SurfaceView out at [fit] and gives the Surface the
  * desktop's own size as buffer size, so the VirtualDisplay renders the full frame 1:1 into the buffer and the view only
  * scales it. Touches go through [toDesktop] with the same rectangle.
  */

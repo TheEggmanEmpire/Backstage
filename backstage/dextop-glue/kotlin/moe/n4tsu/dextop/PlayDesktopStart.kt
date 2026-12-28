@@ -5,23 +5,11 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import android.util.Log
-import com.eggman.backstage.host.DesktopHost.Presentation
 import com.eggman.backstage.host.PlayDesktopPrerequisite
 import com.eggman.backstage.privileged.PrivilegeProviders
 import com.eggman.backstage.privileged.ShizukuSetup
-import io.flutter.plugin.common.MethodChannel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal object PlayDesktopStart {
-    private const val TIMEOUT_MS = 10_000L
-    private val scope = CoroutineScope(Dispatchers.Main)
-    private var starting = false
-
     fun prerequisite(activity: Activity, requiresOverlay: Boolean): Map<String, Any?> {
         BackstageDesktopBridge.privilegedAvailable()
         val blocker = PlayDesktopPrerequisite.check(ShizukuSetup.current(activity))?.name
@@ -52,43 +40,5 @@ internal object PlayDesktopStart {
             activity.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
         }
         return true
-    }
-
-    fun launch(presentation: String?, result: MethodChannel.Result) {
-        val target = when (presentation) {
-            "hidden" -> Presentation.HIDDEN
-            "in_app" -> Presentation.IN_APP
-            else -> error("Invalid desktop presentation.")
-        }
-        if (starting) {
-            result.error("start_busy", "The desktop is already starting.", null)
-            return
-        }
-        starting = true
-        scope.launch {
-            try {
-                var failure: String? = null
-                val geometry = withTimeoutOrNull(TIMEOUT_MS) {
-                    withContext(Dispatchers.Default) {
-                        BackstageDesktopBridge.startDesktop(target, TIMEOUT_MS) { failure = it }
-                    }
-                }
-                if (geometry != null) {
-                    result.success(true)
-                } else if (failure != null) {
-                    result.error("start_failed", failure, null)
-                } else {
-                    MirrorService.Backstage.requestPresentationOnStart(null)
-                    if (!BackstageDesktopBridge.sessionActive()) MirrorService.stopActive()
-                    result.error("start_timeout", "The desktop did not finish starting within 10 seconds.", null)
-                }
-            } catch (error: Exception) {
-                Log.w("BackstageShell", "Play desktop startup failed", error)
-                MirrorService.Backstage.requestPresentationOnStart(null)
-                result.error("start_failed", error.message ?: "The desktop could not start.", null)
-            } finally {
-                starting = false
-            }
-        }
     }
 }

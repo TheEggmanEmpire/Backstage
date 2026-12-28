@@ -1,13 +1,14 @@
 package com.eggman.backstage.shell
 
-/** Wire contract with patch 0005. Indices are the four-item shell, not Dextop's three internal pages. */
-enum class ShellPage(val wireName: String, val navigationIndex: Int) {
-    HOME("home", 0), LINUX("linux", 2), SETTINGS("settings", 3);
+/** What the app's Flutter side opens; its Dart side accepts the same names only. The start screen is the agent's chat. */
+enum class ShellPage(val wireName: String) {
+    /** The launcher, workspaces, orientation and repair of the desktop. */
+    DESKTOP("desktop"),
+    /** [DESKTOP], and starts Dextop's own full-screen desktop there. */
+    START_DEXTOP("start"),
+    LINUX("linux"), SETTINGS("settings");
     companion object {
         const val EXTRA = "com.eggman.backstage.extra.SHELL_PAGE"
         fun parse(value: String?): ShellPage? = entries.firstOrNull { it.wireName == value }
     }
 }
-
-fun shellWideLayout(widthDp: Int, desktopWindow: Boolean, landscape: Boolean): Boolean =
-    widthDp >= 840 || (desktopWindow && landscape)

@@ -71,7 +71,7 @@ object Notifications {
         )
     }
 
-    /** Opens the app (Dextop's Home with the desktop; the Agent tab is one tap away). */
+    /** Opens the app's start screen. */
     fun openAppIntent(context: Context, requestCode: Int = 0): PendingIntent =
         PendingIntent.getActivity(
             context, requestCode, SessionNotification.openAppIntent(context),

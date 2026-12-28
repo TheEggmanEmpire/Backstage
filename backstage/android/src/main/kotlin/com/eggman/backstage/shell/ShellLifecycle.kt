@@ -24,10 +24,10 @@ import kotlinx.coroutines.launch
 /**
  * "Is Backstage on the phone screen?" for the whole process, and the [ShellPresence] rules applied to the desktop host.
  *
- * Counts this app's started activities on the phone's own display (Display.DEFAULT_DISPLAY): Dextop's Home
- * (MainActivity), the Agent tab (AgentScreenActivity) and short-lived helpers. Activities on the desktop display (Dextop's
+ * Counts this app's started activities on the phone's own display (Display.DEFAULT_DISPLAY): Dextop's
+ * activity with the Flutter pages, the start screen (AgentScreenActivity) and short-lived helpers. Activities on the desktop display (Dextop's
  * desktop window, PlasmaDesktopActivity) never count, so ProcessLifecycleOwner (which would see them) is not used.
- * Leaving is confirmed only after [LEAVE_DELAY_MS] without a started activity: switching between Home and the Agent tab,
+ * Leaving is confirmed only after [LEAVE_DELAY_MS] without a started activity: switching between the two,
  * the launcher trampoline and configuration changes stop one activity just before another starts.
  * Activities marked [OverThePhone] (the popup's chat panel) are not "the app": they float over whatever the phone shows,
  * so opening or closing them never moves the desktop.
@@ -40,12 +40,12 @@ object ShellLifecycle {
     const val LEAVE_DELAY_MS = 700L
     /** How long after the popup's "Open Backstage" tap the app's arrival still counts as that opening. */
     const val KEEP_ARM_MS = 10_000L
+    /** How long a full-screen start may take, with its privilege setup. */
+    const val FULL_SCREEN_START_MS = 60_000L
 
     private val _visible = MutableStateFlow(false)
     /** True while one of this app's activities is visible on the phone display. */
     val visible: StateFlow<Boolean> = _visible
-
-    val homePreview = HomePreviewLease()
 
     private val started = HashSet<Int>()
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -60,7 +60,7 @@ object ShellLifecycle {
     private val _keepBackground = MutableStateFlow(false)
     /**
      * True while the app is opened from the popup's "Open Backstage" button and the desktop stays in the background
-     *. Home may borrow HIDDEN for a visible preview and restores it afterwards; Chat owns its player. Ends
+     * until the chat's player takes it. Ends
      * when the user shows the desktop in the app (or full screen) or leaves the app; leaving then follows the normal
      * pop-out rule.
    */
@@ -162,11 +162,16 @@ object ShellLifecycle {
     }
 
     /** The user showed the desktop in the app themselves ("Show it here"). */
+    @Volatile private var fullScreenUntil = 0L
+
+    /** The user asks for the full-screen desktop: it opens like that also while the agent's target is the phone. */
+    fun expectFullScreen() { fullScreenUntil = android.os.SystemClock.uptimeMillis() + FULL_SCREEN_START_MS }
+
     fun clearKeepBackground() { keepArmedUntil = 0L; _keepBackground.value = false }
 
     /**
      * The popup's "Open Backstage" button (registered by the glue): the desktop goes to the background and Backstage's
-     * Home opens on the phone. Started from the accessibility service (whose overlay is just tapped), so Android allows
+     * start screen opens on the phone. Started from the accessibility service (whose overlay is just tapped), so Android allows
      * the activity start from the background.
    */
     fun openAppKeepingBackground(context: Context): Boolean {
@@ -217,13 +222,14 @@ object ShellLifecycle {
     private val hostListener = object : DesktopHost.Listener {
         override fun onDesktopChanged(geometry: DesktopHost.Geometry?, presentation: Presentation) {
             val now = if (geometry == null) Presentation.NONE else presentation
-            homePreview.onPresentationChanged(now)
             val previous = lastPresentation
             lastPresentation = now
             // Shown in the app or full screen by the user: the one-shot background rule is over.
             if (now == Presentation.IN_APP || now == Presentation.FULL) { keepArmedUntil = 0L; _keepBackground.value = false }
             if (previous == Presentation.NONE && now != Presentation.NONE) {
-                apply(ShellPresence.onSessionStarted(now, _visible.value, _phoneMode.value), "session_started")
+                val asked = now == Presentation.FULL && android.os.SystemClock.uptimeMillis() < fullScreenUntil
+                fullScreenUntil = 0L
+                if (!asked) apply(ShellPresence.onSessionStarted(now, _visible.value, _phoneMode.value), "session_started")
             }
         }
     }
@@ -237,12 +243,12 @@ object ShellLifecycle {
         registeredHost?.removeListener(hostListener)
         registeredHost = null
         started.clear()
-        homePreview.onPresentationRequested()
         main.removeCallbacks(leave)
         _visible.value = false
         mainScreenOpened = false
         lastPresentation = Presentation.NONE
         keepArmedUntil = 0L
+        fullScreenUntil = 0L
         _keepBackground.value = false
         chip = Target.DESKTOP
         appScreenPopup = null
@@ -314,7 +320,7 @@ object ShellLifecycle {
         val host = AgentAccess.host() ?: return
         val settings = runCatching { SettingsStores.get(context) }.getOrNull() ?: return
         if (value) appScreenPopup?.let(AppScreens::popInByItself).also { appScreenPopup = null }
-        else appScreenPopup = ShellPresence.appScreenToPopOut(if (AppScreens.onHome) Target.HIDDEN else runningTarget ?: chip, settings.popOutOnLeave, AppScreens.owners(), AppScreens.shown())
+        else appScreenPopup = ShellPresence.appScreenToPopOut(runningTarget ?: chip, settings.popOutOnLeave, AppScreens.owners(), AppScreens.shown())
             ?.also { AppScreens.popOutByItself(context, it) }
         val presentation = runCatching { if (host.sessionActive()) host.presentation() else Presentation.NONE }
             .getOrDefault(Presentation.NONE)
@@ -324,13 +330,12 @@ object ShellLifecycle {
                 keepBackground = _keepBackground.value, phoneMode = _phoneMode.value)
         } else {
             _keepBackground.value = false
-            ShellPresence.onAppLeft(presentation, settings.popOutOnLeave, phoneMode = _phoneMode.value,
-                keepHidden = homePreview.keepHiddenOnLeave)
+            ShellPresence.onAppLeft(presentation, settings.popOutOnLeave, phoneMode = _phoneMode.value)
         }
         apply(decision, if (value) "app_visible" else "app_left")
     }
 
-    /** Main thread, after the resumed Home or Agent screen is shown. */
+    /** Main thread, after the resumed start screen is shown. */
     fun onMainScreenShown(activity: Activity) {
         if (mainScreenOpened || !_visible.value || !countsAsApp(activity)) return
         val settings = SettingsStores.get(activity)
@@ -355,7 +360,7 @@ object ShellLifecycle {
             ShellPresence.Decision.StartInApp -> SurfaceScope.launch {
                 if (app?.let { SettingsStores.get(it).onboardingDone } != true) return@launch
                 if (!runCatching { host.privilegedAvailable() }.getOrDefault(false) || host.sessionActive()) return@launch
-                // Home and the agent player take the session when their preview is visible.
+                // The chat's player takes the session while it is visible.
                 val geometry = runCatching { host.startDesktop(Presentation.HIDDEN) }.getOrNull()
                 Log.i(TAG, "$reason: desktop start for the app preview -> ${geometry != null}")
             }

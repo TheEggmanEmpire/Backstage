@@ -11,14 +11,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -34,12 +29,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import android.content.res.Configuration
-import android.view.Display
 import com.eggman.backstage.shell.ShellPage
-import com.eggman.backstage.shell.shellWideLayout
 import com.eggman.backstage.agent.api.Source
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.EntryRouter
@@ -61,9 +52,10 @@ import com.eggman.backstage.voice.WakeWord
 import kotlinx.coroutines.launch
 
 /**
- * The Agent tab of Backstage (opened from Home's "Agent" destination, the backstage://agent deep link, ASSIST, the share
- * target, PROCESS_TEXT, notifications, widgets and the bubble). Not a launcher entry: the one launcher icon opens
- * Dextop's Home. External intents only ever prefill the UI. Its fixed shell returns directly to Home, Linux or app Settings.
+ * The start screen of Backstage: the chat with the live desktop and the per-app screens above it, and the agent's own
+ * pages. Also opened by the backstage://agent deep link, ASSIST, the share target, PROCESS_TEXT, notifications, widgets
+ * and the bubble; external intents only ever prefill the UI. The launcher icon reaches it through Dextop's activity,
+ * which stays below it in the task and shows Linux, Settings and the desktop options.
  */
 class AgentScreenActivity : ComponentActivity() {
     private val vm: AgentViewModel by viewModels()
@@ -150,13 +142,13 @@ class AgentScreenActivity : ComponentActivity() {
             val group = SettingsGroup.parse(extras[EntryRouter.EXTRA_SETTINGS_GROUP] as? String).takeIf { own }
             if (group == null) {
                 // The list of all settings is the app's Settings page.
-                if (vm.settings.onboardingDone) openHome(this, ShellPage.SETTINGS)
+                if (vm.settings.onboardingDone) openPage(this, ShellPage.SETTINGS)
                 return
             }
             vm.settingsGroup.value = group
             vm.revealMcpTools.value = extras[EntryRouter.EXTRA_REVEAL_TOOLS] == true
         }
-        // The Agent destination opens the chat, not the settings page this activity showed before.
+        // The menu's Home opens the chat, not the settings page this activity showed before.
         if (own && action == EntryRouter.Action.None && vm.screen.value in settingsScreens) vm.screen.value = Screen.CHAT
         vm.handle(action, source)
     }
@@ -170,13 +162,14 @@ private val settingsScreens = setOf(Screen.SETTINGS, Screen.SKILLS, Screen.LICEN
 /** Kept so prototype code that references `ui.MainActivity` keeps compiling (the core's notification). */
 typealias MainActivity = AgentScreenActivity
 
-/** Same task, no transition. The explicit page survives cold starts and reordered warm activities. */
-internal fun openHome(activity: android.app.Activity, page: ShellPage = ShellPage.HOME) {
-    val home = com.eggman.backstage.notify.SessionNotification.openAppIntent(activity)
+/** Opens a page of the Flutter side in the same task, no transition. The page's name survives cold starts and reordered warm activities. */
+internal fun openPage(activity: android.app.Activity, page: ShellPage) {
+    val intent = (com.eggman.backstage.notify.SessionNotification.pagesIntent(activity) ?: return)
         .setFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         .putExtra(ShellPage.EXTRA, page.wireName)
+        .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
     runCatching {
-        activity.startActivity(home)
+        activity.startActivity(intent)
         @Suppress("DEPRECATION")
         activity.overridePendingTransition(0, 0)
     }
@@ -199,14 +192,14 @@ private fun AppRoot(vm: AgentViewModel) {
             onPauseOrDispose {}
         }
     }
-    val sub = screen == Screen.SETUP || screen == Screen.LICENSES || screen == Screen.SKILLS
     val scope = rememberCoroutineScope()
     val drawer = rememberDrawerState(DrawerValue.Closed)
     var setupFromSettings by rememberSaveable { mutableStateOf(false) }
-    val backToSettings = { activity?.let { openHome(it, ShellPage.SETTINGS) } ?: Unit }
+    val backToSettings = { activity?.let { openPage(it, ShellPage.SETTINGS) } ?: Unit }
     val back: () -> Unit = {
         when (screen) {
-            Screen.CHAT -> activity?.let { openHome(it) }
+            // The start screen: the app stays as it is behind the phone's home screen.
+            Screen.CHAT -> activity?.moveTaskToBack(true)
             Screen.SETTINGS, Screen.LICENSES -> backToSettings()
             Screen.SKILLS -> { vm.settingsGroup.value = SettingsGroup.INSTRUCTIONS; vm.screen.value = Screen.SETTINGS }
             Screen.SETUP -> { vm.screen.value = if (setupFromSettings) Screen.SETTINGS else Screen.CHAT; setupFromSettings = false }
@@ -216,34 +209,15 @@ private fun AppRoot(vm: AgentViewModel) {
     BackHandler(onBack = back)
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
     val menu: @Composable () -> Unit = { AgentMenuButton { scope.launch { drawer.open() } } }
-    val configuration = LocalConfiguration.current
-    val desktopWindow = runCatching { activity?.display?.displayId?.let { it != Display.DEFAULT_DISPLAY } == true }.getOrDefault(false) ||
-        (configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
-    val wide = shellWideLayout(configuration.screenWidthDp, desktopWindow,
-        configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-    val navigation: @Composable () -> Unit = {
-        ShellNavigation(wide, configuration.screenWidthDp, if (screen == Screen.SETTINGS) ShellPage.SETTINGS else null) { page ->
-            if (page == null) vm.screen.value = Screen.CHAT else activity?.let { openHome(it, page) }
-        }
-    }
-    // The rail stands beside the scaffold, so its background reaches the top and bottom edges of the window.
     AgentMenu(drawer, screen, onSelect = { target ->
         scope.launch { drawer.close() }
         when (target) {
             is MenuTarget.Agent -> vm.screen.value = target.screen
-            is MenuTarget.Page -> activity?.let { openHome(it, target.page) }
+            is MenuTarget.Page -> activity?.let { openPage(it, target.page) }
         }
-    }) { Row(Modifier.fillMaxSize()) {
-        val rail = !sub && wide
-        if (rail) navigation()
-        Scaffold(
-            Modifier.weight(1f).then(
-                if (rail) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier,
-            ),
-            snackbarHost = { SnackbarHost(host) },
-            bottomBar = { if (!sub && !wide) navigation() },
-        ) { padding ->
-            // The space of the bottom bar counts towards the keyboard, which covers it: no empty strip above the keyboard.
+    }) {
+        Scaffold(Modifier.fillMaxSize(), snackbarHost = { SnackbarHost(host) }) { padding ->
+            // The navigation bar's space counts towards the keyboard, which covers it: no empty strip above the keyboard.
             Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
                 val m = Modifier.weight(1f).fillMaxSize()
                 when (screen) {
@@ -270,7 +244,7 @@ private fun AppRoot(vm: AgentViewModel) {
                 }
             }
         }
-    } }
+    }
 }
 
 private fun refreshReadiness() {

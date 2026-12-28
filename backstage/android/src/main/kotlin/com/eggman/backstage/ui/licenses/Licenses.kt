@@ -38,7 +38,7 @@ object Licenses {
         "Dextop", "GPL-3.0-or-later", "https://github.com/NarYuki/Dextop",
         "The desktop (DeX-style) experience is upstream Dextop by NarYuki and contributors, modified by the Backstage " +
             "project: background and mini-window presentation, fork identity (package-specific shell paths, update " +
-            "check and repository link, Car Companion pinning, device-report address), the Agent tab and the desktop player on the home " +
+            "check and repository link, Car Companion pinning, device-report address), the agent and the desktop player on the home " +
             "screen, and the Backstage glue compiled into the app. Every change is published as patches with the " +
             "source; see NOTICE.md there.",
     )

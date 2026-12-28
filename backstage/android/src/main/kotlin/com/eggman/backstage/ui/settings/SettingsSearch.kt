@@ -100,7 +100,7 @@ internal object SettingsSearch {
         screen("Fresh desktop for automations", "Restart the desktop before scheduled, Tasker, broadcast or MCP runs; unsaved work is lost.", "restart clean reset windows schedule automation")
         desktop("Desktop popup", "How the desktop shows while you use other apps; popup window or background.", "dex window mini picture in picture pip floating background")
         desktop("Pop out when leaving the app", "Bring the running desktop back as a popup when you leave Backstage.", "dex window floating background exit")
-        desktop("Start desktop when Backstage opens", "Start the desktop in the Home player when it is not running.", "dex launch startup automatic boot")
+        desktop("Start desktop when Backstage opens", "Start the desktop on the start screen when it is not running.", "dex launch startup automatic boot")
         desktop("Mini window shape", "Rounded or Circle desktop popup.", "dex window circle rounded crop appearance")
         if (!PLAY_DISTRIBUTION) {
             desktop("Per-app screen size", "Like this phone, a foldable's inner or outer screen, small or large phone, tablet, or custom: Width in dp (240–1920), Height in dp (240–1920).", "hidden display resolution dimensions fold unfolded cover landscape portrait width height")

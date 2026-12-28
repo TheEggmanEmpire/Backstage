@@ -110,7 +110,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
                 color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ThreadButtons(vm)
         }
-        // the live desktop at the top (DeX desktop / Auto chip only); the popup chat does not get it.
+        // The per-app screens and the DeX desktop; the popup chat does not get them.
         val selected by vm.target.collectAsState()
         val hiddenChosen = (current?.resolvedTarget.takeIf { active } ?: selected) == Target.HIDDEN
         // Questions, Stop and the input row must stay reachable: what is above them scrolls once it needs too much room.
@@ -119,7 +119,7 @@ fun ChatScreen(vm: AgentViewModel, onOpenSetup: () -> Unit, modifier: Modifier =
         var screensCollapsed by remember { mutableStateOf(vm.settings.appScreensCollapsed) }
         com.eggman.backstage.ui.hidden.HiddenScreensPane(hiddenChosen, screensCollapsed, { screensCollapsed = it; vm.settings.appScreensCollapsed = it },
             Modifier.heightIn(max = (room * if (question != null) 0.25f else 0.55f).dp).verticalScroll(rememberScrollState()))
-        if (!hiddenChosen) DesktopPane(vm)
+        DesktopPane(vm, screensFirst = hiddenChosen, compact = question != null)
         if (!coreInstalled) Banner("The agent core is not available in this build.", null, null)
         else if (!active) com.eggman.backstage.agent.ReadinessCheck.setupProblems(state.ready).firstOrNull()?.let { Banner(it, "Fix", onOpenSetup) }
 

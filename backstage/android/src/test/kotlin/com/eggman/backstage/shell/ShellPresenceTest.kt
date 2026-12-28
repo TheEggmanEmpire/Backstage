@@ -13,12 +13,6 @@ class ShellPresenceTest {
         assertEquals(Decision.Nothing, ShellPresence.onAppVisible(Presentation.IN_APP, true, true))
     }
 
-    @Test fun automaticHomePreviewNeverPopsOutOnLeave() {
-        assertEquals(Decision.Nothing, ShellPresence.onAppLeft(Presentation.HIDDEN, true, keepHidden = true))
-        assertEquals(Decision.Present(Presentation.HIDDEN), ShellPresence.onAppLeft(Presentation.IN_APP, true, keepHidden = true))
-        assertEquals(Decision.Nothing, ShellPresence.onAppLeft(Presentation.FULL, true, keepHidden = true))
-    }
-
     @Test fun fullScreenIsLeftAlone() {
         assertEquals(Decision.Nothing, ShellPresence.onAppVisible(Presentation.FULL, true, true))
         assertEquals(Decision.Nothing, ShellPresence.onAppLeft(Presentation.FULL, true))

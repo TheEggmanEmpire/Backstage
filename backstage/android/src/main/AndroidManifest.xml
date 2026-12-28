@@ -228,9 +228,9 @@
         <!--  components END -->
 
         <!--  components -->
-        <!-- Agent app = the Agent tab of Backstage. NOT a launcher entry: the one launcher icon "Backstage" is Dextop's
-             launcher (Home), whose "Agent" destination opens this activity in the same task (taskAffinity.phone, like
-             Dextop's MainActivity). Still exported for its deep link (UI-only), share target and text selection.
+        <!-- Agent app = the start screen of Backstage. NOT a launcher entry: the one launcher icon "Backstage" is Dextop's
+             launcher, which leads here in the same task (taskAffinity.phone, like Dextop's MainActivity). Still
+             exported for its deep link (UI-only), share target and text selection.
              scripts/lib/verify_apk.py fails if it becomes a launcher again. -->
         <activity
             android:name="com.eggman.backstage.ui.AgentScreenActivity"

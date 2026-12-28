@@ -3,22 +3,25 @@ package com.eggman.backstage.robolectric
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasScrollAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
+import com.eggman.backstage.agent.api.Target
 import com.eggman.backstage.entry.AgentAccess
+import com.eggman.backstage.entry.EntryRouter
+import com.eggman.backstage.host.DesktopHost
+import com.eggman.backstage.host.DesktopHostExtras
+import com.eggman.backstage.notify.SessionNotification
 import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.surfaces.FakeAgent
 import com.eggman.backstage.surfaces.memorySettings
 import com.eggman.backstage.testutil.FakeDesktopHost
 import com.eggman.backstage.ui.AgentScreenActivity
+import com.eggman.backstage.ui.chat.DesktopPaneRules
 import com.eggman.backstage.ui.desktop.DesktopSettings
 import com.eggman.backstage.ui.settings.SettingsStores
 import org.junit.After
@@ -36,9 +39,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * One app, one launcher icon: Dextop's Home is the app's main screen and the agent is its Agent tab. The agent screen's
- * "Home" tab goes back to it (Dextop's activities are not part of the library, so they are registered here like the
- * merged app declares them).
+ * One start screen with a menu and no navigation bar. The Flutter pages live in Dextop's activity, which is not part of
+ * the library: it is registered here like the merged app declares it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp-xxhdpi")
@@ -46,7 +48,7 @@ class DesktopSettingsRobolectricTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     private val app: Application get() = RuntimeEnvironment.getApplication()
-    private val dextopUi get() = ComponentName(app.packageName, DesktopSettings.ACTIVITY)
+    private val pages get() = ComponentName(app.packageName, SessionNotification.HOME_ACTIVITY)
     private var scenario: ActivityScenario<AgentScreenActivity>? = null
 
     @Before fun setUp() {
@@ -59,17 +61,29 @@ class DesktopSettingsRobolectricTest {
         RoboSupport.resetProcess()
     }
 
-    private val button = hasText(DesktopSettings.LABEL) and hasClickAction()
+    private fun withPages() = shadowOf(app.packageManager).addActivityIfNotPresent(pages)
 
-    private fun withDextopUi() = shadowOf(app.packageManager).addActivityIfNotPresent(dextopUi)
-
-    private fun start() {
-        SettingsStores.set(memorySettings().apply { onboardingDone = true })
+    private fun start(target: Target = Target.DESKTOP) {
+        SettingsStores.set(memorySettings().apply { onboardingDone = true; defaultTarget = target })
         scenario = ActivityScenario.launch(Intent(app, AgentScreenActivity::class.java))
         compose.waitForIdle()
     }
 
-    private fun tab(label: String) = compose.onAllNodesWithText(label)[0].performClick().also { compose.waitForIdle() }
+    private fun menu(label: String) {
+        compose.onNodeWithContentDescription("Menu").performClick(); compose.waitForIdle()
+        compose.onAllNodesWithText(label).onLast().performClick(); compose.waitForIdle()
+    }
+
+    private fun assertOpened(page: ShellPage) {
+        val started = startedFromActivity()!!
+        assertEquals(pages, started.component)
+        assertEquals(page.wireName, started.getStringExtra(ShellPage.EXTRA))
+        assertEquals(EntryRouter.trustToken, started.getStringExtra(EntryRouter.EXTRA_TRUST))
+        // Same task, brought forward as it is, no transition.
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT != 0)
+        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0)
+        assertFalse(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
 
     private fun startedFromActivity(): Intent? {
         var started: Intent? = null
@@ -78,58 +92,104 @@ class DesktopSettingsRobolectricTest {
     }
 
     @Test fun theLibraryDeclaresNoLauncher() {
-        // The one launcher icon is Dextop's (Home, with the Agent tab); scripts/lib/verify_apk.py checks the merged APK.
+        // The one launcher icon is Dextop's (it leads to the start screen); scripts/lib/verify_apk.py checks the merged APK.
         val launchers = app.packageManager.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName), 0,
         ).map { it.activityInfo.name }
         assertEquals(emptyList<String>(), launchers)
     }
 
-    @Test fun opensDextopsUiExplicitlyAndOnlyWhenItIsPartOfTheApp() {
+    @Test fun theDesktopOptionsOpenOnlyWhenTheyArePartOfTheApp() {
         assertFalse(DesktopSettings.available(app))
         assertFalse(DesktopSettings.open(app))
         assertNull(shadowOf(app).nextStartedActivity)
 
-        withDextopUi()
+        withPages()
         assertTrue(DesktopSettings.available(app))
         assertTrue(DesktopSettings.open(app))
         val started = shadowOf(app).nextStartedActivity
-        assertEquals(dextopUi, started.component)
+        assertEquals(pages, started.component)
+        assertEquals("desktop", started.getStringExtra(ShellPage.EXTRA))
         assertNull("explicit, never an implicit MAIN/LAUNCHER intent", started.action)
-        // Outside an activity (application context) the trampoline needs a task of its own.
+        // Outside an activity (application context) the page needs a task of its own.
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
-    @Test fun homeTabReturnsToHomeWithoutClosingTheAiTab() {
-        val home = ComponentName(app.packageName, com.eggman.backstage.notify.SessionNotification.HOME_ACTIVITY)
-        shadowOf(app.packageManager).addActivityIfNotPresent(home)
-        AgentAccess.hostOverride = FakeDesktopHost(active = false)
+    @Test fun linuxAndSettingsOpenFromTheMenuAndTheAgentsPagesStayHere() {
+        withPages()
         start()
-        tab("Home")
-        val started = startedFromActivity()
-        assertEquals(home, started?.component)
-        // Same task, brought forward as it is (the chat stays alive behind it), no transition.
-        assertTrue(started!!.flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT != 0)
-        assertTrue(started.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0)
-        assertFalse(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
-        assertEquals("home", started.getStringExtra(ShellPage.EXTRA))
-    }
-    @Test fun linuxAndSettingsReturnToTheirAppPageAndTheMenuStaysLocal() {
-        val home = ComponentName(app.packageName, com.eggman.backstage.notify.SessionNotification.HOME_ACTIVITY)
-        shadowOf(app.packageManager).addActivityIfNotPresent(home)
-        start()
-        compose.onNodeWithContentDescription("Menu").performClick()
-        tab("Task history")
+        menu("Task history")
         compose.onNodeWithContentDescription("Refresh").assertExists()
         assertNull(startedFromActivity())
-        for ((label, page) in listOf("Linux" to "linux", "Settings" to "settings")) {
-            tab(label)
-            val started = startedFromActivity()!!
-            assertEquals(home, started.component)
-            assertEquals(page, started.getStringExtra(ShellPage.EXTRA))
-            assertTrue(started.flags and Intent.FLAG_ACTIVITY_REORDER_TO_FRONT != 0)
-            assertFalse(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        menu("Linux"); assertOpened(ShellPage.LINUX)
+        menu("Settings"); assertOpened(ShellPage.SETTINGS)
+    }
+
+    @Test fun backOnTheStartScreenLeavesTheAppOpen() {
+        withPages()
+        start()
+        scenario!!.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        scenario!!.onActivity { assertFalse(it.isFinishing) }
+        assertNull(startedFromActivity())
+    }
+
+    @Test fun theStartScreenStartsBothDesktops() {
+        withPages()
+        val host = FakeDesktopHost(active = false)
+        AgentAccess.hostOverride = host
+        start()
+        compose.onNodeWithText(DesktopPaneRules.START).performClick(); compose.waitForIdle()
+        compose.onNodeWithText(DesktopPaneRules.START_DEXTOP).performClick(); compose.waitForIdle()
+        assertOpened(ShellPage.START_DEXTOP)
+        assertFalse(host.active)
+        compose.onNodeWithText(DesktopPaneRules.START).performClick(); compose.waitForIdle()
+        compose.onNodeWithText(DesktopPaneRules.START_BACKGROUND).performClick(); compose.waitForIdle()
+        if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) {
+            // Without a privilege manager this build says what is missing instead.
+            compose.onNodeWithText("Close").assertExists()
+            assertFalse(host.active)
+            return
+        }
+        val until = System.currentTimeMillis() + 5_000 // started off the main thread (SurfaceScope)
+        while (!host.active && System.currentTimeMillis() < until) Thread.sleep(20)
+        assertTrue("start HIDDEN" in host.calls)
+    }
+
+    @Test fun theDesktopCanBeStoppedWhateverTheAgentsTarget() {
+        withPages()
+        for (target in listOf(Target.DESKTOP, Target.PHONE)) {
+            val host = FakeDesktopHost(active = true)
+            AgentAccess.hostOverride = host
+            start(target)
+            compose.onNodeWithContentDescription(DesktopPaneRules.STOP).performClick(); compose.waitForIdle()
+            assertTrue("$target", "stop" in host.calls)
+            scenario!!.close(); scenario = null
         }
     }
 
+    @Test fun theDesktopsResolutionIsChosenOnTheStartScreen() {
+        withPages()
+        var selected = "device"
+        AgentAccess.hostOverride = object : DesktopHost by FakeDesktopHost(active = false), DesktopHostExtras by NoExtras {
+            override fun resolutions() = listOf(DesktopHostExtras.Resolution("device", "Automatic", "2520 × 1080", selected == "device"),
+                DesktopHostExtras.Resolution("backstage:INNER_SCREEN", "Inner screen", "2184 × 1968", selected != "device"))
+            override fun selectResolution(id: String): Boolean { selected = id; return true }
+        }
+        start()
+        fun shown(text: String) = compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+        shown("DeX resolution: Automatic")
+        compose.onNodeWithText("DeX resolution: Automatic").performClick(); compose.waitForIdle()
+        compose.onNodeWithText("Inner screen").performClick(); compose.waitForIdle()
+        assertEquals("backstage:INNER_SCREEN", selected)
+        shown("DeX resolution: Inner screen")
+    }
+
+    private object NoExtras : DesktopHostExtras {
+        override fun setMiniStatus(text: String?) = Unit
+        override fun setMiniShape(shape: String) = false
+        override fun miniShape() = DesktopHostExtras.SHAPE_ROUNDED
+        override fun usePrivilegeProvider(provider: String) = false
+        override fun desktopAccessibilityComponent(): String? = null
+    }
 }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,10 +45,16 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.eggman.backstage.entry.EntryRouter
 import com.eggman.backstage.host.DesktopHosts
 import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.HiddenScreenHost
 import com.eggman.backstage.host.hidden
+import com.eggman.backstage.ui.AgentScreenActivity
+import com.eggman.backstage.ui.Choice
+import com.eggman.backstage.ui.ChoiceMenu
+import com.eggman.backstage.ui.settings.SettingsGroup
+import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -117,6 +124,7 @@ internal fun HiddenScreensPane(
                 color = if (it == opening.failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (collapsed) return@Column
+        if (hiddenChosen && keyboard == 0) AppScreenSizeMenu()
         // The conversation, questions and the input row come first: with little room left (keyboard, landscape, split
         // screen) only the titles and buttons stay.
         // The chat shows one live area at a time: next to the desktop only the titles and buttons stay.
@@ -151,4 +159,20 @@ internal fun HiddenScreensPane(
             }
         }
     }
+}
+
+/** The size of the next per-app screen; open ones keep theirs. */
+@Composable
+private fun AppScreenSizeMenu() {
+    val context = LocalContext.current
+    val settings = remember(context) { SettingsStores.get(context) }
+    var size by remember { mutableStateOf(settings.appScreenSize) }
+    val sizes by produceState(emptyList<AppScreens.SizeChoice>(), LocalConfiguration.current) {
+        value = withContext(Dispatchers.IO) { AppScreens.sizes(context) }
+    }
+    ChoiceMenu("Size of new screens", sizes.map { Choice(it.size, it.size.label, it.detail) }, size, onSelect = { size = it; settings.appScreenSize = it },
+        more = "Custom and pop-out size" to {
+            context.startActivity(android.content.Intent(context, AgentScreenActivity::class.java).putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
+                .putExtra(EntryRouter.EXTRA_SCREEN, "settings").putExtra(EntryRouter.EXTRA_SETTINGS_GROUP, SettingsGroup.DESKTOP.name))
+        })
 }

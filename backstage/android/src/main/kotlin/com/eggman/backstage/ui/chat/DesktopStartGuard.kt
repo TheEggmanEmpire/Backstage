@@ -12,6 +12,10 @@ internal object DesktopStartGuard {
     data class Action(val label: String, val run: (Context) -> Unit)
     data class Blocker(val title: String, val message: String, val actions: List<Action>)
 
+    /** Full screen and the popup are windows over other apps. */
+    val OVERLAY = Blocker("Display over other apps", "Allow Backstage to display over other apps for the full-screen or floating desktop.",
+        listOf(Action("Open settings") { start(it, Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${it.packageName}"))) }))
+
     fun blocker(context: Context): Blocker? =
         message(PlayDesktopPrerequisite.check(ShizukuSetup.current(context)))
 

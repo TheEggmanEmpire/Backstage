@@ -501,22 +501,57 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         return posted.await()
     }
 
+    /** The desktop that fits the screen in use. */
+    private fun deviceSpec(context: Context): DesktopStartProfile.Spec {
+        val metrics = android.util.DisplayMetrics()
+        val phone = context.getSystemService(DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        @Suppress("DEPRECATION")
+        phone?.getRealMetrics(metrics)
+        val fallback = context.resources.displayMetrics
+        return DesktopStartProfile.device(
+            metrics.widthPixels.takeIf { it > 0 } ?: fallback.widthPixels,
+            metrics.heightPixels.takeIf { it > 0 } ?: fallback.heightPixels,
+            metrics.density.takeIf { it > 0f } ?: fallback.density,
+        )
+    }
+
+    /** A foldable's own screens as resolutions, in landscape at the density of the screen in use. */
+    private fun ownScreens(context: Context, density: Int): List<Pair<String, ResolutionProfile>> =
+        com.eggman.backstage.host.DeviceScreens.choices(context).map { (size, screen) ->
+            size.label to ResolutionProfile("backstage:${size.name}", maxOf(screen.width, screen.height), minOf(screen.width, screen.height), density)
+        }
+
+    override fun resolutions(): List<DesktopHostExtras.Resolution> {
+        val context = appContext ?: return emptyList()
+        val device = deviceSpec(context)
+        val selected = context.getSharedPreferences(MirrorService.Backstage.FLUTTER_PREFS, Context.MODE_PRIVATE)
+            .getString("flutter.selected_resolution_id", null) ?: "device"
+        val own = ownScreens(context, device.density)
+        val saved = ResolutionRepository(context, TAG).profiles(device.density).filter { p -> !p.device && own.none { it.second.id == p.id } }
+        val known = selected == "device" || own.any { it.second.id == selected } || saved.any { it.id == selected }
+        return listOf(DesktopHostExtras.Resolution("device", "Automatic", "${device.width} × ${device.height}", selected == "device" || !known)) +
+            own.map { (label, p) -> DesktopHostExtras.Resolution(p.id, label, "${p.width} × ${p.height}", p.id == selected) } +
+            saved.map { DesktopHostExtras.Resolution(it.id, "${it.width} × ${it.height}", "${it.density} dpi", it.id == selected) }
+    }
+
+    override fun selectResolution(id: String): Boolean {
+        val context = appContext ?: return false
+        if (geometry() != null) return false
+        val repository = ResolutionRepository(context, TAG)
+        val density = deviceSpec(context).density
+        ownScreens(context, density).firstOrNull { it.second.id == id }?.let { repository.save(it.second, density) }
+        if (id != "device" && repository.profiles(density).none { it.id == id }) return false
+        repository.select(id)
+        return true
+    }
+
     /** Port of Dextop's own start computation (DesktopStartProfile) over its Flutter preferences. */
     private fun backgroundStartSpec(context: Context): DesktopStartProfile.Spec {
         desktopProfileFallback = null
         val prefs = context.getSharedPreferences(MirrorService.Backstage.FLUTTER_PREFS, Context.MODE_PRIVATE)
         val all = prefs.all
         val selected = all["flutter.selected_resolution_id"] as? String ?: "device"
-        val metrics = android.util.DisplayMetrics()
-        val phone = context.getSystemService(DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)
-        @Suppress("DEPRECATION")
-        phone?.getRealMetrics(metrics)
-        val fallback = context.resources.displayMetrics
-        val device = DesktopStartProfile.device(
-            metrics.widthPixels.takeIf { it > 0 } ?: fallback.widthPixels,
-            metrics.heightPixels.takeIf { it > 0 } ?: fallback.heightPixels,
-            metrics.density.takeIf { it > 0f } ?: fallback.density,
-        )
+        val device = deviceSpec(context)
         val profile = if (selected == "device") device else {
             ResolutionRepository(context, TAG).profiles(device.density)
                 .firstOrNull { !it.device && it.id == selected }
@@ -573,9 +608,6 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
     override fun setPresentation(presentation: DesktopHost.Presentation): Boolean {
         if (externalDesktop()) return presentation == DesktopHost.Presentation.FULL
         if (presentation == DesktopHost.Presentation.NONE || geometry() == null) return false
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            com.eggman.backstage.shell.ShellLifecycle.homePreview.onPresentationRequested()
-        } else main.post { com.eggman.backstage.shell.ShellLifecycle.homePreview.onPresentationRequested() }
         val mode = PresentationNames.wireName(presentation)
         if (Looper.myLooper() == Looper.getMainLooper()) return MirrorService.Backstage.setPresentation(mode)
         val result = AtomicReference(false)
@@ -618,19 +650,22 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
     /** The popup's chat panel: the MINI tile keeps clear of its top edge (null: closed). */
     override fun setMiniPanelTop(top: Int?) = MirrorService.Backstage.setMiniPanelTop(top)
 
-    /** The agent chat's live player: shares MirrorService's player slot with Home's (BackstageShell.playerOwner). */
+    private var playerSurface: android.view.Surface? = null
+
+    /** The start screen's live player. Without it the display renders into the background sink. */
     override fun setChatPlayerSurface(surface: android.view.Surface?): Boolean {
         if (Looper.myLooper() != Looper.getMainLooper()) return false
-        val owner = BackstageShell.playerOwner
         return runCatching {
-            if (surface != null) owner.chatAttached(surface) else owner.chat?.let(owner::chatDetached)
+            // Another player's surface stays bound when this one goes.
+            if (surface != null || MirrorService.Backstage.playerSurface === playerSurface) MirrorService.Backstage.setPlayerSurface(surface)
+            playerSurface = surface
             true
         }.getOrDefault(false)
     }
 
-    /** A touch on the agent chat's player, in desktop pixels: forwarded like Home's player touches. */
+    /** A touch on the live player, in desktop pixels. */
     override fun playerTouch(action: Int, x: Float, y: Float): Boolean =
-        runCatching { BackstageShell.chatTouch(action, x, y) }.getOrDefault(false)
+        runCatching { BackstageShell.playerTouch(action, x, y) }.getOrDefault(false)
 
     override fun miniShape(): String =
         appContext?.let { MirrorService.Backstage.miniShape(it) } ?: MirrorService.Backstage.SHAPE_ROUNDED

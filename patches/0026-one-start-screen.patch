@@ -1,0 +1,3019 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 19:58:17 +0900
+Subject: [PATCH] one-start-screen
+
+---
+ .../moe/n4tsu/dextop/DextopLaunchIntent.kt    |   4 +-
+ .../n4tsu/dextop/DextopLauncherActivity.kt    |  23 +
+ .../n4tsu/dextop/linux/LinuxSessionService.kt |   2 +-
+ .../moe/n4tsu/dextop/linux/LinuxStoreJobs.kt  |   2 +-
+ lib/backstage_app_screens.dart                | 608 ------------
+ lib/backstage_settings.dart                   |   1 -
+ lib/backstage_shell.dart                      | 711 ++------------
+ lib/home_content.dart                         | 204 ++--
+ lib/home_screen.dart                          |  36 +-
+ lib/main.dart                                 |   4 -
+ lib/play_desktop_start.dart                   |  12 -
+ test/backstage_shell_test.dart                | 898 +++---------------
+ test/control_screen_test.dart                 |  12 +-
+ test/play_desktop_start_test.dart             |  11 +-
+ 14 files changed, 356 insertions(+), 2172 deletions(-)
+ delete mode 100644 lib/backstage_app_screens.dart
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLaunchIntent.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLaunchIntent.kt
+index 5664539367ef58d135a0028857b5327454f6216e..898f12092649584d6fc4612539e73a35c1588fd4 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLaunchIntent.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLaunchIntent.kt
+@@ -12,10 +12,12 @@ import android.content.Intent
+  * launcher intent (MAIN + LAUNCHER, the package, NEW_TASK). Nullable like the call it replaces; preserves upstream ids.
+  */
+ internal object DextopLaunchIntent {
+-    fun forOwnUi(context: Context): Intent? =
++    /** [page]: one of the Flutter pages by its name; without it the app opens as the user left it. */
++    fun forOwnUi(context: Context, page: com.eggman.backstage.shell.ShellPage? = null): Intent? =
+         Intent(Intent.ACTION_MAIN)
+             .addCategory(Intent.CATEGORY_LAUNCHER)
+             .setPackage(context.packageName)
+             .setClassName(context.packageName, DextopLauncherActivity::class.java.name)
+             .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++            .apply { page?.let { putExtra(com.eggman.backstage.shell.ShellPage.EXTRA, it.wireName) } }
+ }
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+index 617a74d03804869aa2d4d33ecb0fa9c007c3a31d..30cbc6927290ce9f07d46fd778372f4cffe60069 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+@@ -26,6 +26,29 @@ class DextopLauncherActivity : Activity() {
+             finish()
+             return
+         }
++        val page = intent.getStringExtra(com.eggman.backstage.shell.ShellPage.EXTRA)
++        if (launchDisplayId == Display.DEFAULT_DISPLAY && page != null) {
++            launch(Intent(this, MainActivity::class.java)
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
++                .putExtra(com.eggman.backstage.shell.ShellPage.EXTRA, page), null)
++            return
++        }
++        // The open app comes back as the user left it. A restart (CLEAR_TASK) opens it anew.
++        if (launchDisplayId == Display.DEFAULT_DISPLAY && intent.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK == 0) {
++            val phoneTask = MainActivity.phoneTaskId()
++            // Android keeps the task when it ends the process; without a desktop or monitor it can only be the phone's.
++            val phoneOnly = !MirrorService.isActive() && BackstageShellHooks.externalDex?.invoke() != true
++            val pages = setOf(MainActivity::class.java.name, com.eggman.backstage.ui.AgentScreenActivity::class.java.name)
++            val open = getSystemService(android.app.ActivityManager::class.java).appTasks.firstOrNull {
++                val info = runCatching { it.taskInfo }.getOrNull() ?: return@firstOrNull false
++                if (phoneTask != -1) info.taskId == phoneTask
++                else phoneOnly && info.baseIntent.component?.className in pages
++            }
++            if (open != null && runCatching { open.moveToFront() }.isSuccess) {
++                finish()
++                return
++            }
++        }
+         val desktopLaunch = MirrorService.isActive() && launchDisplayId != Display.DEFAULT_DISPLAY
+         val destination = if (desktopLaunch) DesktopActivity::class.java else MainActivity::class.java
+         val flags = if (desktopLaunch) {
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
+index 3e57c59e1b836db2fdcdc862e2b234ddba790c50..d29219afbc784d732e075ebb5e28044df2f6c936 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxSessionService.kt
+@@ -146,7 +146,7 @@ class LinuxSessionService : Service(), LinuxContainerClient.Listener {
+         val text = if (apps.isEmpty()) t("uiNoAppsRunning")
+             else moe.n4tsu.dextop.InlineStrings.format(t("ui0AppsRunning"), apps.size) + apps.joinToString(", ")
+         val open = PendingIntent.getActivity(this, 0,
+-            moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(this)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++            moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(this, com.eggman.backstage.shell.ShellPage.LINUX)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                 ?: Intent(), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+         return Notification.Builder(this, CHANNEL_RUNNING)
+             .setSmallIcon(moe.n4tsu.dextop.R.drawable.ic_qs_dextop)
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
+index ae315877649e6279d1717b228fa64ddc9fe86415..82042b6409575bc1ea61ddea48bc286bfdbce130 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxStoreJobs.kt
+@@ -110,7 +110,7 @@ internal object LinuxStoreJobs {
+                     else -> text("uiInstalling")
+                 } + if (job.percent >= 0) " ${"%.1f".format(java.util.Locale.ROOT, job.percent.coerceIn(0.0, 100.0))}%" else ""
+             }
+-            val intent = moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(context)
++            val intent = moe.n4tsu.dextop.DextopLaunchIntent.forOwnUi(context, com.eggman.backstage.shell.ShellPage.LINUX)
+             val pending = intent?.let { android.app.PendingIntent.getActivity(context, job.notificationId, it,
+                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE) }
+             val notification = android.app.Notification.Builder(context, channel)
+diff --git a/lib/backstage_app_screens.dart b/lib/backstage_app_screens.dart
+deleted file mode 100644
+index 2aa6cd453cc4feb10c16ec89fd808d10e8dcf59e..0000000000000000000000000000000000000000
+--- a/lib/backstage_app_screens.dart
++++ /dev/null
+@@ -1,608 +0,0 @@
+-part of 'main.dart';
+-
+-// Backstage: Home's two places apps can run in besides the phone's own screen. "DeX" is the live desktop player,
+-// "Per-app screens" shows every app that runs on a screen of its own: live and touchable, with pop-out, full screen and
+-// close, and a button that opens one more. Native side: BackstageShell.kt (appScreen* methods and the picture view).
+-
+-class BackstageAppScreen {
+-  const BackstageAppScreen({
+-    required this.owner,
+-    required this.title,
+-    required this.width,
+-    required this.height,
+-    required this.poppedOut,
+-    required this.agentWorking,
+-    this.package,
+-  });
+-
+-  factory BackstageAppScreen.parse(Map<Object?, Object?> map) =>
+-      BackstageAppScreen(
+-        owner: map['owner'] as String? ?? '',
+-        title: map['title'] as String? ?? '',
+-        width: (map['width'] as num?)?.toInt() ?? 0,
+-        height: (map['height'] as num?)?.toInt() ?? 0,
+-        poppedOut: map['poppedOut'] == true,
+-        agentWorking: map['agentWorking'] == true,
+-        package: map['package'] as String?,
+-      );
+-
+-  final String owner;
+-  final String title;
+-  final int width;
+-  final int height;
+-  final bool poppedOut;
+-  final bool agentWorking;
+-
+-  /// The app in front there, for its icon.
+-  final String? package;
+-
+-  double get aspect => width > 0 && height > 0 ? width / height : 9 / 20;
+-}
+-
+-/// A size new per-app screens can have.
+-class BackstageScreenSize {
+-  const BackstageScreenSize({
+-    required this.id,
+-    required this.label,
+-    required this.detail,
+-    required this.width,
+-    required this.height,
+-  });
+-
+-  factory BackstageScreenSize.parse(Map<Object?, Object?> map) =>
+-      BackstageScreenSize(
+-        id: map['id'] as String? ?? '',
+-        label: map['label'] as String? ?? '',
+-        detail: map['detail'] as String? ?? '',
+-        width: (map['width'] as num?)?.toInt() ?? 0,
+-        height: (map['height'] as num?)?.toInt() ?? 0,
+-      );
+-
+-  final String id;
+-  final String label;
+-  final String detail;
+-  final int width;
+-  final int height;
+-
+-  /// One of a foldable's own screens; [width] and [height] are its pixels.
+-  bool get builtIn => id.endsWith('_SCREEN');
+-}
+-
+-class BackstageSizeEntry {
+-  const BackstageSizeEntry(this.label, this.detail, this.selected, this.onTap);
+-
+-  final String label;
+-  final String detail;
+-  final bool selected;
+-  final VoidCallback onTap;
+-}
+-
+-/// A tile that shows the chosen size and opens a menu with the others.
+-class BackstageSizeMenu extends StatelessWidget {
+-  const BackstageSizeMenu({
+-    super.key,
+-    required this.title,
+-    required this.selected,
+-    required this.entries,
+-    required this.moreLabel,
+-    required this.onMore,
+-    this.note,
+-    this.enabled = true,
+-  });
+-
+-  final String title;
+-  final String selected;
+-  final String? note;
+-  final bool enabled;
+-  final List<BackstageSizeEntry> entries;
+-  final String moreLabel;
+-  final VoidCallback onMore;
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final colors = Theme.of(context).colorScheme;
+-    return Padding(
+-      padding: const EdgeInsets.only(bottom: 12),
+-      child: PopupMenuButton<VoidCallback>(
+-        tooltip: title,
+-        position: PopupMenuPosition.under,
+-        onSelected: (choose) => choose(),
+-        itemBuilder: (context) => [
+-          for (final entry in entries)
+-            PopupMenuItem(
+-              value: entry.onTap,
+-              enabled: enabled,
+-              child: ListTile(
+-                contentPadding: EdgeInsets.zero,
+-                enabled: enabled,
+-                leading: Icon(
+-                  entry.selected
+-                      ? M3EIcons.check_circle_rounded
+-                      : M3EIcons.monitor_rounded,
+-                  color: entry.selected ? colors.primary : null,
+-                ),
+-                title: Text(entry.label),
+-                subtitle: Text(entry.detail),
+-              ),
+-            ),
+-          const PopupMenuDivider(),
+-          PopupMenuItem(
+-            value: onMore,
+-            child: ListTile(
+-              contentPadding: EdgeInsets.zero,
+-              leading: const Icon(M3EIcons.tune_rounded),
+-              title: Text(moreLabel),
+-            ),
+-          ),
+-        ],
+-        child: IgnorePointer(
+-          child: DextopGroup(
+-            children: [
+-              M3EListItem(
+-                leading: const Icon(M3EIcons.monitor_rounded),
+-                headline: title,
+-                supportingText: note == null ? selected : '$selected. $note',
+-                trailing: const Icon(M3EIcons.expand_more_rounded),
+-              ),
+-            ],
+-          ),
+-        ),
+-      ),
+-    );
+-  }
+-}
+-
+-enum BackstageHomeTab { desktop, appScreens }
+-
+-/// The tab Home shows: the user's choice, otherwise the desktop unless only per-app screens are in use.
+-BackstageHomeTab backstageHomeTab(
+-  BackstageHomeTab? chosen, {
+-  required bool desktopRunning,
+-  required int appScreens,
+-}) =>
+-    chosen ??
+-    (!desktopRunning && appScreens > 0
+-        ? BackstageHomeTab.appScreens
+-        : BackstageHomeTab.desktop);
+-
+-class BackstageHomeScreens extends StatefulWidget {
+-  const BackstageHomeScreens({
+-    super.key,
+-    required this.desktopSize,
+-    required this.onSizeSettings,
+-  });
+-
+-  /// The resolution menu of the desktop, given a foldable's own screens.
+-  final Widget Function(List<BackstageScreenSize> own) desktopSize;
+-  final VoidCallback onSizeSettings;
+-
+-  @override
+-  State<BackstageHomeScreens> createState() => _BackstageHomeScreensState();
+-}
+-
+-class _BackstageHomeScreensState extends State<BackstageHomeScreens>
+-    with WidgetsBindingObserver {
+-  static const pictureView = 'com.eggman.backstage/app_screen';
+-
+-  bool foreground = true;
+-  bool refreshing = false;
+-  bool reportedShown = false;
+-  bool desktopAvailable = false;
+-  bool desktopRunning = false;
+-  BackstageHomeTab? chosen;
+-
+-  /// Null where Home offers no per-app screens: then only the desktop player shows.
+-  List<BackstageAppScreen>? screens;
+-  List<BackstageScreenSize> sizes = const [];
+-  String? size;
+-  bool canAdd = false;
+-  String? problem;
+-  String? opening;
+-  String? failure;
+-  Timer? poll;
+-
+-  bool get visible => foreground && BackstageShellBridge.homeVisible.value;
+-
+-  @override
+-  void initState() {
+-    super.initState();
+-    final state = WidgetsBinding.instance.lifecycleState;
+-    foreground = state == null || state == AppLifecycleState.resumed;
+-    WidgetsBinding.instance.addObserver(this);
+-    BackstageShellBridge.homeVisible.addListener(visibilityChanged);
+-    poll = Timer.periodic(const Duration(seconds: 1), (_) => refresh());
+-    refresh();
+-  }
+-
+-  @override
+-  void dispose() {
+-    WidgetsBinding.instance.removeObserver(this);
+-    BackstageShellBridge.homeVisible.removeListener(visibilityChanged);
+-    poll?.cancel();
+-    super.dispose();
+-  }
+-
+-  @override
+-  void didChangeAppLifecycleState(AppLifecycleState state) {
+-    foreground = state == AppLifecycleState.resumed;
+-    visibilityChanged();
+-  }
+-
+-  /// Tells the app whether the user works with the per-app screens here. Leaving the app changes nothing: what was
+-  /// shown then decides whether the only screen pops out.
+-  void reportShown() {
+-    if (!foreground) return;
+-    final shown =
+-        BackstageShellBridge.homeVisible.value &&
+-        (screens?.isNotEmpty ?? false) &&
+-        currentTab == BackstageHomeTab.appScreens;
+-    if (shown == reportedShown) return;
+-    reportedShown = shown;
+-    BackstageShellBridge.invoke<bool>('appScreensShown', shown);
+-  }
+-
+-  BackstageHomeTab get currentTab {
+-    final count = screens?.length ?? 0;
+-    if (screens == null) return BackstageHomeTab.desktop;
+-    // Nothing to choose between: Home shows no tabs then.
+-    if (!desktopRunning && count == 0 && opening == null) {
+-      return BackstageHomeTab.desktop;
+-    }
+-    // Without a desktop to play here (it runs on a monitor) there are no tabs to choose from.
+-    if (!desktopAvailable) {
+-      return count > 0 ? BackstageHomeTab.appScreens : BackstageHomeTab.desktop;
+-    }
+-    return backstageHomeTab(
+-      chosen,
+-      desktopRunning: desktopRunning,
+-      appScreens: count,
+-    );
+-  }
+-
+-  void visibilityChanged() {
+-    if (mounted) setState(() {});
+-    reportShown();
+-    refresh();
+-  }
+-
+-  Future<void> refresh() async {
+-    if (refreshing || !visible) return;
+-    refreshing = true;
+-    final state = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
+-      'appScreens',
+-    );
+-    // Without per-app screens the desktop still offers a foldable's screens.
+-    final offered = state == null
+-        ? await BackstageShellBridge.invoke<List<Object?>>('deviceScreens')
+-        : state['sizes'] as List<Object?>?;
+-    refreshing = false;
+-    if (!mounted) return;
+-    setState(() {
+-      screens = (state?['screens'] as List<Object?>?)
+-          ?.whereType<Map<Object?, Object?>>()
+-          .map(BackstageAppScreen.parse)
+-          .toList();
+-      sizes = [
+-        for (final map in offered ?? const [])
+-          if (map is Map<Object?, Object?>) BackstageScreenSize.parse(map),
+-      ];
+-      size = state?['size'] as String?;
+-      canAdd = state?['canAdd'] == true;
+-      problem = state?['problem'] as String?;
+-      opening = state?['opening'] as String?;
+-      failure = state?['failure'] as String?;
+-    });
+-    reportShown();
+-  }
+-
+-  Future<void> act(String method, [String? owner]) async {
+-    await BackstageShellBridge.invoke<bool>(
+-      method,
+-      owner == null ? null : {'owner': owner},
+-    );
+-    await refresh();
+-  }
+-
+-  void desktopChanged(bool available, bool running) {
+-    if (!mounted ||
+-        (available == desktopAvailable && running == desktopRunning)) {
+-      return;
+-    }
+-    setState(() {
+-      desktopAvailable = available;
+-      desktopRunning = running;
+-    });
+-    reportShown();
+-  }
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    final open = screens;
+-    final count = open?.length ?? 0;
+-    final tabs =
+-        open != null &&
+-        desktopAvailable &&
+-        (desktopRunning || count > 0 || opening != null);
+-    final tab = currentTab;
+-    final showScreens = open != null && tab == BackstageHomeTab.appScreens;
+-    return Column(
+-      crossAxisAlignment: CrossAxisAlignment.stretch,
+-      children: [
+-        if (tabs) ...[
+-          DextopChoiceGroup<BackstageHomeTab>(
+-            key: const ValueKey('backstage-home-tabs'),
+-            choices: [
+-              (
+-                BackstageHomeTab.desktop,
+-                'DeX',
+-                M3EIcons.desktop_windows_outlined,
+-              ),
+-              (
+-                BackstageHomeTab.appScreens,
+-                count > 0 ? 'Per-app screens · $count' : 'Per-app screens',
+-                M3EIcons.smartphone_rounded,
+-              ),
+-            ],
+-            selected: tab,
+-            onSelected: (choice) {
+-              setState(() => chosen = choice);
+-              reportShown();
+-            },
+-          ),
+-          const SizedBox(height: 12),
+-        ],
+-        BackstageLivePlayer(
+-          // Stays the same player when the tabs above it come and go.
+-          key: const ValueKey('backstage-desktop-player'),
+-          active: !showScreens,
+-          onDesktopChanged: desktopChanged,
+-        ),
+-        if (tabs && !showScreens && !desktopRunning)
+-          const Padding(
+-            padding: EdgeInsets.only(bottom: 16),
+-            child: Text('DeX is not running. Start it below.'),
+-          ),
+-        if (!showScreens)
+-          widget.desktopSize([
+-            for (final size in sizes)
+-              if (size.builtIn) size,
+-          ]),
+-        if (showScreens) ...[sizeMenu(), appScreensCard(open)],
+-        if (open != null && !tabs && !showScreens) ...[
+-          sizeMenu(),
+-          Padding(
+-            padding: const EdgeInsets.only(bottom: 16),
+-            child: M3EButton.outlined(
+-              key: const ValueKey('backstage-first-app-screen'),
+-              onPressed: canAdd ? () => act('appScreenPick') : null,
+-              icon: const Icon(M3EIcons.add_to_home_screen),
+-              label: const Text('Open an app on its own screen'),
+-            ),
+-          ),
+-        ],
+-        if (!showScreens && (opening != null || failure != null)) statusLine(),
+-      ],
+-    );
+-  }
+-
+-  /// The size of the next per-app screen; open ones keep theirs.
+-  Widget sizeMenu() {
+-    final current = sizes.where((item) => item.id == size).firstOrNull;
+-    if (current == null) return const SizedBox.shrink();
+-    return BackstageSizeMenu(
+-      key: const ValueKey('backstage-app-screen-size'),
+-      title: 'Size of new per-app screens',
+-      selected: '${current.label} · ${current.detail}',
+-      entries: [
+-        for (final item in sizes)
+-          BackstageSizeEntry(
+-            item.label,
+-            item.detail,
+-            item.id == size,
+-            () async {
+-              await BackstageShellBridge.invoke<bool>('appScreenSize', item.id);
+-              await refresh();
+-            },
+-          ),
+-      ],
+-      moreLabel: 'Custom and pop-out size',
+-      onMore: widget.onSizeSettings,
+-    );
+-  }
+-
+-  Widget statusLine() {
+-    final colors = Theme.of(context).colorScheme;
+-    final failed = opening == null && failure != null;
+-    final text = opening != null ? 'Opening $opening…' : failure ?? problem;
+-    if (text == null) return const SizedBox.shrink();
+-    return Padding(
+-      padding: const EdgeInsets.only(bottom: 8),
+-      child: Text(
+-        text,
+-        style: Theme.of(context).textTheme.bodySmall
+-            ?.copyWith(color: failed ? colors.error : colors.onSurfaceVariant),
+-      ),
+-    );
+-  }
+-
+-  Widget appScreensCard(List<BackstageAppScreen> open) {
+-    final height = (MediaQuery.sizeOf(context).height * 0.5).clamp(
+-      240.0,
+-      560.0,
+-    );
+-    return Padding(
+-      padding: const EdgeInsets.only(bottom: 16),
+-      child: M3ECard(
+-        key: const ValueKey('backstage-app-screens'),
+-        variant: M3ECardVariant.filled,
+-        borderRadius: BorderRadius.circular(dextopGroupOuterRadius),
+-        padding: const EdgeInsets.all(12),
+-        child: Column(
+-          crossAxisAlignment: CrossAxisAlignment.stretch,
+-          children: [
+-            Row(
+-              children: [
+-                Expanded(
+-                  child: Text(
+-                    open.isEmpty ? 'No app is open' : 'Apps on their own',
+-                    style: Theme.of(context).textTheme.titleSmall,
+-                  ),
+-                ),
+-                M3EButton.tonal(
+-                  size: M3EButtonSize.sm,
+-                  key: const ValueKey('backstage-add-app-screen'),
+-                  onPressed: canAdd ? () => act('appScreenPick') : null,
+-                  icon: const Icon(M3EIcons.add),
+-                  label: const Text('Open app'),
+-                ),
+-              ],
+-            ),
+-            const SizedBox(height: 8),
+-            statusLine(),
+-            if (open.isNotEmpty)
+-              Center(
+-                child: SingleChildScrollView(
+-                  scrollDirection: Axis.horizontal,
+-                  child: Row(
+-                    children: [
+-                      for (final screen in open)
+-                        Padding(
+-                          key: ValueKey('app-screen-${screen.owner}'),
+-                          padding: const EdgeInsets.symmetric(horizontal: 6),
+-                          child: appScreen(screen, height),
+-                        ),
+-                    ],
+-                  ),
+-                ),
+-              ),
+-          ],
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Widget appScreen(BackstageAppScreen screen, double maxHeight) {
+-    // A landscape screen is as wide as the card at most and only as high as its picture.
+-    final widest = max(
+-      152.0,
+-      min(MediaQuery.sizeOf(context).width - 68, 560.0),
+-    );
+-    final width = max(152.0, min(maxHeight * screen.aspect, widest));
+-    final height = min(maxHeight, max(width / screen.aspect, 120.0));
+-    return SizedBox(
+-      width: width,
+-      child: Column(
+-        children: [
+-          ClipRRect(
+-            borderRadius: BorderRadius.circular(12),
+-            child: SizedBox(
+-              width: width,
+-              height: height,
+-              child: ColoredBox(
+-                color: Colors.black,
+-                child: screen.poppedOut
+-                    ? Center(
+-                        child: M3EButton.tonal(
+-                          size: M3EButtonSize.sm,
+-                          onPressed: () => act('appScreenPopIn', screen.owner),
+-                          child: const Text(
+-                            'Popped out. Show here',
+-                            textAlign: TextAlign.center,
+-                          ),
+-                        ),
+-                      )
+-                    : visible
+-                    ? AndroidView(
+-                        viewType: pictureView,
+-                        creationParams: screen.owner,
+-                        creationParamsCodec: const StandardMessageCodec(),
+-                        // The app gets the finger at once; Home scrolls beside the picture.
+-                        gestureRecognizers: {
+-                          Factory<OneSequenceGestureRecognizer>(
+-                            EagerGestureRecognizer.new,
+-                          ),
+-                        },
+-                      )
+-                    : null,
+-              ),
+-            ),
+-          ),
+-          const SizedBox(height: 6),
+-          Row(
+-            mainAxisAlignment: MainAxisAlignment.center,
+-            children: [
+-              if (screen.package case final package?) ...[
+-                BackstageAppIcon(key: ValueKey(package), package: package),
+-                const SizedBox(width: 6),
+-              ],
+-              Flexible(
+-                child: Text(
+-                  screen.title,
+-                  maxLines: 1,
+-                  overflow: TextOverflow.ellipsis,
+-                ),
+-              ),
+-            ],
+-          ),
+-          Row(
+-            mainAxisAlignment: MainAxisAlignment.center,
+-            children: [
+-              M3EIconButton(
+-                variant: M3EIconButtonVariant.standard,
+-                tooltip: 'Pop out',
+-                onPressed: () => act('appScreenPopOut', screen.owner),
+-                icon: const Icon(M3EIcons.picture_in_picture_alt_outlined),
+-              ),
+-              M3EIconButton(
+-                variant: M3EIconButtonVariant.standard,
+-                tooltip: 'Full screen',
+-                onPressed: () => act('appScreenFull', screen.owner),
+-                icon: const Icon(M3EIcons.fullscreen),
+-              ),
+-              M3EIconButton(
+-                variant: M3EIconButtonVariant.standard,
+-                tooltip: screen.agentWorking
+-                    ? 'Stop the agent and close its screen'
+-                    : 'Close the app and its screen',
+-                onPressed: () => act('appScreenClose', screen.owner),
+-                icon: const Icon(M3EIcons.close),
+-              ),
+-            ],
+-          ),
+-        ],
+-      ),
+-    );
+-  }
+-}
+-
+-/// An app's icon, asked for once per app; empty while it loads or when the app has none.
+-class BackstageAppIcon extends StatefulWidget {
+-  const BackstageAppIcon({super.key, required this.package});
+-
+-  final String package;
+-
+-  static final Map<String, Future<Uint8List?>> _icons = {};
+-
+-  @override
+-  State<BackstageAppIcon> createState() => _BackstageAppIconState();
+-}
+-
+-class _BackstageAppIconState extends State<BackstageAppIcon> {
+-  late final Future<Uint8List?> icon = BackstageAppIcon._icons.putIfAbsent(
+-    widget.package,
+-    () =>
+-        BackstageShellBridge.invoke<Uint8List>('appScreenIcon', widget.package),
+-  );
+-
+-  @override
+-  Widget build(BuildContext context) => SizedBox.square(
+-    dimension: 20,
+-    child: FutureBuilder<Uint8List?>(
+-      future: icon,
+-      builder: (context, loaded) => switch (loaded.data) {
+-        final bytes? => Image.memory(bytes, gaplessPlayback: true),
+-        null => const SizedBox.shrink(),
+-      },
+-    ),
+-  );
+-}
+diff --git a/lib/backstage_settings.dart b/lib/backstage_settings.dart
+index fa2b5eb143bb165336ec5116f82da3455e3080a2..b9490e7ea19d59d204c9a2ca9416f3a38a035512 100644
+--- a/lib/backstage_settings.dart
++++ b/lib/backstage_settings.dart
+@@ -112,7 +112,6 @@ extension _BackstageSettings on _HomeScreenState {
+     String screen = 'settings',
+     bool tools = false,
+   }) {
+-    BackstageShellBridge.homeVisible.value = false;
+     BackstageShellBridge.openAgent(screen: screen, group: group, tools: tools);
+   }
+ 
+diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index ec6be3c6b2ee85a00d8ff34d34abb7f883be4303..93f5baf6e4639a2976c5fe814d7ac33385a75f54 100644
+--- a/lib/backstage_shell.dart
++++ b/lib/backstage_shell.dart
+@@ -1,12 +1,10 @@
+ part of 'main.dart';
+ 
+-// Backstage (patch 0005-backstage-shell): the app shell around Dextop's Home.
++// The shell around Dextop's pages.
+ //
+-// * One launcher icon "Backstage" opens this Home. Its second destination, "Agent", opens Backstage's agent screen
+-//   (a native activity in the same task, shown without a transition); Dextop's own page indices stay unchanged.
+-// * The live desktop plays at the top of Home: the running desktop renders into a Flutter texture (presentation
+-//   IN_APP, see MirrorService.Backstage); touches on it go to the desktop. Full screen / Pop out / Background / Stop.
+-//   Without a running desktop the card offers Start (in the app, never a full-screen takeover).
++// The start screen (the agent's chat with the live desktop) is a native activity in the same task, shown without a
++// transition. These pages lie below it: Linux, Settings and Dextop's Home as the desktop options (launcher, workspaces,
++// orientation, repair). The menu in front of every title leads to all of them.
+ // Native side: backstage/dextop-glue BackstageShell.kt on the channel below.
+ 
+ const String backstageAppName = 'Backstage';
+@@ -18,24 +16,14 @@ class BackstageShellBridge {
+   static const MethodChannel channel = MethodChannel(
+     'com.eggman.backstage/shell',
+   );
+-  static final StreamController<void> _changes =
+-      StreamController<void>.broadcast();
+   static final StreamController<String> _pages =
+       StreamController<String>.broadcast();
+-  static final ValueNotifier<bool> homeVisible = ValueNotifier(false);
+-
+-  /// Starts the Backstage desktop in the background while Home's player can (privileged, not running); null
+-  /// otherwise. Home's single Start button offers it next to Dextop (normal).
+-  static final ValueNotifier<VoidCallback?> startBackground = ValueNotifier(
+-    null,
+-  );
+   static bool _listening = false;
+ 
+   static void _listen() {
+     if (_listening) return;
+     _listening = true;
+     channel.setMethodCallHandler((call) async {
+-      if (call.method == 'changed') _changes.add(null);
+       if (call.method == 'selectPage' &&
+           backstageShellPageIndex(call.arguments) != null &&
+           _pages.hasListener) {
+@@ -46,11 +34,6 @@ class BackstageShellBridge {
+     });
+   }
+ 
+-  static Stream<void> get changes {
+-    _listen();
+-    return _changes.stream;
+-  }
+-
+   static Stream<String> get pages {
+     _listen();
+     return _pages.stream;
+@@ -66,7 +49,7 @@ class BackstageShellBridge {
+     }
+   }
+ 
+-  /// The chat, or with [screen] another page: the settings [group], the skills or the licenses.
++  /// The start screen, or with [screen] another page: the settings [group], the skills or the licenses.
+   static Future<void> openAgent({
+     String? screen,
+     String? group,
+@@ -78,52 +61,96 @@ class BackstageShellBridge {
+   });
+ }
+ 
+-/// A strict allow-list: these are the four-item shell indices accepted by backstageNavSelect.
++/// A strict allow-list: Dextop's page for each name the native side may ask for.
+ int? backstageShellPageIndex(Object? page) => switch (page) {
+-  'home' => 0,
+-  'linux' => 2,
+-  'settings' => 3,
++  'desktop' || 'start' => 0,
++  'linux' => 1,
++  'settings' => 2,
+   _ => null,
+ };
+ 
+ extension _BackstageShell on _HomeScreenState {
+   void backstageInit() {
+     if (!backstageAiTab) return;
+-    BackstageShellBridge.homeVisible.value = page == 0;
+-    backstagePageSubscription = BackstageShellBridge.pages.listen((target) {
+-      final index = backstageShellPageIndex(target);
+-      if (mounted && index != null) backstageNavSelect(index);
+-    });
+-    BackstageShellBridge.invoke<String>('takeShellPage').then((target) {
+-      final index = backstageShellPageIndex(target);
+-      if (mounted && index != null) backstageNavSelect(index);
+-    });
++    backstagePageSubscription = BackstageShellBridge.pages.listen(
++      backstageOpenPage,
++    );
++    BackstageShellBridge.invoke<String>('takeShellPage')
++        .then(backstageOpenPage);
++  }
++
++  void backstageOpenPage(String? name) {
++    final target = backstageShellPageIndex(name);
++    if (!mounted || target == null) return;
++    selectPage(target);
++    if (name == 'start') unawaited(backstageStartDextop());
++  }
++
++  /// The user went back to the start screen or to another app.
++  bool get backstageLeft => switch (WidgetsBinding.instance.lifecycleState) {
++    AppLifecycleState.hidden ||
++    AppLifecycleState.paused ||
++    AppLifecycleState.detached => true,
++    _ => false,
++  };
++
++  /// Dextop's own full-screen desktop, asked for on the start screen. Leaving this page before it starts calls it off.
++  Future<void> backstageStartDextop() async {
++    // The page may have been opened for this: its choices load first.
++    for (var wait = 0; wait < 50 && mounted; wait++) {
++      if (homeInitialized && profiles.isNotEmpty) break;
++      await Future<void>.delayed(const Duration(milliseconds: 100));
++    }
++    if (!mounted || profiles.isEmpty) return;
++    await refresh();
++    if (!mounted || backstageLeft || active || autoActive || stopping) return;
++    // The refresh opens the missing privilege setup itself.
++    if (privilegeTransitionDialogVisible) return;
++    if (PlayDesktopStart.enabled) return startPlayNormalDesktop();
++    if (secureSettingsGranted && shizukuRunning && shizukuGranted) {
++      await toggleDisplay();
++    } else {
++      await connect();
++    }
+   }
+ 
+   void backstagePageSelected(int target) {
+-    if (!backstageAiTab) return;
+-    BackstageShellBridge.homeVisible.value = target == 0;
+-    if (target == 2) {
+-      unawaited(backstageSettings.load());
+-      unawaited(_checkForUpdates());
+-    }
++    if (!backstageAiTab || target != 2) return;
++    unawaited(backstageSettings.load());
++    unawaited(_checkForUpdates());
+   }
+ 
+-  /// The Agent destination exists on the phone UI; Dextop's UI inside the desktop window keeps its own three.
++  /// The phone's pages have the menu; Dextop's UI inside the desktop window keeps its own navigation.
+   bool get backstageAiTab => !widget.desktopWindow;
+ 
+-  /// Navigation index shown for Dextop's [page]: Home, Agent, Linux, Settings.
+-  int backstageNavIndex(int page) =>
+-      backstageAiTab && page >= 1 ? page + 1 : page;
++  void backstageOpenStart() =>
++      unawaited(BackstageShellBridge.openAgent(screen: 'chat'));
++
++  /// Back leads from every page to the start screen.
++  Widget backstageBackToStart(Widget child) => backstageAiTab
++      ? PopScope(
++          canPop: false,
++          onPopInvokedWithResult: (didPop, _) {
++            if (didPop) return;
++            final scaffold = backstageScaffold.currentState;
++            if (scaffold?.isDrawerOpen ?? false) {
++              scaffold!.closeDrawer();
++            } else {
++              backstageOpenStart();
++            }
++          },
++          child: child,
++        )
++      : child;
+ 
+-  void backstageNavSelect(int index) {
+-    if (backstageAiTab && index == 1) {
+-      BackstageShellBridge.homeVisible.value = false;
+-      BackstageShellBridge.openAgent();
+-      return;
+-    }
+-    selectPage(backstageAiTab && index > 1 ? index - 1 : index);
+-  }
++  /// The desktop options are a page of the start screen, so they have a way back in place of the menu.
++  Widget? get backstageBackButton => backstageAiTab
++      ? IconButton(
++          tooltip: 'Back',
++          icon: const Icon(M3EIcons.arrow_back_rounded),
++          onPressed: backstageOpenStart,
++        )
++      : null;
+ 
+   /// The menu in front of the title on every main page, with the same entries as on the Agent pages.
+   Widget? get backstageMenuButton => backstageAiTab
+@@ -136,49 +163,40 @@ extension _BackstageShell on _HomeScreenState {
+ 
+   Widget? backstageMenu() {
+     if (!backstageAiTab) return null;
+-    // An agent page by its name, or the index of one of the four main pages.
+-    final entries = <(String?, int, Widget, Widget, String)>[
++    // An agent page by its name, or one of Dextop's pages by its index.
++    final entries = <(String?, int?, Widget, String)>[
+       (
++        'chat',
+         null,
+-        0,
+         const Icon(M3EIcons.home_outlined),
+-        const Icon(M3EIcons.home_rounded),
+         currentLocalizations().home,
+       ),
+-      for (final (screen, icon, label) in const [
+-        ('chat', M3EIcons.auto_awesome_outlined, 'Agent'),
+-        ('history', M3EIcons.history_rounded, 'Task history'),
+-        ('schedules', M3EIcons.schedule_rounded, 'Automate'),
+-      ])
+-        (screen, 1, Icon(icon), Icon(icon), label),
++      ('history', null, const Icon(M3EIcons.history_rounded), 'Task history'),
++      ('schedules', null, const Icon(M3EIcons.schedule_rounded), 'Automate'),
+       (
+         null,
+-        2,
++        1,
+         const PenguinIcon(),
+-        const PenguinIcon(filled: true),
+         currentLocalizations().nativePlasmaCategoryLinux,
+       ),
+       (
+         null,
+-        3,
+-        const Icon(M3EIcons.tune_outlined),
+-        const Icon(M3EIcons.tune_rounded),
++        2,
++        _settingsNavigationIcon(M3EIcons.tune_outlined),
+         currentLocalizations().settings,
+       ),
+     ];
++    final selected = entries.indexWhere((entry) => entry.$2 == page);
+     return NavigationDrawer(
+-      selectedIndex: entries.indexWhere(
+-        (entry) => entry.$1 == null && entry.$2 == backstageNavIndex(page),
+-      ),
++      selectedIndex: selected < 0 ? null : selected,
+       onDestinationSelected: (index) {
+         backstageScaffold.currentState?.closeDrawer();
+-        final (screen, target, _, _, _) = entries[index];
+-        if (screen == null) {
+-          backstageNavSelect(target);
+-          return;
++        final (screen, target, _, _) = entries[index];
++        if (target != null) {
++          selectPage(target);
++        } else {
++          BackstageShellBridge.openAgent(screen: screen);
+         }
+-        BackstageShellBridge.homeVisible.value = false;
+-        BackstageShellBridge.openAgent(screen: screen);
+       },
+       children: [
+         Padding(
+@@ -188,544 +206,9 @@ extension _BackstageShell on _HomeScreenState {
+             style: Theme.of(context).textTheme.titleLarge,
+           ),
+         ),
+-        for (final (_, _, icon, selected, label) in entries)
+-          NavigationDrawerDestination(
+-            icon: icon,
+-            selectedIcon: selected,
+-            label: Text(label),
+-          ),
++        for (final (_, _, icon, label) in entries)
++          NavigationDrawerDestination(icon: icon, label: Text(label)),
+       ],
+     );
+   }
+-
+-  List<NavigationRailDestination> backstageRailDestinations() => [
+-    if (backstageAiTab)
+-      const NavigationRailDestination(
+-        icon: Icon(M3EIcons.auto_awesome_outlined),
+-        selectedIcon: Icon(M3EIcons.auto_awesome),
+-        label: Text('Agent'),
+-      ),
+-  ];
+-
+-  List<M3ENavigationBarDestination> backstageBarDestinations() => [
+-    if (backstageAiTab)
+-      const M3ENavigationBarDestination(
+-        icon: Icon(M3EIcons.auto_awesome_outlined),
+-        selectedIcon: Icon(M3EIcons.auto_awesome),
+-        label: 'Agent',
+-      ),
+-  ];
+-
+-  /// The resolution DeX starts with: the saved ones and a foldable's own screens.
+-  Widget backstageDesktopSize(List<BackstageScreenSize> own) {
+-    // The desktop is laid out in landscape at the density of the device profile.
+-    final density = profiles.isEmpty ? profile.density : profiles.first.density;
+-    final screens = [
+-      for (final screen in own)
+-        (
+-          'backstage:${screen.id}',
+-          screen.label,
+-          max(screen.width, screen.height),
+-          min(screen.width, screen.height),
+-        ),
+-    ];
+-    final ids = {for (final screen in screens) screen.$1};
+-    final selected = screens.where((s) => s.$1 == profile.id).firstOrNull;
+-    return BackstageSizeMenu(
+-      key: const ValueKey('backstage-desktop-size'),
+-      title: 'DeX resolution',
+-      selected: selected == null
+-          ? '${profile.name} · ${profile.detail}'
+-          : '${selected.$2} · ${profile.name}',
+-      note: active ? 'Stop DeX to change it' : null,
+-      enabled: !active,
+-      entries: [
+-        for (final item in profiles)
+-          if (!ids.contains(item.id))
+-            BackstageSizeEntry(
+-              item.name,
+-              item.detail,
+-              item.id == profile.id,
+-              () => backstageSelectProfile(item),
+-            ),
+-        for (final (id, label, width, height) in screens)
+-          BackstageSizeEntry(
+-            label,
+-            '$width × $height',
+-            id == profile.id,
+-            () => backstageSelectProfile(
+-              DisplayProfile(
+-                '$width × $height',
+-                '$density dpi',
+-                width,
+-                height,
+-                density,
+-                M3EIcons.smartphone_rounded,
+-                id: id,
+-              ),
+-            ),
+-          ),
+-      ],
+-      moreLabel: 'Magnification and custom resolutions',
+-      onMore: showResolutionSheet,
+-    );
+-  }
+-
+-  Future<void> backstageSelectProfile(DisplayProfile chosen) async {
+-    if (active) return;
+-    mutate(() {
+-      final at = profiles.indexWhere((item) => item.id == chosen.id);
+-      if (at < 0) {
+-        profiles.add(chosen);
+-      } else {
+-        profiles[at] = chosen;
+-      }
+-      profile = chosen;
+-    });
+-    await _saveProfiles();
+-  }
+-
+-  /// The live desktop and the per-app screens at the top of Home (phone UI only).
+-  List<Widget> backstageHomePlayer() => [
+-    if (!widget.desktopWindow)
+-      BackstageHomeScreens(
+-        desktopSize: backstageDesktopSize,
+-        onSizeSettings: () => backstageOpenSettings('DESKTOP'),
+-      ),
+-  ];
+-}
+-
+-/// Pure mapping of a point in the player (logical px) to desktop pixels, clamped to the desktop.
+-Offset backstagePlayerToDesktop(
+-  Offset local,
+-  Size box,
+-  int desktopWidth,
+-  int desktopHeight,
+-) {
+-  if (box.width <= 0 || box.height <= 0) return Offset.zero;
+-  final x = (local.dx / box.width * desktopWidth).clamp(
+-    0.0,
+-    desktopWidth - 1.0,
+-  );
+-  final y = (local.dy / box.height * desktopHeight).clamp(
+-    0.0,
+-    desktopHeight - 1.0,
+-  );
+-  return Offset(x.toDouble(), y.toDouble());
+-}
+-
+-enum BackstagePreviewAction { none, show, restore }
+-
+-/// Automatic preview never steals MINI/FULL. The per-visit attempt latch lives in the widget.
+-BackstagePreviewAction backstagePreviewAction(
+-  String presentation,
+-  bool visible,
+-  bool autoSwitched,
+-) {
+-  if (visible && presentation == 'hidden' && !autoSwitched)
+-    return BackstagePreviewAction.show;
+-  if (!visible && presentation == 'in_app' && autoSwitched)
+-    return BackstagePreviewAction.restore;
+-  return BackstagePreviewAction.none;
+-}
+-
+-class BackstageLivePlayer extends StatefulWidget {
+-  const BackstageLivePlayer({
+-    super.key,
+-    this.active = true,
+-    this.onDesktopChanged,
+-  });
+-
+-  /// False while Home shows the per-app screens instead: the desktop then stays in the background.
+-  final bool active;
+-
+-  /// Told whether Home can play the desktop, and whether one runs.
+-  final void Function(bool available, bool running)? onDesktopChanged;
+-
+-  @override
+-  State<BackstageLivePlayer> createState() => _BackstageLivePlayerState();
+-}
+-
+-class _BackstageLivePlayerState extends State<BackstageLivePlayer>
+-    with WidgetsBindingObserver {
+-  static const _touchDown = 0;
+-  static const _touchMove = 1;
+-  static const _touchUp = 2;
+-  static const _touchCancel = 3;
+-
+-  bool foreground = true;
+-  bool attempted = false;
+-  bool autoSwitched = false;
+-  bool refreshing = false;
+-  bool refreshAgain = false;
+-  bool previewBusy = false;
+-  bool get homeShown => foreground && BackstageShellBridge.homeVisible.value;
+-  bool get visible => homeShown && widget.active;
+-
+-  bool available = false;
+-  bool onboardingDone = false;
+-  bool running = false;
+-  bool starting = false;
+-  bool privileged = false;
+-  String presentation = 'none';
+-  int width = 0;
+-  int height = 0;
+-  int? textureId;
+-  int? pointer;
+-  StreamSubscription<void>? subscription;
+-  Timer? poll;
+-  Timer? startTimeout;
+-
+-  @override
+-  void initState() {
+-    super.initState();
+-    foreground =
+-        WidgetsBinding.instance.lifecycleState == null ||
+-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+-    WidgetsBinding.instance.addObserver(this);
+-    BackstageShellBridge.homeVisible.addListener(visibilityChanged);
+-    subscription = BackstageShellBridge.changes.listen((_) => refresh());
+-    poll = Timer.periodic(const Duration(seconds: 2), (_) => refresh());
+-    refresh();
+-  }
+-
+-  @override
+-  void didUpdateWidget(BackstageLivePlayer old) {
+-    super.didUpdateWidget(old);
+-    if (old.active != widget.active) visibilityChanged();
+-  }
+-
+-  @override
+-  void dispose() {
+-    WidgetsBinding.instance.removeObserver(this);
+-    BackstageShellBridge.homeVisible.removeListener(visibilityChanged);
+-    // Native verifies ownership and presentation again, including when a switch is still in flight.
+-    BackstageShellBridge.invoke<bool>('previewRestore');
+-    subscription?.cancel();
+-    poll?.cancel();
+-    startTimeout?.cancel();
+-    if (BackstageShellBridge.startBackground.value == start) {
+-      BackstageShellBridge.startBackground.value = null;
+-    }
+-    if (textureId != null) BackstageShellBridge.invoke<bool>('playerDetach');
+-    super.dispose();
+-  }
+-
+-  @override
+-  void didChangeAppLifecycleState(AppLifecycleState state) {
+-    foreground = state == AppLifecycleState.resumed;
+-    // Agent returns to the same Home state; native pause has already released the previous preview.
+-    visibilityChanged();
+-  }
+-
+-  void visibilityChanged() {
+-    if (!visible) {
+-      attempted = false;
+-      BackstageShellBridge.invoke<bool>('previewRestore');
+-      autoSwitched = false;
+-      if (textureId != null) {
+-        BackstageShellBridge.invoke<bool>('playerDetach');
+-        textureId = null;
+-      }
+-    }
+-    refresh();
+-  }
+-
+-  Future<void> syncPreview() async {
+-    final action = backstagePreviewAction(presentation, visible, autoSwitched);
+-    if (previewBusy || action == BackstagePreviewAction.none) return;
+-    if (action == BackstagePreviewAction.show && attempted) return;
+-    previewBusy = true;
+-    if (action == BackstagePreviewAction.show) {
+-      attempted = true; // Failure gets a manual button, never another automatic attempt this visit.
+-      final ok = await BackstageShellBridge.invoke<bool>('previewShow');
+-      autoSwitched = ok == true;
+-      if (mounted && ok == true) setState(() => presentation = 'in_app');
+-      if (!mounted || !visible) {
+-        await BackstageShellBridge.invoke<bool>('previewRestore');
+-        autoSwitched = false;
+-      }
+-    } else {
+-      await BackstageShellBridge.invoke<bool>('previewRestore');
+-      autoSwitched = false;
+-    }
+-    if (mounted)
+-      setState(() => previewBusy = false);
+-    else
+-      previewBusy = false;
+-  }
+-
+-  Future<void> refresh() async {
+-    if (refreshing) {
+-      refreshAgain = true;
+-      return;
+-    }
+-    refreshing = true;
+-    try {
+-      do {
+-        refreshAgain = false;
+-        await refreshState();
+-      } while (mounted && refreshAgain);
+-    } finally {
+-      refreshing = false;
+-    }
+-  }
+-
+-  Future<void> refreshState() async {
+-    final state = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
+-      'state',
+-    );
+-    if (!mounted) return;
+-    if (state == null) {
+-      if (available) setState(() => available = false);
+-      widget.onDesktopChanged?.call(false, false);
+-      return;
+-    }
+-    final nowRunning = state['running'] == true;
+-    final nowWidth = (state['width'] as num?)?.toInt() ?? 0;
+-    final nowHeight = (state['height'] as num?)?.toInt() ?? 0;
+-    setState(() {
+-      available = state['playerAllowed'] == true;
+-      onboardingDone = state['onboardingDone'] == true;
+-      privileged = state['privileged'] == true;
+-      running = nowRunning;
+-      presentation = state['presentation'] as String? ?? 'none';
+-      width = nowWidth;
+-      height = nowHeight;
+-      if (running) starting = false;
+-    });
+-    widget.onDesktopChanged?.call(available, running);
+-    BackstageShellBridge.startBackground.value =
+-        available && onboardingDone && privileged && !running ? start : null;
+-    if (!available) return;
+-    if (onboardingDone && homeShown) {
+-      WidgetsBinding.instance.addPostFrameCallback((_) {
+-        if (mounted && homeShown) {
+-          unawaited(BackstageShellBridge.invoke<void>('homeShown'));
+-        }
+-      });
+-    }
+-    if (autoSwitched && presentation != 'in_app') autoSwitched = false;
+-    if (running) {
+-      await syncPreview();
+-    } else {
+-      attempted = false;
+-    }
+-    if (!mounted || !visible) return;
+-    if (running && (textureId == null || state['textureId'] == null)) {
+-      final player = await BackstageShellBridge.invoke<Map<Object?, Object?>>(
+-        'playerAttach',
+-      );
+-      if (!mounted) return;
+-      setState(() => textureId = (player?['textureId'] as num?)?.toInt());
+-    } else if (!running && textureId != null) {
+-      await BackstageShellBridge.invoke<bool>('playerDetach');
+-      if (!mounted) return;
+-      setState(() => textureId = null);
+-    }
+-  }
+-
+-  Future<void> start() async {
+-    if (!mounted) return;
+-    setState(() => starting = true);
+-    final accepted = await BackstageShellBridge.invoke<bool>('start', {
+-      'presentation': 'hidden',
+-    });
+-    if (!mounted) return;
+-    if (accepted != true) setState(() => starting = false);
+-    startTimeout?.cancel();
+-    startTimeout = Timer(const Duration(seconds: 20), () {
+-      if (mounted && starting) setState(() => starting = false);
+-    });
+-  }
+-
+-  Future<void> present(String target) async {
+-    autoSwitched = false;
+-    attempted = true;
+-    await BackstageShellBridge.invoke<bool>('present', {
+-      'presentation': target,
+-    });
+-    refresh();
+-  }
+-
+-  void touch(int action, Offset local, Size box) {
+-    final point = backstagePlayerToDesktop(local, box, width, height);
+-    BackstageShellBridge.invoke<bool>('touch', {
+-      'action': action,
+-      'x': point.dx,
+-      'y': point.dy,
+-    });
+-  }
+-
+-  Widget picture(ColorScheme colors) {
+-    final inApp = presentation == 'in_app' && textureId != null;
+-    final aspect = width > 0 && height > 0 ? width / height : 16 / 9;
+-    return AspectRatio(
+-      aspectRatio: aspect,
+-      child: ClipRRect(
+-        borderRadius: BorderRadius.circular(12),
+-        child: ColoredBox(
+-          color: Colors.black,
+-          child: inApp
+-              ? LayoutBuilder(
+-                  builder: (context, constraints) {
+-                    final box = constraints.biggest;
+-                    return Listener(
+-                      behavior: HitTestBehavior.opaque,
+-                      onPointerDown: (e) {
+-                        if (pointer != null) return;
+-                        pointer = e.pointer;
+-                        touch(_touchDown, e.localPosition, box);
+-                      },
+-                      onPointerMove: (e) {
+-                        if (e.pointer == pointer)
+-                          touch(_touchMove, e.localPosition, box);
+-                      },
+-                      onPointerUp: (e) {
+-                        if (e.pointer != pointer) return;
+-                        pointer = null;
+-                        touch(_touchUp, e.localPosition, box);
+-                      },
+-                      onPointerCancel: (e) {
+-                        if (e.pointer != pointer) return;
+-                        pointer = null;
+-                        touch(_touchCancel, e.localPosition, box);
+-                      },
+-                      child: Texture(textureId: textureId!),
+-                    );
+-                  },
+-                )
+-              : presentation == 'hidden' && (!attempted || previewBusy)
+-              ? const Center(child: M3ELoadingIndicator())
+-              : Center(
+-                  child: M3EButton.tonal(
+-                    size: M3EButtonSize.sm,
+-                    onPressed: () => present('in_app'),
+-                    icon: const Icon(M3EIcons.play_circle_outline),
+-                    label: Text(switch (presentation) {
+-                      'mini' => 'Playing in the popup. Show it here',
+-                      'hidden' => 'Running in the background. Show it here',
+-                      'full' => 'Showing full screen. Show it here',
+-                      _ => 'Show the desktop here',
+-                    }),
+-                  ),
+-                ),
+-        ),
+-      ),
+-    );
+-  }
+-
+-  Widget playerAction(IconData icon, String label, VoidCallback onPressed) =>
+-      M3EButton.text(
+-        onPressed: onPressed,
+-        child: Row(
+-          mainAxisSize: MainAxisSize.min,
+-          children: [
+-            Icon(icon, size: 18),
+-            const SizedBox(width: 6),
+-            Text(label),
+-          ],
+-        ),
+-      );
+-
+-  @override
+-  Widget build(BuildContext context) {
+-    if (!available || !widget.active) return const SizedBox.shrink();
+-    if (!onboardingDone) {
+-      return Padding(
+-        padding: const EdgeInsets.only(bottom: 16),
+-        child: M3EButton.outlined(
+-          onPressed: () => BackstageShellBridge.openAgent(),
+-          child: const Text('Finish Backstage setup'),
+-        ),
+-      );
+-    }
+-    // Not running: Home's Start button (below) starts either desktop; this card only shows progress or setup.
+-    if (!PlayDesktopStart.enabled && !running && !starting && privileged)
+-      return const SizedBox.shrink();
+-    final colors = Theme.of(context).colorScheme;
+-    return Padding(
+-      padding: const EdgeInsets.only(bottom: 16),
+-      child: M3ECard(
+-        key: const ValueKey('backstage-live-player'),
+-        variant: M3ECardVariant.filled,
+-        borderRadius: BorderRadius.circular(dextopGroupOuterRadius),
+-        padding: const EdgeInsets.all(12),
+-        child: running
+-            ? Column(
+-                crossAxisAlignment: CrossAxisAlignment.stretch,
+-                children: [
+-                  picture(colors),
+-                  const SizedBox(height: 8),
+-                  Wrap(
+-                    alignment: WrapAlignment.center,
+-                    spacing: 4,
+-                    children: [
+-                      playerAction(
+-                        M3EIcons.fullscreen,
+-                        'Full screen',
+-                        () => present('full'),
+-                      ),
+-                      playerAction(
+-                        M3EIcons.picture_in_picture_alt_outlined,
+-                        'Pop out',
+-                        () => present('mini'),
+-                      ),
+-                      playerAction(
+-                        M3EIcons.headphones_outlined,
+-                        'Background',
+-                        () => present('hidden'),
+-                      ),
+-                      playerAction(
+-                        M3EIcons.stop_circle_outlined,
+-                        'Stop',
+-                        () async {
+-                          await BackstageShellBridge.invoke<bool>('stop');
+-                          refresh();
+-                        },
+-                      ),
+-                    ],
+-                  ),
+-                ],
+-              )
+-            : PlayDesktopStart.enabled
+-            ? Row(
+-                children: [
+-                  const Expanded(child: Text('Desktop')),
+-                  M3EButton.filled(
+-                    key: const ValueKey('backstage-start-in-app'),
+-                    onPressed: () => PlayDesktopStart.run(
+-                      context,
+-                      () => PlayDesktopStart.startPlayer('hidden'),
+-                    ),
+-                    child: const Text('Start'),
+-                  ),
+-                ],
+-              )
+-            : Row(
+-                children: [
+-                  if (starting)
+-                    const SizedBox(
+-                      width: 24,
+-                      height: 24,
+-                      child: M3ELoadingIndicator(size: 24),
+-                    )
+-                  else
+-                    Icon(
+-                      M3EIcons.desktop_windows_outlined,
+-                      color: colors.primary,
+-                    ),
+-                  const SizedBox(width: 12),
+-                  Expanded(
+-                    child: Text(
+-                      starting
+-                          ? 'Starting Backstage (background)…'
+-                          : 'Finish the setup below to start the desktop.',
+-                    ),
+-                  ),
+-                ],
+-              ),
+-      ),
+-    );
+-  }
+ }
+diff --git a/lib/home_content.dart b/lib/home_content.dart
+index cb5e4d308786a98a9a4eae0ce4932c0d83d614b5..706d43d48250f9eb23241e25ea06e92958f88972 100644
+--- a/lib/home_content.dart
++++ b/lib/home_content.dart
+@@ -57,7 +57,6 @@ extension _HomeContent on _HomeScreenState {
+     if (widget.linuxOnly) return linuxOnlyOverview();
+     final wide = wideLayout;
+     final session = <Widget>[
+-      ...backstageHomePlayer(),
+       heroPanel(),
+       const SizedBox(height: 16),
+       if (!active &&
+@@ -78,8 +77,8 @@ extension _HomeContent on _HomeScreenState {
+     ];
+     final display = <Widget>[
+       DextopSection(currentLocalizations().display),
+-      // The phone UI has the resolution at the top, with the desktop itself.
+-      if (!backstageAiTab) ...[profileGrid(), const SizedBox(height: 12)],
++      profileGrid(),
++      const SizedBox(height: 12),
+       orientationControl(),
+       if (error != null) ...[const SizedBox(height: 16), errorPanel()],
+     ];
+@@ -98,8 +97,8 @@ extension _HomeContent on _HomeScreenState {
+           M3EAppBar.sliver(
+             pinned: true,
+             variant: M3EAppBarVariant.small,
+-            leading: backstageMenuButton,
+-            titleText: backstageAppName,
++            leading: backstageBackButton,
++            titleText: backstageAiTab ? 'Desktop options' : backstageAppName,
+             actions: actions,
+           )
+         else
+@@ -323,137 +322,72 @@ extension _HomeContent on _HomeScreenState {
+             ),
+             const SizedBox(height: 10),
+           ],
+-          // One Start button; with the Backstage desktop available it opens a menu of both desktops.
+-          ValueListenableBuilder<VoidCallback?>(
+-            valueListenable: BackstageShellBridge.startBackground,
+-            builder: (context, startBackground, _) {
+-              final play = PlayDesktopStart.enabled && !widget.desktopWindow;
+-              final offersMenu =
+-                  (startBackground != null || play) &&
+-                  !stopping &&
+-                  !needsAndroidRepair &&
+-                  !showRepairResult &&
+-                  !autoOnly &&
+-                  !active &&
+-                  !loading &&
+-                  !hasExistingSession;
+-              if (offersMenu) {
+-                return MenuAnchor(
+-                  alignmentOffset: const Offset(0, 4),
+-                  menuChildren: [
+-                    MenuItemButton(
+-                      key: const ValueKey('backstage-start-desktop'),
+-                      leadingIcon: const Icon(M3EIcons.headphones_outlined),
+-                      onPressed: play
+-                          ? () => PlayDesktopStart.run(
+-                              context,
+-                              () => PlayDesktopStart.startPlayer('hidden'),
+-                            )
+-                          : startBackground,
+-                      child: Text(
+-                        play
+-                            ? 'Backstage (background)'
+-                            : 'Backstage (background, for the agent)',
+-                      ),
+-                    ),
+-                    MenuItemButton(
+-                      key: const ValueKey('dextop-start-normal'),
+-                      leadingIcon: const Icon(M3EIcons.play_arrow_rounded),
+-                      onPressed: play
+-                          ? startPlayNormalDesktop
+-                          : !ready
+-                          ? connect
+-                          : toggleDisplay,
+-                      child: const Text('Dextop (normal)'),
+-                    ),
+-                  ],
+-                  builder: (context, menu, _) => SizedBox(
+-                    width: double.infinity,
+-                    child: M3EButton.filled(
+-                      key: const ValueKey('home-start-menu'),
+-                      size: M3EButtonSize.md,
+-                      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+-                      icon: const Icon(M3EIcons.play_arrow_rounded, size: 20),
+-                      label: const Row(
+-                        mainAxisSize: MainAxisSize.min,
+-                        children: [
+-                          Text('Start'),
+-                          Icon(M3EIcons.arrow_drop_down_rounded, size: 20),
+-                        ],
+-                      ),
+-                    ),
++          M3EButton.filled(
++            size: M3EButtonSize.md,
++            decoration: needsAndroidRepair
++                ? dextopButtonColors(
++                    background: Colors.amber.shade600,
++                    foreground: Colors.black,
++                  )
++                : active || autoOnly
++                ? dextopButtonColors(
++                    background: colors.error,
++                    foreground: colors.onError,
++                  )
++                : null,
++            onPressed: stopping
++                ? null
++                : needsAndroidRepair
++                ? () async {
++                    mutate(() => loading = true);
++                    await bridge.repairAndroid();
++                    if (!mounted) return;
++                    mutate(() {
++                      loading = false;
++                      androidRepairCompleted = true;
++                      androidRepair = {'required': false};
++                      recovery = {'recoverable': false};
++                    });
++                  }
++                : showRepairResult
++                ? bridge.restartApp
++                : autoOnly
++                ? bridge.stopAuto
++                : loading || stopping || hasExistingSession
++                ? null
++                : !active && PlayDesktopStart.enabled && backstageAiTab
++                ? startPlayNormalDesktop
++                : !active && !ready
++                ? connect
++                : toggleDisplay,
++            icon: stopping || loading
++                ? const SizedBox.square(
++                    dimension: 24,
++                    child: M3ELoadingIndicator(size: 24),
++                  )
++                : Icon(
++                    needsAndroidRepair
++                        ? M3EIcons.build_rounded
++                        : showRepairResult
++                        ? M3EIcons.restart_alt_rounded
++                        : autoOnly || active
++                        ? M3EIcons.stop_rounded
++                        : M3EIcons.play_arrow_rounded,
++                    size: 20,
+                   ),
+-                );
+-              }
+-              return M3EButton.filled(
+-                size: M3EButtonSize.md,
+-                decoration: needsAndroidRepair
+-                    ? dextopButtonColors(
+-                        background: Colors.amber.shade600,
+-                        foreground: Colors.black,
+-                      )
+-                    : active || autoOnly
+-                    ? dextopButtonColors(
+-                        background: colors.error,
+-                        foreground: colors.onError,
+-                      )
+-                    : null,
+-                onPressed: stopping
+-                    ? null
+-                    : needsAndroidRepair
+-                    ? () async {
+-                        mutate(() => loading = true);
+-                        await bridge.repairAndroid();
+-                        if (!mounted) return;
+-                        mutate(() {
+-                          loading = false;
+-                          androidRepairCompleted = true;
+-                          androidRepair = {'required': false};
+-                          recovery = {'recoverable': false};
+-                        });
+-                      }
+-                    : showRepairResult
+-                    ? bridge.restartApp
+-                    : autoOnly
+-                    ? bridge.stopAuto
+-                    : loading || stopping || hasExistingSession
+-                    ? null
+-                    : !active && play
+-                    ? startPlayNormalDesktop
+-                    : !active && !ready
+-                    ? connect
+-                    : toggleDisplay,
+-                icon: stopping || loading
+-                    ? const SizedBox.square(
+-                        dimension: 24,
+-                        child: M3ELoadingIndicator(size: 24),
+-                      )
+-                    : Icon(
+-                        needsAndroidRepair
+-                            ? M3EIcons.build_rounded
+-                            : showRepairResult
+-                            ? M3EIcons.restart_alt_rounded
+-                            : autoOnly || active
+-                            ? M3EIcons.stop_rounded
+-                            : M3EIcons.play_arrow_rounded,
+-                        size: 20,
+-                      ),
+-                label: Text(
+-                  stopping
+-                      ? currentLocalizations().uiDextopStopping
+-                      : needsAndroidRepair
+-                      ? currentLocalizations().uiRestorePrivileges
+-                      : showRepairResult
+-                      ? currentLocalizations().uiRestartTheApp
+-                      : autoOnly
+-                      ? currentLocalizations().uiStopAndroidAuto
+-                      : active
+-                      ? currentLocalizations().stop
+-                      // The menu above offers both desktops; this one opens Dextop itself.
+-                      : 'Start Dextop (normal)',
+-                ),
+-              );
+-            },
++            label: Text(
++              stopping
++                  ? currentLocalizations().uiDextopStopping
++                  : needsAndroidRepair
++                  ? currentLocalizations().uiRestorePrivileges
++                  : showRepairResult
++                  ? currentLocalizations().uiRestartTheApp
++                  : autoOnly
++                  ? currentLocalizations().uiStopAndroidAuto
++                  : active
++                  ? currentLocalizations().stop
++                  : 'Start Dextop (normal)',
++            ),
+           ),
+         ],
+       ),
+diff --git a/lib/home_screen.dart b/lib/home_screen.dart
+index 0cf986bd1cd266d7550178852d85a9230a90e0cd..44018c557faf4652718cb4bc2c0215b65c48e5fd 100644
+--- a/lib/home_screen.dart
++++ b/lib/home_screen.dart
+@@ -753,6 +753,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     if (matches.isNotEmpty) {
+       await launchHomeWorkspace(matches.first);
+     } else if (mounted) {
++      selectPage(0);
+       setState(() => workspaceExpanded = true);
+     }
+   }
+@@ -1272,7 +1273,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     }
+   }
+ 
+-  Future<void> startPhoneDisplay() => bridge.start(
++  Future<void> startPhoneDisplay() async {
++    // The start screen writes the same choice.
++    if (profiles.isNotEmpty) {
++      await _loadProfiles(profiles.first, profiles.first.density);
++    }
++    await bridge.start(
+     profile,
+     resolveHomePortrait(),
+     secure,
+@@ -1280,6 +1286,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+     workspaceMagnificationPercent: workspaceMagnificationPercent,
+     magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+   );
++  }
+ 
+   Future<void> startPlayNormalDesktop() =>
+       PlayDesktopStart.run(context, () async {
+@@ -1383,12 +1390,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   Widget build(BuildContext context) {
+     final theme = Theme.of(context);
+     final colors = theme.colorScheme;
++    if (backstageAiTab) {
++      return backstageBackToStart(
++        Scaffold(
++          key: backstageScaffold,
++          drawer: backstageMenu(),
++          drawerEnableOpenDragGesture: false,
++          backgroundColor: colors.surface,
++          body: pageContent(),
++        ),
++      );
++    }
+     if (wideLayout) {
+       final extended = MediaQuery.sizeOf(context).width >= 1200;
+       return Scaffold(
+-        key: backstageScaffold,
+-        drawer: backstageMenu(),
+-        drawerEnableOpenDragGesture: false,
+         backgroundColor: colors.surface,
+         body: MediaQuery.removePadding(
+           context: context,
+@@ -1419,8 +1434,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+                 unselectedLabelTextStyle: theme.textTheme.labelMedium?.copyWith(
+                   color: colors.onSurfaceVariant,
+                 ),
+-                selectedIndex: backstageNavIndex(page),
+-                onDestinationSelected: backstageNavSelect,
++                selectedIndex: page,
++                onDestinationSelected: selectPage,
+                 leading: Padding(
+                   padding: const EdgeInsets.symmetric(vertical: 16),
+                   child: ClipRRect(
+@@ -1439,7 +1454,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+                     selectedIcon: const Icon(M3EIcons.home_rounded),
+                     label: Text(currentLocalizations().home),
+                   ),
+-                  ...backstageRailDestinations(),
+                   NavigationRailDestination(
+                     icon: const PenguinIcon(),
+                     selectedIcon: const PenguinIcon(filled: true),
+@@ -1464,14 +1478,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       );
+     }
+     return Scaffold(
+-      key: backstageScaffold,
+-      drawer: backstageMenu(),
+-      drawerEnableOpenDragGesture: false,
+       backgroundColor: colors.surface,
+       body: pageContent(),
+       bottomNavigationBar: M3ENavigationBar(
+-        selectedIndex: backstageNavIndex(page),
+-        onDestinationSelected: backstageNavSelect,
++        selectedIndex: page,
++        onDestinationSelected: selectPage,
+         autoLayout: true,
+         destinations: [
+           M3ENavigationBarDestination(
+@@ -1479,7 +1490,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+             selectedIcon: const Icon(M3EIcons.home_rounded),
+             label: currentLocalizations().home,
+           ),
+-          ...backstageBarDestinations(),
+           M3ENavigationBarDestination(
+             icon: const PenguinIcon(),
+             selectedIcon: const PenguinIcon(filled: true),
+diff --git a/lib/main.dart b/lib/main.dart
+index bd5ff5c26e7c9911a69c2ddfee41c38cd757bdd2..21caf2247f8ac022f0ea18faa7f54d27140cb016 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -3,9 +3,6 @@ import 'dart:convert';
+ import 'dart:io';
+ import 'dart:math';
+ 
+-import 'package:flutter/foundation.dart' show Factory;
+-import 'package:flutter/gestures.dart'
+-    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
+ import 'package:flutter/services.dart';
+ import 'package:flutter_localizations/flutter_localizations.dart'
+     hide GlobalMaterialLocalizations;
+@@ -37,7 +34,6 @@ part 'overlay_entry.dart';
+ part 'app_shell.dart';
+ part 'home_screen.dart';
+ part 'home_content.dart';
+-part 'backstage_app_screens.dart';
+ part 'backstage_settings.dart';
+ part 'backstage_shell.dart';
+ part 'play_desktop_start.dart';
+diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
+index 3d3ff2d8079ccc8b0963369ef0b6d46e1134d38a..40606fdd7a07c273430a7dcd023ef14f802ea297 100644
+--- a/lib/play_desktop_start.dart
++++ b/lib/play_desktop_start.dart
+@@ -8,18 +8,6 @@ class PlayDesktopStart {
+ 
+   static MethodChannel get _channel => BackstageShellBridge.channel;
+ 
+-  static Future<void> startPlayer(String presentation) async {
+-    final started = await _channel.invokeMethod<bool>('startPlayDesktop', {
+-      'presentation': presentation,
+-    });
+-    if (started != true) {
+-      throw PlatformException(
+-        code: 'start_failed',
+-        message: 'The desktop could not start.',
+-      );
+-    }
+-  }
+-
+   static Future<void> run(
+     BuildContext context,
+     Future<void> Function() start, {
+diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index e3083cff82bef5a4bd89b54afc2b2a126cbacf94..8781ede1f36eeb4a385d1cf6ff3b0ad7f8dbd793 100644
+--- a/test/backstage_shell_test.dart
++++ b/test/backstage_shell_test.dart
+@@ -1,5 +1,3 @@
+-import 'dart:convert';
+-
+ import 'package:flutter/services.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:free_dextop/main.dart';
+@@ -8,7 +6,7 @@ import 'package:material_3_expressive/material_3_expressive.dart';
+ import 'package:material_ui/material_ui.dart';
+ import 'package:shared_preferences/shared_preferences.dart';
+ 
+-// Backstage (patch 0005-backstage-shell): the Agent destination and the live desktop player on Home.
++// The shell around Dextop's pages: the menu, the way back to the start screen and the pages asked for by name.
+ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+ 
+@@ -17,32 +15,18 @@ void main() {
+   final messenger =
+       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+   late List<MethodCall> shellCalls;
+-  late Map<String, Object?> shellState;
++  var onboardingDone = true;
++  late List<String> displayCalls;
+   String? coldPage;
+-  var automaticSucceeds = true;
+-  var previewOwned = false;
+-  Map<String, Object?>? appScreens;
+-  var deviceScreens = <Object?>[];
+ 
+   setUp(() {
+     shellCalls = [];
+     coldPage = null;
+-    automaticSucceeds = true;
+-    previewOwned = false;
+-    appScreens = null;
+-    deviceScreens = [];
+-    shellState = {
+-      'playerAllowed': true,
+-      'onboardingDone': true,
+-      'running': false,
+-      'presentation': 'none',
+-      'width': 0,
+-      'height': 0,
+-      'privileged': true,
+-      'textureId': null,
+-    };
++    onboardingDone = true;
++    displayCalls = [];
+     SharedPreferences.setMockInitialValues({'setup_completed': true});
+     messenger.setMockMethodCallHandler(display, (call) async {
++      displayCalls.add(call.method);
+       if (call.method == 'status') {
+         return {
+           'active': false,
+@@ -50,6 +34,7 @@ void main() {
+           'shizukuInstalled': true,
+           'shizukuRunning': true,
+           'shizukuGranted': true,
++          'secureSettingsGranted': true,
+         };
+       }
+       return null;
+@@ -61,38 +46,8 @@ void main() {
+           final page = coldPage;
+           coldPage = null;
+           return page;
+-        case 'previewShow':
+-          if (automaticSucceeds && shellState['presentation'] == 'hidden') {
+-            previewOwned = true;
+-            shellState = {...shellState, 'presentation': 'in_app'};
+-            return true;
+-          }
+-          return false;
+-        case 'previewRestore':
+-          if (previewOwned && shellState['presentation'] == 'in_app') {
+-            shellState = {...shellState, 'presentation': 'hidden'};
+-          }
+-          previewOwned = false;
+-          return true;
+-        case 'present':
+-          previewOwned = false;
+-          shellState = {
+-            ...shellState,
+-            'presentation': (call.arguments as Map)['presentation'],
+-          };
+-          return true;
+-        case 'state':
+-          return shellState;
+         case 'desktopStartPrerequisite':
+           return {'blocker': null};
+-        case 'startPlayDesktop':
+-          shellState.addAll({
+-            'running': true,
+-            'presentation': (call.arguments as Map)['presentation'],
+-            'width': 1920,
+-            'height': 1080,
+-          });
+-          return true;
+         case 'settingsGroups':
+           return [
+             {
+@@ -127,20 +82,7 @@ void main() {
+               },
+           ];
+         case 'onboardingDone':
+-          return shellState['onboardingDone'];
+-        case 'appScreens':
+-          return appScreens;
+-        case 'deviceScreens':
+-          return deviceScreens;
+-        case 'appScreenIcon':
+-          // A transparent pixel.
+-          return base64Decode(
+-            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+-          );
+-        case 'homeShown':
+-          return null;
+-        case 'playerAttach':
+-          return {'textureId': 7, 'width': 1920, 'height': 1080};
++          return onboardingDone;
+       }
+       return true;
+     });
+@@ -157,581 +99,179 @@ void main() {
+     }
+   }
+ 
+-  testWidgets('Home is Backstage with an Agent destination second', (
+-    tester,
+-  ) async {
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(find.text('Backstage'), findsWidgets);
+-    final bar = tester.widget<M3ENavigationBar>(find.byType(M3ENavigationBar));
+-    expect(bar.destinations.length, 4);
+-    expect(bar.destinations[1].label, 'Agent');
+-    expect(bar.selectedIndex, 0);
+-
+-    // Agent opens the agent screen; the page stays Home.
+-    await tester.tap(find.text('Agent'));
+-    await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'openAgent'), isNotEmpty);
+-    expect(
+-      tester
+-          .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-          .selectedIndex,
+-      0,
+-    );
+-
+-    // Dextop's own pages keep their order after it: Linux, then Settings.
+-    await tester.tap(find.byIcon(Icons.tune_outlined));
+-    await settle(tester);
+-    expect(
+-      tester
+-          .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-          .selectedIndex,
+-      3,
+-    );
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('fresh installs use Backstage setup from Home', (tester) async {
+-    SharedPreferences.setMockInitialValues({});
+-    shellState['onboardingDone'] = false;
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(find.byType(DextopSetupPage), findsNothing);
+-    expect(find.text('Finish Backstage setup'), findsOneWidget);
+-    final preferences = await SharedPreferences.getInstance();
+-    expect(preferences.getBool('setup_completed'), isNot(true));
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('completed Backstage setup migrates the desktop preference', (
+-    tester,
+-  ) async {
+-    SharedPreferences.setMockInitialValues({});
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(find.byType(DextopSetupPage), findsNothing);
+-    expect(find.text('Finish Backstage setup'), findsNothing);
+-    final preferences = await SharedPreferences.getInstance();
+-    expect(preferences.getBool('setup_completed'), isTrue);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('Play Start enters the Home preview through background', (
+-    tester,
+-  ) async {
+-    tester.view.devicePixelRatio = 1;
+-    tester.view.physicalSize = const Size(800, 1000);
+-    addTearDown(tester.view.resetPhysicalSize);
+-    addTearDown(tester.view.resetDevicePixelRatio);
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    final start = find.byKey(const ValueKey('backstage-start-in-app'));
+-    await tester.tap(start);
+-    await settle(tester);
+-    expect(
+-      shellCalls
+-          .singleWhere((call) => call.method == 'startPlayDesktop')
+-          .arguments,
+-      {'presentation': 'hidden'},
+-    );
+-    await tester.pump(const Duration(seconds: 2));
+-    await settle(tester);
+-    expect(
+-      shellCalls.where((call) => call.method == 'previewShow'),
+-      hasLength(1),
+-    );
+-    expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
+-
+-    await tester.tap(find.text('Background'));
+-    await settle(tester);
+-    expect(shellState['presentation'], 'hidden');
+-    shellState.addAll({'running': false, 'presentation': 'none'});
+-    await tester.pump(const Duration(seconds: 2));
+-    await settle(tester);
+-    await tester.tap(start);
+-    await settle(tester);
+-    await tester.pump(const Duration(seconds: 2));
+-    await settle(tester);
+-    expect(
+-      shellCalls.where((call) => call.method == 'previewShow'),
+-      hasLength(2),
+-    );
+-    expect(tester.widget<Texture>(find.byType(Texture)).textureId, 7);
+-    await tester.pumpWidget(const SizedBox());
+-  }, skip: !PlayDesktopStart.enabled);
+-
+-  testWidgets('Home reports visibility for desktop startup after setup', (
+-    tester,
+-  ) async {
+-    shellState['onboardingDone'] = false;
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(find.text('Finish Backstage setup'), findsOneWidget);
+-    expect(shellCalls.where((c) => c.method == 'homeShown'), isEmpty);
+-
+-    shellState['onboardingDone'] = true;
+-    await tester.pump(const Duration(seconds: 2));
+-    await settle(tester);
+-    expect(find.text('Finish Backstage setup'), findsNothing);
+-    expect(shellCalls.where((c) => c.method == 'homeShown'), isNotEmpty);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('without a desktop Home offers one Start menu for both desktops', (
+-    tester,
+-  ) async {
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    // No separate Backstage card and no second start button while nothing runs.
+-    expect(find.byKey(const ValueKey('backstage-live-player')), findsNothing);
+-    expect(find.text('Start Dextop (normal)'), findsNothing);
+-    await tester.tap(find.byKey(const ValueKey('home-start-menu')));
+-    await settle(tester);
+-    expect(find.byKey(const ValueKey('dextop-start-normal')), findsOneWidget);
+-    await tester.tap(find.byKey(const ValueKey('backstage-start-desktop')));
+-    await settle(tester);
+-    final start = shellCalls.where((c) => c.method == 'start').toList();
+-    expect(start, isNotEmpty);
+-    expect((start.last.arguments as Map)['presentation'], 'hidden');
+-    expect(find.text('Starting Backstage (background)…'), findsOneWidget);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('a running desktop plays in Home and takes touches', (
+-    tester,
+-  ) async {
+-    shellState = {
+-      ...shellState,
+-      'running': true,
+-      'presentation': 'in_app',
+-      'width': 1920,
+-      'height': 1080,
+-    };
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'playerAttach'), isNotEmpty);
+-    expect(find.byType(Texture), findsOneWidget);
+-    for (final label in ['Full screen', 'Pop out', 'Background', 'Stop']) {
+-      expect(find.text(label), findsWidgets, reason: label);
+-    }
+-    await tester.tap(find.byType(Texture));
+-    await settle(tester);
+-    final touches = shellCalls.where((c) => c.method == 'touch').toList();
+-    expect(
+-      touches.map((c) => (c.arguments as Map)['action']),
+-      containsAllInOrder([0, 2]),
+-    );
+-    await tester.ensureVisible(find.text('Pop out'));
+-    await tester.pump();
+-    await tester.tap(find.text('Pop out'));
+-    await settle(tester);
+-    expect(
+-      shellCalls
+-          .where((c) => c.method == 'present')
+-          .map((c) => (c.arguments as Map)['presentation']),
+-      contains('mini'),
+-    );
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  Map<String, Object?> openScreens(List<Map<String, Object?>> screens) => {
+-    'problem': null,
+-    'canAdd': true,
+-    'opening': null,
+-    'failure': null,
+-    'screens': screens,
+-  };
+-  Map<String, Object?> screen(String owner, String title) => {
+-    'owner': owner,
+-    'title': title,
+-    'width': 1080,
+-    'height': 2400,
+-    // The picture itself is a native view.
+-    'poppedOut': true,
+-    'agentWorking': false,
+-  };
+-  final tabs = find.byKey(const ValueKey('backstage-home-tabs'));
+-  final screensCard = find.byKey(const ValueKey('backstage-app-screens'));
+-
+-  testWidgets('Home switches between the desktop and the per-app screens', (
+-    tester,
+-  ) async {
+-    shellState = {
+-      ...shellState,
+-      'running': true,
+-      'presentation': 'hidden',
+-      'width': 1920,
+-      'height': 1080,
+-    };
+-    appScreens = openScreens([
+-      screen('user-1', 'Airbnb'),
+-      screen('user-2', 'Maps'),
+-    ]);
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(tabs, findsOneWidget);
+-    expect(find.byType(Texture), findsOneWidget);
+-    expect(screensCard, findsNothing);
+-
+-    await tester.tap(find.text('Per-app screens · 2').first);
+-    await settle(tester);
+-    expect(screensCard, findsOneWidget);
+-    expect(find.text('Airbnb'), findsOneWidget);
+-    expect(find.text('Maps'), findsOneWidget);
+-    // The desktop leaves Home and goes on in the background.
+-    expect(find.byType(Texture), findsNothing);
+-    expect(shellState['presentation'], 'hidden');
+-    expect(
+-      shellCalls.lastWhere((c) => c.method == 'appScreensShown').arguments,
+-      true,
++  Future<void> select(WidgetTester tester, String page) async {
++    await messenger.handlePlatformMessage(
++      shell.name,
++      const StandardMethodCodec().encodeMethodCall(
++        MethodCall('selectPage', page),
++      ),
++      (_) {},
+     );
+-
+-    await tester.tap(find.text('DeX').first);
+     await settle(tester);
+-    expect(
+-      shellCalls.lastWhere((c) => c.method == 'appScreensShown').arguments,
+-      false,
+-    );
+-    expect(find.byType(Texture), findsOneWidget);
+-    expect(shellState['presentation'], 'in_app');
+-    await tester.pumpWidget(const SizedBox());
+-  });
++  }
+ 
+-  testWidgets('per-app screens open, pop out and close from Home', (
+-    tester,
+-  ) async {
+-    appScreens = openScreens([screen('user-1', 'Airbnb')]);
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    // Without a running desktop they are what Home shows.
+-    expect(screensCard, findsOneWidget);
+-    for (final entry in {
+-      'Pop out': 'appScreenPopOut',
+-      'Full screen': 'appScreenFull',
+-      'Close the app and its screen': 'appScreenClose',
+-    }.entries) {
+-      final button = find.byWidgetPredicate(
+-        (widget) => widget is M3EIconButton && widget.tooltip == entry.key,
+-      );
+-      await tester.ensureVisible(button);
+-      await tester.pump();
+-      await tester.tap(button);
+-      await settle(tester);
+-      expect(shellCalls.singleWhere((c) => c.method == entry.value).arguments, {
+-        'owner': 'user-1',
+-      });
+-    }
+-    final add = find.byKey(const ValueKey('backstage-add-app-screen'));
+-    await tester.ensureVisible(add);
+-    await tester.pump();
+-    await tester.tap(add);
+-    await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'appScreenPick'), hasLength(1));
+-    await tester.pumpWidget(const SizedBox());
+-  });
++  Object? opened() =>
++      (shellCalls.lastWhere((c) => c.method == 'openAgent').arguments
++          as Map)['screen'];
+ 
+-  testWidgets('a per-app screen shows its live native picture in Home', (
+-    tester,
+-  ) async {
+-    final views = <MethodCall>[];
+-    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+-      call,
++  for (final size in const [Size(411, 891), Size(1000, 900)]) {
++    testWidgets('no navigation bar at ${size.width.round()} dp', (
++      tester,
+     ) async {
+-      views.add(call);
+-      return call.method == 'create' ? 3 : null;
++      tester.view.physicalSize = size;
++      tester.view.devicePixelRatio = 1;
++      addTearDown(tester.view.reset);
++      await tester.pumpWidget(const DextopApp());
++      await settle(tester);
++      expect(find.text('Desktop options'), findsOneWidget);
++      for (final (page, title) in [
++        ('settings', 'Settings'),
++        ('desktop', 'Desktop options'),
++      ]) {
++        await select(tester, page);
++        expect(find.text(title), findsWidgets, reason: page);
++        expect(find.byType(M3ENavigationBar), findsNothing, reason: page);
++        expect(find.byType(NavigationRail), findsNothing, reason: page);
++      }
++      await select(tester, 'ai');
++      expect(find.text('Desktop options'), findsOneWidget);
++      await tester.pumpWidget(const SizedBox());
++      await tester.pump(const Duration(seconds: 20));
+     });
+-    addTearDown(
+-      () => messenger.setMockMethodCallHandler(
+-        SystemChannels.platform_views,
+-        null,
+-      ),
+-    );
+-    appScreens = openScreens([
+-      {...screen('user-1', 'Airbnb'), 'poppedOut': false},
+-    ]);
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(find.byType(AndroidView), findsOneWidget);
+-    expect(
+-      (views.firstWhere((c) => c.method == 'create').arguments
+-          as Map)['viewType'],
+-      'com.eggman.backstage/app_screen',
+-    );
+-    await tester.pumpWidget(const SizedBox());
+-  });
++  }
+ 
+-  testWidgets('with the desktop on a monitor Home shows the per-app screens', (
++  testWidgets('the desktop options lead back to the start screen', (
+     tester,
+   ) async {
+-    shellState = {...shellState, 'playerAllowed': false, 'running': true};
+-    appScreens = openScreens([screen('user-1', 'Airbnb')]);
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+-    expect(tabs, findsNothing);
+-    expect(screensCard, findsOneWidget);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('with nothing open Home offers the first per-app screen', (
+-    tester,
+-  ) async {
+-    appScreens = openScreens([]);
+-    await tester.pumpWidget(const DextopApp());
++    expect(find.byTooltip('Menu'), findsNothing);
++    await tester.tap(find.byTooltip('Back'));
+     await settle(tester);
+-    expect(tabs, findsNothing);
+-    await tester.tap(find.byKey(const ValueKey('backstage-first-app-screen')));
++    expect(shellCalls.where((c) => c.method == 'openAgent'), hasLength(1));
++    expect(opened(), 'chat');
++    await tester.binding.handlePopRoute();
+     await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'appScreenPick'), hasLength(1));
++    expect(shellCalls.where((c) => c.method == 'openAgent'), hasLength(2));
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
+-  test('the desktop comes first unless only per-app screens are in use', () {
+-    BackstageHomeTab tab(BackstageHomeTab? chosen, bool running, int open) =>
+-        backstageHomeTab(chosen, desktopRunning: running, appScreens: open);
+-    expect(tab(null, true, 2), BackstageHomeTab.desktop);
+-    expect(tab(null, false, 2), BackstageHomeTab.appScreens);
+-    expect(tab(null, false, 0), BackstageHomeTab.desktop);
+-    expect(
+-      tab(BackstageHomeTab.appScreens, true, 0),
+-      BackstageHomeTab.appScreens,
+-    );
+-  });
+-
+-  test('automatic preview only borrows hidden while visible', () {
+-    expect(
+-      backstagePreviewAction('hidden', true, false),
+-      BackstagePreviewAction.show,
+-    );
+-    expect(
+-      backstagePreviewAction('hidden', false, false),
+-      BackstagePreviewAction.none,
+-    );
+-    expect(
+-      backstagePreviewAction('in_app', false, true),
+-      BackstagePreviewAction.restore,
+-    );
+-    expect(
+-      backstagePreviewAction('in_app', true, true),
+-      BackstagePreviewAction.none,
++  testWidgets('the menu holds every page and closes with back', (tester) async {
++    Finder entry(String label) => find.descendant(
++      of: find.byType(NavigationDrawer),
++      matching: find.text(label),
+     );
+-    for (final mode in ['mini', 'full', 'none']) {
+-      expect(
+-        backstagePreviewAction(mode, true, false),
+-        BackstagePreviewAction.none,
+-      );
+-      expect(
+-        backstagePreviewAction(mode, false, true),
+-        BackstagePreviewAction.none,
+-      );
+-    }
+-  });
+-
+-  testWidgets(
+-    'incoming shell page selects Linux and Settings without reopening Agent',
+-    (tester) async {
++    for (final page in ['linux', 'settings']) {
++      coldPage = page;
+       await tester.pumpWidget(const DextopApp());
+       await settle(tester);
+-      for (final entry in {'linux': 2, 'settings': 3, 'home': 0}.entries) {
+-        await messenger.handlePlatformMessage(
+-          shell.name,
+-          const StandardMethodCodec().encodeMethodCall(
+-            MethodCall('selectPage', entry.key),
+-          ),
+-          (_) {},
+-        );
++      await settle(tester);
++      for (final (label, screen) in [
++        ('Home', 'chat'),
++        ('Task history', 'history'),
++        ('Automate', 'schedules'),
++      ]) {
++        await tester.tap(find.byTooltip('Menu'));
+         await settle(tester);
+         expect(
+-          tester
+-              .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-              .selectedIndex,
+-          entry.value,
++          find.descendant(
++            of: find.byType(NavigationDrawer),
++            matching: find.byType(NavigationDrawerDestination),
++          ),
++          findsNWidgets(5),
+         );
++        await tester.tap(entry(label));
++        await settle(tester);
++        expect(opened(), screen, reason: '$page $label');
++        expect(find.byType(NavigationDrawer), findsNothing);
+       }
+-      await messenger.handlePlatformMessage(
+-        shell.name,
+-        const StandardMethodCodec().encodeMethodCall(
+-          const MethodCall('selectPage', 'ai'),
+-        ),
+-        (_) {},
+-      );
++      final before = shellCalls.length;
++      await tester.tap(find.byTooltip('Menu'));
+       await settle(tester);
++      await tester.binding.handlePopRoute();
++      await settle(tester);
++      expect(find.byType(NavigationDrawer), findsNothing);
+       expect(
+-        tester
+-            .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-            .selectedIndex,
+-        0,
++        shellCalls.skip(before).any((c) => c.method == 'openAgent'),
++        false,
+       );
+-      expect(shellCalls.where((c) => c.method == 'openAgent'), isEmpty);
+-      await tester.pumpWidget(const SizedBox());
+-      // The Linux page's session list waits this long for its service.
+-      await tester.pump(const Duration(seconds: 20));
+-    },
+-  );
+-
+-  testWidgets('cold page survives until Home subscribes', (tester) async {
+-    coldPage = 'settings';
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(
+-      tester
+-          .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-          .selectedIndex,
+-      3,
+-    );
+-    // The agent's settings are groups of this list; each opens its own page.
+-    await tester.tap(find.text('Model & provider'));
+-    await settle(tester);
+-    expect(shellCalls.lastWhere((c) => c.method == 'openAgent').arguments, {
+-      'screen': 'settings',
+-      'group': 'MODEL',
+-      'tools': false,
+-    });
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('the menu in front of the title opens the agent pages', (
+-    tester,
+-  ) async {
+-    for (final page in ['home', 'linux', 'settings']) {
+-      coldPage = page;
+-      await tester.pumpWidget(const DextopApp());
+-      await settle(tester);
+-      await settle(tester);
+-      expect(find.byTooltip('Menu'), findsOneWidget, reason: page);
+       await tester.tap(find.byTooltip('Menu'));
+       await settle(tester);
+-      expect(find.text('Automate'), findsOneWidget, reason: page);
+-      await tester.tap(find.text('Task history'));
++      await tester.tap(entry('Settings'));
+       await settle(tester);
+-      expect(
+-        (shellCalls.lastWhere((c) => c.method == 'openAgent').arguments
+-            as Map)['screen'],
+-        'history',
+-        reason: page,
+-      );
+-      expect(find.text('Automate'), findsNothing, reason: page);
++      expect(find.text('Model & provider'), findsOneWidget);
+       await tester.pumpWidget(const SizedBox());
+     }
+     // The Linux page's session list waits this long for its service.
+     await tester.pump(const Duration(seconds: 20));
+   });
+ 
+-  testWidgets('a per-app screen shows its icon beside the title', (
+-    tester,
+-  ) async {
+-    appScreens = openScreens([
+-      {...screen('user-1', 'Airbnb'), 'package': 'com.airbnb.android'},
+-      screen('user-2', 'Maps'),
+-    ]);
++  testWidgets('the start screen can start the normal desktop', (tester) async {
++    coldPage = 'start';
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+-    expect(find.text('Airbnb'), findsOneWidget);
+-    expect(
+-      find.descendant(
+-        of: find.byType(BackstageAppIcon),
+-        matching: find.byType(Image),
+-      ),
+-      findsOneWidget,
+-    );
+-    // Asked for once, not with every refresh of the list.
+-    await tester.pump(const Duration(seconds: 3));
+     await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'appScreenIcon').length, 1);
++    expect(displayCalls, contains('start'));
+     await tester.pumpWidget(const SizedBox());
+-  });
++    await tester.pump(const Duration(seconds: 20));
++  }, skip: PlayDesktopStart.enabled);
+ 
+-  testWidgets('Home sets the size of new per-app screens and of DeX', (
++  testWidgets('going back before the desktop starts calls it off', (
+     tester,
+   ) async {
+-    const sizes = [
+-      {'id': 'PHONE', 'label': 'Like this phone', 'detail': 'In use'},
+-      {
+-        'id': 'INNER_SCREEN',
+-        'label': 'Inner screen',
+-        'detail': '1968 × 2184',
+-        'width': 1968,
+-        'height': 2184,
+-      },
+-    ];
+-    appScreens = {
+-      ...openScreens([screen('user-1', 'Airbnb')]),
+-      'size': 'PHONE',
+-      'sizes': sizes,
+-    };
++    coldPage = 'start';
++    addTearDown(
++      () => tester.binding.handleAppLifecycleStateChanged(
++        AppLifecycleState.resumed,
++      ),
++    );
+     await tester.pumpWidget(const DextopApp());
++    for (final state in [
++      AppLifecycleState.inactive,
++      AppLifecycleState.hidden,
++      AppLifecycleState.paused,
++    ]) {
++      tester.binding.handleAppLifecycleStateChanged(state);
++    }
+     await settle(tester);
+-    await tester.tap(find.byKey(const ValueKey('backstage-app-screen-size')));
+     await settle(tester);
+-    await tester.tap(find.text('Inner screen'));
++    expect(displayCalls, isNot(contains('start')));
++    for (final state in [
++      AppLifecycleState.hidden,
++      AppLifecycleState.inactive,
++      AppLifecycleState.resumed,
++    ]) {
++      tester.binding.handleAppLifecycleStateChanged(state);
++    }
+     await settle(tester);
+-    expect(
+-      shellCalls.singleWhere((c) => c.method == 'appScreenSize').arguments,
+-      'INNER_SCREEN',
+-    );
++    expect(displayCalls, isNot(contains('start')));
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
++  }, skip: PlayDesktopStart.enabled);
+ 
+-    appScreens = {...openScreens([]), 'size': 'PHONE', 'sizes': sizes};
++  testWidgets('a settings group opens its own page', (tester) async {
++    coldPage = 'settings';
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+-    await tester.tap(find.byKey(const ValueKey('backstage-desktop-size')));
+-    await settle(tester);
+-    await tester.tap(find.text('Inner screen'));
++    await tester.tap(find.text('Model & provider'));
+     await settle(tester);
+-    final prefs = await SharedPreferences.getInstance();
+-    expect(prefs.getString('selected_resolution_id'), 'backstage:INNER_SCREEN');
+-    expect(
+-      prefs.getString('custom_resolution_profiles'),
+-      contains('"width":2184,"height":1968'),
+-    );
+-    expect(find.textContaining('Inner screen · 2184 × 1968'), findsOneWidget);
++    expect(shellCalls.lastWhere((c) => c.method == 'openAgent').arguments, {
++      'screen': 'settings',
++      'group': 'MODEL',
++      'tools': false,
++    });
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
+-  testWidgets('without per-app screens DeX still offers the inner screen', (
++  testWidgets('completed Backstage setup migrates the desktop preference', (
+     tester,
+   ) async {
+-    deviceScreens = [
+-      {
+-        'id': 'INNER_SCREEN',
+-        'label': 'Inner screen',
+-        'detail': '1968 × 2184',
+-        'width': 1968,
+-        'height': 2184,
+-      },
+-    ];
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(
+-      find.byKey(const ValueKey('backstage-app-screen-size')),
+-      findsNothing,
+-    );
+-    await tester.tap(find.byKey(const ValueKey('backstage-desktop-size')));
+-    await settle(tester);
+-    expect(find.text('Inner screen'), findsOneWidget);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('the menu also holds the main pages', (tester) async {
++    SharedPreferences.setMockInitialValues({});
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+-    Finder entry(String label) => find.descendant(
+-      of: find.byType(NavigationDrawer),
+-      matching: find.text(label),
+-    );
+-    await tester.tap(find.byTooltip('Menu'));
+-    await settle(tester);
+-    for (final label in ['Home', 'Agent', 'Linux', 'Settings']) {
+-      expect(entry(label), findsOneWidget, reason: label);
+-    }
+-    await tester.tap(entry('Settings'));
+-    await settle(tester);
+-    expect(find.byType(NavigationDrawer), findsNothing);
+-    expect(
+-      tester
+-          .widget<M3ENavigationBar>(find.byType(M3ENavigationBar))
+-          .selectedIndex,
+-      3,
+-    );
++    expect(find.byType(DextopSetupPage), findsNothing);
++    final preferences = await SharedPreferences.getInstance();
++    expect(preferences.getBool('setup_completed'), isTrue);
+     await tester.pumpWidget(const SizedBox());
+   });
+ 
+@@ -797,196 +337,4 @@ void main() {
+     expect(find.text('Check for updates'), findsNothing);
+     await tester.pumpWidget(const SizedBox());
+   });
+-
+-  testWidgets('hidden auto-previews and restores when Linux or Agent opens', (
+-    tester,
+-  ) async {
+-    shellState = {
+-      ...shellState,
+-      'running': true,
+-      'presentation': 'hidden',
+-      'width': 1920,
+-      'height': 1080,
+-    };
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    expect(find.byType(Texture), findsOneWidget);
+-    await messenger.handlePlatformMessage(
+-      shell.name,
+-      const StandardMethodCodec().encodeMethodCall(
+-        const MethodCall('selectPage', 'linux'),
+-      ),
+-      (_) {},
+-    );
+-    await settle(tester);
+-    expect(shellState['presentation'], 'hidden');
+-    await messenger.handlePlatformMessage(
+-      shell.name,
+-      const StandardMethodCodec().encodeMethodCall(
+-        const MethodCall('selectPage', 'home'),
+-      ),
+-      (_) {},
+-    );
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    await tester.tap(find.text('Agent'));
+-    await settle(tester);
+-    expect(shellState['presentation'], 'hidden');
+-    expect(shellCalls.where((c) => c.method == 'present'), isEmpty);
+-    await tester.pumpWidget(const SizedBox());
+-    // The Linux page's session list waits this long for its service.
+-    await tester.pump(const Duration(seconds: 20));
+-  });
+-
+-  testWidgets('auto-preview restores on pause and reappears on return', (
+-    tester,
+-  ) async {
+-    shellState = {
+-      ...shellState,
+-      'running': true,
+-      'presentation': 'hidden',
+-      'width': 1920,
+-      'height': 1080,
+-    };
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+-    await settle(tester);
+-    expect(shellState['presentation'], 'hidden');
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    await tester.ensureVisible(find.text('Pop out'));
+-    await tester.pump();
+-    await tester.tap(find.text('Pop out'));
+-    await settle(tester);
+-    expect(
+-      shellState['presentation'],
+-      'mini',
+-      reason: shellCalls.map((c) => '${c.method}:${c.arguments}').join(', '),
+-    );
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+-    await settle(tester);
+-    expect(
+-      shellState['presentation'],
+-      'mini',
+-      reason: shellCalls.map((c) => '${c.method}:${c.arguments}').join(', '),
+-    );
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('failure is debounced and keeps manual button', (tester) async {
+-    automaticSucceeds = false;
+-    shellState = {
+-      ...shellState,
+-      'running': true,
+-      'presentation': 'hidden',
+-      'width': 1920,
+-      'height': 1080,
+-    };
+-    await tester.pumpWidget(const DextopApp());
+-    await settle(tester);
+-    await tester.pump(const Duration(seconds: 6));
+-    await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'previewShow').length, 1);
+-    expect(
+-      find.text('Running in the background. Show it here'),
+-      findsOneWidget,
+-    );
+-    await tester.tap(find.text('Running in the background. Show it here'));
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+-    await settle(tester);
+-    expect(shellState['presentation'], 'in_app');
+-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+-    await tester.pumpWidget(const SizedBox());
+-  });
+-
+-  testWidgets('MINI and FULL keep their explicit show button', (tester) async {
+-    for (final presentation in ['mini', 'full']) {
+-      shellCalls.clear();
+-      shellState = {
+-        ...shellState,
+-        'running': true,
+-        'presentation': presentation,
+-        'width': 1920,
+-        'height': 1080,
+-      };
+-      await tester.pumpWidget(const DextopApp());
+-      await settle(tester);
+-      expect(shellCalls.where((c) => c.method == 'previewShow'), isEmpty);
+-      expect(find.byType(Texture), findsNothing);
+-      expect(
+-        find.text(
+-          presentation == 'mini'
+-              ? 'Playing in the popup. Show it here'
+-              : 'Showing full screen. Show it here',
+-        ),
+-        findsOneWidget,
+-      );
+-      await tester.pumpWidget(const SizedBox());
+-      await tester.pump();
+-    }
+-  });
+-
+-  testWidgets(
+-    'wide shell keeps the same four destinations and accepts page delivery',
+-    (tester) async {
+-      tester.view.physicalSize = const Size(1000, 900);
+-      tester.view.devicePixelRatio = 1;
+-      addTearDown(tester.view.resetPhysicalSize);
+-      addTearDown(tester.view.resetDevicePixelRatio);
+-      await tester.pumpWidget(const DextopApp());
+-      await settle(tester);
+-      final rail = tester.widget<NavigationRail>(find.byType(NavigationRail));
+-      expect(rail.destinations.map((d) => (d.label as Text).data).toList(), [
+-        'Home',
+-        'Agent',
+-        'Linux',
+-        'Settings',
+-      ]);
+-      await messenger.handlePlatformMessage(
+-        shell.name,
+-        const StandardMethodCodec().encodeMethodCall(
+-          const MethodCall('selectPage', 'settings'),
+-        ),
+-        (_) {},
+-      );
+-      await settle(tester);
+-      expect(
+-        tester
+-            .widget<NavigationRail>(find.byType(NavigationRail))
+-            .selectedIndex,
+-        3,
+-      );
+-      expect(find.text('Model & provider'), findsOneWidget);
+-      expect(find.text('Updates'), findsOneWidget);
+-      await tester.pumpWidget(const SizedBox());
+-    },
+-  );
+-
+-  test('player points map to desktop pixels, clamped', () {
+-    expect(
+-      backstagePlayerToDesktop(
+-        const Offset(50, 25),
+-        const Size(100, 50),
+-        1920,
+-        1080,
+-      ),
+-      const Offset(960, 540),
+-    );
+-    expect(
+-      backstagePlayerToDesktop(
+-        const Offset(150, -5),
+-        const Size(100, 50),
+-        1920,
+-        1080,
+-      ),
+-      const Offset(1919, 0),
+-    );
+-  });
+ }
+diff --git a/test/control_screen_test.dart b/test/control_screen_test.dart
+index b53246cbc521920c9c1d4d014fd9edecee36ec99..e6a351f0ff0bb1107fa87160b40bbd81854e7347 100644
+--- a/test/control_screen_test.dart
++++ b/test/control_screen_test.dart
+@@ -37,7 +37,7 @@ void main() {
+     for (var frame = 0; frame < 12; frame++) {
+       await tester.pump(const Duration(milliseconds: 50));
+     }
+-    expect(find.text('Backstage'), findsWidgets);
++    expect(find.text('Desktop options'), findsOneWidget);
+     expect(find.text('Backstage is ready'), findsOneWidget);
+     expect(find.text('Start Dextop (normal)'), findsOneWidget);
+     expect(find.textContaining('Shizuku'), findsNothing);
+@@ -71,7 +71,15 @@ void main() {
+       await tester.pump(const Duration(milliseconds: 50));
+     }
+     expect(find.text('Add home screen shortcut'), findsNothing);
+-    await tester.tap(find.text('Settings').last);
++    // The native side asks for the Settings page.
++    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
++        .handlePlatformMessage(
++          'com.eggman.backstage/shell',
++          const StandardMethodCodec().encodeMethodCall(
++            const MethodCall('selectPage', 'settings'),
++          ),
++          (_) {},
++        );
+     await tester.pumpAndSettle();
+     await Scrollable.ensureVisible(
+       tester.element(find.text('Input and gestures').last),
+diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
+index 06bc4bc8ba87062954ab54e09752309fc79b9f35..0f81972c02b4cd87216f8f510f6300eb7ece2135 100644
+--- a/test/play_desktop_start_test.dart
++++ b/test/play_desktop_start_test.dart
+@@ -14,17 +14,18 @@ void main() {
+   final shell = BackstageShellBridge.channel;
+   late List<MethodCall> calls;
+   late String? blocker;
+-  late Future<bool> Function() nativeStart;
++  var starts = 0;
++  late Future<void> Function() nativeStart;
+ 
+   setUp(() {
+     calls = [];
+     blocker = null;
+-    nativeStart = () async => true;
++    nativeStart = () async => starts++;
++    starts = 0;
+     messenger.setMockMethodCallHandler(shell, (call) async {
+       calls.add(call);
+       return switch (call.method) {
+         'desktopStartPrerequisite' => {'blocker': blocker},
+-        'startPlayDesktop' => await nativeStart(),
+         _ => true,
+       };
+     });
+@@ -50,7 +51,7 @@ void main() {
+               child: const Text('Start'),
+               onPressed: () => PlayDesktopStart.run(
+                 context,
+-                () => PlayDesktopStart.startPlayer('in_app'),
++                nativeStart,
+                 requiresOverlay: requiresOverlay,
+               ),
+             ),
+@@ -70,6 +71,7 @@ void main() {
+     await tapStart(tester);
+     expect(find.text('Desktop privilege manager missing'), findsOneWidget);
+     expect(calls.map((call) => call.method), ['desktopStartPrerequisite']);
++    expect(starts, 0);
+     await tester.tap(find.text('Get a privilege manager'));
+     await tester.pumpAndSettle();
+     expect(find.text('Get Shizuku Plus'), findsOneWidget);
+@@ -101,7 +103,6 @@ void main() {
+     await tapStart(tester);
+     expect(find.text('Starting desktop…'), findsOneWidget);
+     expect(calls.first.arguments, {'requiresOverlay': false});
+-    expect(calls.last.arguments, {'presentation': 'in_app'});
+     pending.completeError(
+       PlatformException(
+         code: 'start_failed',

@@ -218,7 +218,8 @@ fun script(vararg replies: LlmReply): MutableList<(LlmRequest) -> LlmReply> = re
 /** Minimal DesktopHost for desktop tool tests. */
 class FakeDesktopHost(var active: Boolean = true, var privileged: Boolean = true) : DesktopHost {
     var presentation = DesktopHost.Presentation.MINI
-    val calls = mutableListOf<String>()
+    /** Written from the threads that drive the desktop while the test reads it. */
+    val calls: MutableList<String> = java.util.concurrent.CopyOnWriteArrayList()
     var direct = true
     override fun privilegedAvailable() = privileged
     override suspend fun shell(vararg argv: String) = DesktopHost.ShellResult(0, "", "").also { calls += "shell ${argv.joinToString(" ")}" }

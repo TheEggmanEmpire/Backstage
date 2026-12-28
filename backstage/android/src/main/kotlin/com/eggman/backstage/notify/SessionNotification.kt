@@ -45,7 +45,7 @@ object SessionNotification {
     const val EXTRA_PRESENTATION = "presentation"
     const val REMOTE_INPUT_KEY = "bs_message"
     const val MIN_INTERVAL_MS = 1_000L
-    /** Dextop's Home screen: the app's main screen (the launcher's own target, without the trampoline). */
+    /** Dextop's activity with the Flutter pages (the launcher's own target, without the trampoline). */
     const val HOME_ACTIVITY = "moe.n4tsu.dextop.MainActivity"
     /** Old channels this card replaces. */
     private val RETIRED_CHANNELS = listOf("bs_desktop_background", "backstage_attention")
@@ -234,12 +234,15 @@ object SessionNotification {
         PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
-    /** Intent that opens the app: Dextop's Home (with the live desktop), or the agent in builds without it. */
-    fun openAppIntent(context: Context): Intent {
-        val home = Intent().setComponent(ComponentName(context.packageName, HOME_ACTIVITY))
-        val target = if (context.packageManager.resolveActivity(home, 0) != null) home else Intent(context, AgentScreenActivity::class.java)
-        return target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    /** Intent that opens the app's start screen. */
+    fun openAppIntent(context: Context): Intent =
+        Intent(context, AgentScreenActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            .putExtra(com.eggman.backstage.entry.EntryRouter.EXTRA_TRUST, com.eggman.backstage.entry.EntryRouter.trustToken)
+            .putExtra(com.eggman.backstage.entry.EntryRouter.EXTRA_SCREEN, "chat")
+
+    /** Dextop's activity with the Flutter pages; null in builds without it. */
+    fun pagesIntent(context: Context): Intent? =
+        Intent().setComponent(ComponentName(context.packageName, HOME_ACTIVITY)).takeIf { context.packageManager.resolveActivity(it, 0) != null }
 
     fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
         context, ID, openAppIntent(context), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,

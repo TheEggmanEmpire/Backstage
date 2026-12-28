@@ -13,7 +13,7 @@ import com.eggman.backstage.host.PlayerFit
 /**
  * The chat's live desktop player: a SurfaceView laid out at the fitted picture rectangle ([PlayerFit.fit]) with
  * the desktop's own size as its buffer size (SurfaceHolder.setFixedSize), so the VirtualDisplay renders the full frame
- * and the view scales it down whole, letterboxed on black like Home's player. Touches on the picture are mapped with
+ * and the view scales it down whole, letterboxed on black. Touches on the picture are mapped with
  * the same rectangle ([PlayerFit.toDesktop]) and forwarded ([DesktopHostExtras.playerTouch]). The Surface is handed to
  * the host while it exists and taken back before it is destroyed.
  */
@@ -33,10 +33,37 @@ internal class ChatPlayerView(context: Context, private val extras: DesktopHostE
         setBackgroundColor(Color.BLACK)
         addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(h: SurfaceHolder) { runCatching { extras.setChatPlayerSurface(h.surface) } }
+            override fun surfaceCreated(h: SurfaceHolder) { shown = this@ChatPlayerView; runCatching { extras.setChatPlayerSurface(h.surface) } }
             override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-            override fun surfaceDestroyed(h: SurfaceHolder) { runCatching { extras.setChatPlayerSurface(null) } }
+            override fun surfaceDestroyed(h: SurfaceHolder) {
+                // A newer player keeps its own Surface.
+                if (shown === this@ChatPlayerView) { shown = null; runCatching { extras.setChatPlayerSurface(null) } }
+            }
         })
+    }
+
+    /** Whether this player itself shows only black; null when its Surface cannot be read. */
+    suspend fun isBlack(): Boolean? {
+        if (!surfaceView.holder.surface.isValid) return null
+        val frame = android.graphics.Bitmap.createBitmap(SAMPLE, SAMPLE, android.graphics.Bitmap.Config.ARGB_8888)
+        val code = kotlinx.coroutines.suspendCancellableCoroutine<Int> { waiting ->
+            runCatching {
+                android.view.PixelCopy.request(surfaceView, frame, { if (waiting.isActive) waiting.resumeWith(Result.success(it)) },
+                    android.os.Handler(android.os.Looper.getMainLooper()))
+            }.onFailure { if (waiting.isActive) waiting.resumeWith(Result.success(android.view.PixelCopy.ERROR_UNKNOWN)) }
+        }
+        return when (code) {
+            android.view.PixelCopy.SUCCESS -> com.eggman.backstage.host.PreviewHealth.blank(frame)
+            // Nothing has ever been drawn into it.
+            android.view.PixelCopy.ERROR_SOURCE_NO_DATA -> true
+            else -> null
+        }
+    }
+
+    private companion object {
+        const val SAMPLE = 96
+        /** The player whose Surface the host has. Main thread. */
+        var shown: ChatPlayerView? = null
     }
 
     /** The desktop display's size in pixels: the Surface's buffer size and the picture's aspect ratio. */

@@ -10,7 +10,7 @@ Checks
   signing     apksigner verify: v2 or v3 scheme; --release: not the Android debug certificate
               (BACKSTAGE_EXPECT_CERT_SHA256 pins the release certificate when set)
   badging     applicationId, versionName/versionCode, min/target SDK, application label "Backstage" and exactly one
-              launcher entry ("Backstage" = Dextop's launcher, Home with the AI tab), debuggable only in debug builds,
+              launcher entry ("Backstage" = Dextop's launcher, which leads to the start screen), debuggable only in debug builds,
               --release: native code limited to the target ABI
   manifest    exactly one phone launcher (MAIN + LAUNCHER): Dextop's launcher activity, exported; no other activity
               with a MAIN filter except Dextop's desktop layer (SECONDARY_HOME, not exported), no launcher-like
@@ -39,7 +39,7 @@ import zipfile
 
 ANDROID_NS = "http://schemas.android.com/apk/res/android:"
 APP_ID = "com.eggman.backstage"
-# Backstage's launcher opens Home, including the desktop and Agent tab. The agent screen itself is not a launcher.
+# Backstage's launcher leads to the start screen. The agent screen itself is not a launcher.
 LAUNCHER = ("moe.n4tsu.dextop.DextopLauncherActivity", "Backstage")
 APP_LABEL = "Backstage"
 AGENT_ACTIVITY = "com.eggman.backstage.ui.AgentScreenActivity"
@@ -442,7 +442,7 @@ def phone_launchers(app):
 
 
 def check_launchers(rep, app):
-    """Exactly one launcher icon: Dextop's launcher (Home with the AI tab), exported so the home screen can start it;
+    """Exactly one launcher icon: Dextop's launcher (it leads to the start screen), exported so the home screen can start it;
     the agent screen is the AI tab, declared but not a launcher."""
     launchers = phone_launchers(app)
     rep.check(launchers == [LAUNCHER[0]],

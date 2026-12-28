@@ -17,39 +17,35 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.eggman.backstage.entry.EntryRouter
+import com.eggman.backstage.notify.SessionNotification
+import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.ui.Section
+import com.eggman.backstage.ui.openPage
 
 /**
- * Dextop's own app UI, opened from inside Backstage: Backstage is ONE app with ONE launcher icon (the agent), so the
- * desktop's settings (display and DeX options, workspaces, Linux, its first-time and privilege setup) are reached
- * from the Desktop tab and from Settings. The library never links against Dextop: the activity is named, not
- * referenced, and the entry is hidden when it is not in the app (standalone library builds, tests).
+ * The desktop's own page (app launcher, workspaces, orientation, first-time and privilege setup) of the Flutter side.
+ * The library never links against Dextop: the activity is named, not referenced, and the entry is hidden when it is not
+ * in the app (standalone library builds, tests).
  */
 object DesktopSettings {
-    /**
-     * Dextop's launcher trampoline. backstage/overlay removes its LAUNCHER filter (one icon) and keeps the activity:
-     * started from Backstage on the phone it opens Dextop's phone UI in Dextop's own task; started on the desktop
-     * display it opens Dextop's desktop UI there.
-   */
-    const val ACTIVITY = "moe.n4tsu.dextop.DextopLauncherActivity"
     const val LABEL = "Desktop settings"
     const val DESCRIPTION = "Dextop's own settings: display and DeX options, workspaces, Linux apps, and its first-time " +
         "and privilege setup."
 
-    fun intent(context: Context): Intent = Intent().setClassName(context.packageName, ACTIVITY).apply {
-        // From an activity the trampoline opens on that activity's display; other contexts need a task of their own.
-        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
+    private fun intent(context: Context, page: ShellPage): Intent? = SessionNotification.pagesIntent(context)
+        ?.putExtra(ShellPage.EXTRA, page.wireName)
+        ?.putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
+        ?.apply { if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
 
-    /** The Dextop UI is part of this app (always in Backstage builds). */
-    fun available(context: Context): Boolean =
-        runCatching { context.packageManager.resolveActivity(intent(context), 0) != null }.getOrDefault(false)
+    /** The page is part of this app (always in Backstage builds). */
+    fun available(context: Context): Boolean = runCatching { SessionNotification.pagesIntent(context) != null }.getOrDefault(false)
 
-    /** Opens Dextop's UI; false when it is not part of this app or the start is refused. */
-    fun open(context: Context): Boolean {
-        if (!available(context)) return false
-        return runCatching { context.startActivity(intent(context)) }.isSuccess
-    }
+    /** False when the page is not part of this app or the start is refused. */
+    fun open(context: Context, page: ShellPage = ShellPage.DESKTOP): Boolean = runCatching {
+        if (context is Activity) openPage(context, page) else context.startActivity(intent(context, page) ?: return false)
+        available(context)
+    }.getOrDefault(false)
 }
 
 /** "Desktop settings" button; nothing when Dextop's UI is not part of the app. */

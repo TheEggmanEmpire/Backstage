@@ -18,8 +18,8 @@ import android.graphics.Rect
 interface DesktopHost {
 
     /**
-     * How the Dextop desktop is presented on the phone while it keeps running. IN_APP: the live player inside the app's
-     * Home screen shows it (parked on the background sink while no player is on screen); no window over the phone.
+     * How the Dextop desktop is presented on the phone while it keeps running. IN_APP: the live player on the app's
+     * start screen shows it (parked on the background sink while no player is on screen); no window over the phone.
    */
     enum class Presentation { FULL, MINI, HIDDEN, IN_APP, NONE }
 

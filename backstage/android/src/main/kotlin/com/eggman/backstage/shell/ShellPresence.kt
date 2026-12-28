@@ -6,14 +6,12 @@ import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.host.DesktopHost.Presentation
 
 /**
- * Pure rules for where the running desktop shows, driven by whether Backstage's own UI (Home or the Agent tab) is on
- * the phone screen (requirements E, G, H; unit-tested in ShellPresenceTest):
+ * Pure rules for where the running desktop shows, driven by whether Backstage's own UI is on
+ * the phone screen (unit-tested in ShellPresenceTest):
  *
- * - app visible: Home's visibility owner borrows HIDDEN for its preview. MINI/FULL stay explicit; Chat owns its
- *   own player. IN_APP without a player is parked on patch 0001's sink.
+ * - app visible: nothing moves by itself; the start screen's player takes a running desktop while it shows. IN_APP without a player is parked on patch 0001's sink.
  * - app left: IN_APP and HIDDEN pop out as the mini window (the "Pop out when leaving the app" setting, default on);
- *   with the setting off an in-app desktop goes to the background instead. An automatic Home preview restores its
- *   original HIDDEN and suppresses pop-out, unless an explicit presentation request released that ownership.
+ *   with the setting off an in-app desktop goes to the background instead.
  * - a desktop that starts while the app is not visible starts as the popup; one that starts while it is visible plays
  *   in the app.
  * - phone mode ([phoneMode]: the Phone chip, or a running task that works on the phone): the app does not use
@@ -75,7 +73,7 @@ object ShellPresence {
 
     /**
      * [keepBackground]: the app is opened with the popup's "Open Backstage" button, which sends the desktop to
-     * the background on purpose: Home may borrow it while visible; the Agent tab owns its separate player. [phoneMode]  wins over both: the desktop stays in the background.
+     * the background on purpose; the start screen's player may take it from there. [phoneMode] wins over both: the desktop stays in the background.
    */
     fun onAppVisible(
         presentation: Presentation,
@@ -95,9 +93,8 @@ object ShellPresence {
         Presentation.FULL, Presentation.IN_APP -> Decision.Nothing
     }
 
-    fun onAppLeft(presentation: Presentation, popOut: Boolean, phoneMode: Boolean = false, keepHidden: Boolean = false): Decision =
-        if (keepHidden && (presentation == Presentation.HIDDEN || presentation == Presentation.IN_APP)) toBackground(presentation)
-        else if (phoneMode) toBackground(presentation) else onAppLeftNormally(presentation, popOut)
+    fun onAppLeft(presentation: Presentation, popOut: Boolean, phoneMode: Boolean = false): Decision =
+        if (phoneMode) toBackground(presentation) else onAppLeftNormally(presentation, popOut)
 
     private fun onAppLeftNormally(presentation: Presentation, popOut: Boolean): Decision = when (presentation) {
         Presentation.IN_APP -> Decision.Present(if (popOut) Presentation.MINI else Presentation.HIDDEN)
@@ -108,7 +105,7 @@ object ShellPresence {
     /** A session just appeared (previous presentation NONE). */
     fun onSessionStarted(presentation: Presentation, appVisible: Boolean, phoneMode: Boolean = false): Decision = when {
         phoneMode -> toBackground(presentation)
-        // Home owns automatic HIDDEN previews; MINI/FULL remain explicit choices.
+        // The start screen's player takes a hidden one itself; MINI/FULL remain explicit choices.
         appVisible -> Decision.Nothing
         !appVisible && presentation == Presentation.IN_APP -> Decision.Present(Presentation.MINI)
         else -> Decision.Nothing
@@ -155,7 +152,7 @@ object ShellPresence {
 
     /**
      * Phone mode just switched. On: the desktop goes to the background. Off because the user chose DeX/Auto or a DeX task
-     * started: the normal rules apply at once (the chat/Home player takes it while the app is visible, otherwise the
+     * started: the normal rules apply at once (the start screen's player takes it while the app is visible, otherwise the
      * popup pops out when *Pop out when leaving* is on). Off because a phone task ended: nothing moves until the next
      * event (the popup does not jump over the app the agent just opened).
      *

@@ -369,10 +369,10 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
         get() = runCatching { DesktopHost.Presentation.valueOf(p.getString("desktop_presentation")!!) }.getOrDefault(DesktopHost.Presentation.MINI)
         set(v) = p.putString("desktop_presentation", v.name)
 
-    /** Leaving the app (Home or the Agent tab) brings the running desktop back as the mini window (requirement H). */
+    /** Leaving the app brings the running desktop back as the mini window. */
     var popOutOnLeave: Boolean get() = p.getBoolean("pop_out_on_leave", true); set(v) = p.putBoolean("pop_out_on_leave", v)
 
-    /** Opening Backstage starts the desktop (in the Home player) when it is not running and the shell access is ready. */
+    /** Opening Backstage starts the desktop (on the start screen) when it is not running and the shell access is ready. */
     var startDesktopOnOpen: Boolean get() = p.getBoolean("start_desktop_on_open", true); set(v) = p.putBoolean("start_desktop_on_open", v)
 
     // Legacy display sizing (prototype UI); the Dextop desktop uses the user's Dextop profile.
