@@ -32,12 +32,15 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 import java.net.InetAddress
 import java.net.Socket
 
 class PhoneCommandsTest {
     @get:Rule val folder = TemporaryFolder()
+    /** A command that never starts must fail its test instead of holding up all others. */
+    @get:Rule val limit: Timeout = Timeout.seconds(120)
 
     private class EchoTool : Tool {
         override val name = "echo_args"

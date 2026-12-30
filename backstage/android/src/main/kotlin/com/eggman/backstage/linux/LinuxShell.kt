@@ -221,13 +221,14 @@ exit 1""".trimStart()
         /**
          * Stores a command's output from its stdin: all of it up to about 1 MB, of more only the start and at least the last
          * 1 MB. Once the command's script is gone nobody reads the output, and it is only taken off the pipe, so that a
-         * program that still runs is not ended by it.
+         * program that still runs is not ended by it. cat does the appending: the dd of uutils coreutils empties the file
+         * when the pipe is at its end, and with notrunc it holds the output back until then.
          */
         private fun keeper(id: String): String = """
 o=$RUN/$id
 while [ -e ${'$'}o.sh ]; do
   a=${'$'}(wc -c < ${'$'}o.out)
-  dd bs=65536 count=16 >> ${'$'}o.out
+  dd bs=65536 count=16 | cat >> ${'$'}o.out
   b=${'$'}(wc -c < ${'$'}o.out)
   [ "${'$'}b" -gt "${'$'}a" ] || break
   if [ "${'$'}b" -gt 1048576 ]; then

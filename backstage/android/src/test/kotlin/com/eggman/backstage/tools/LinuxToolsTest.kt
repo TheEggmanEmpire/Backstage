@@ -21,11 +21,14 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 import java.nio.file.Files
 
 class LinuxToolsTest {
     @get:Rule val folder = TemporaryFolder()
+    /** A command that never starts must fail its test instead of holding up all others. */
+    @get:Rule val limit: Timeout = Timeout.seconds(120)
     private val rig by lazy { LinuxRig(folder.newFolder("home")) }
     private val hooks = RecordingHooks()
     private val ctx = LinuxRig.context(hooks)

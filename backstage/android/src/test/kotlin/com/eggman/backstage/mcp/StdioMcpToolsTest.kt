@@ -30,11 +30,14 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
 import java.io.File
 
 /** Real server programs (python3) behind the real container scripts. */
 class StdioMcpToolsTest {
     @get:Rule val folder = TemporaryFolder()
+    /** A command that never starts must fail its test instead of holding up all others. */
+    @get:Rule val limit: Timeout = Timeout.seconds(120)
     private val host by lazy { LocalLinuxHost(folder.root) }
     private val store by lazy { File(folder.root, "tools.json") }
     private val used = mutableListOf<StdioMcpTools>()
