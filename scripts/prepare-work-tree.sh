@@ -120,6 +120,11 @@ fi
 # droiddeck/source.env; running it here adds the ones upstream's .gitignore keeps out of git and proves the
 # committed ones unmodified. Files of an earlier pin are removed first, or they would end up in the APK.
 # --no-droiddeck / BACKSTAGE_SKIP_DROIDDECK=1 skips this (offline).
+# The original repository may be unreachable, so forks that hold the pinned commit are tried as well. The full commit
+# hash decides what is accepted, not where it comes from.
+if [ -n "${BACKSTAGE_DROIDDECK_REPO:-}" ]; then droiddeck_repos=("$BACKSTAGE_DROIDDECK_REPO"); else
+  droiddeck_repos=(https://github.com/Droid-Deck/DroidDeck https://github.com/The412Banner/DroidDeck https://github.com/HV2TSDR/DroidDeck)
+fi
 resources="$WORK/android/app/src/main/resources/moe/n4tsu/dextop/linux/droiddeck"
 if ! $droiddeck; then
   log "DroidDeck linuxfs scripts not restored (--no-droiddeck)"
@@ -128,13 +133,16 @@ elif [ -f "$resources/source.env" ] && [ -f "$WORK/tool/sync_droiddeck_linuxfs.s
   [[ "$droiddeck_commit" =~ ^[0-9a-f]{40}$ ]] || die "unexpected DROIDDECK_COMMIT in $resources/source.env"
   droiddeck_dir="$ROOT/build/cache/droiddeck/$droiddeck_commit"
   if [ ! -d "$droiddeck_dir/tools/linuxfs" ]; then
-    log "fetching Droid-Deck/DroidDeck@${droiddeck_commit:0:12} (session scripts upstream does not commit)"
+    log "fetching DroidDeck@${droiddeck_commit:0:12} (session scripts upstream does not commit)"
     rm -rf "$droiddeck_dir"; mkdir -p "$droiddeck_dir"
     g -C "$droiddeck_dir" init -q
     fetched=false
     for attempt in 1 2 3; do
-      g -C "$droiddeck_dir" fetch -q --depth 1 "${BACKSTAGE_DROIDDECK_REPO:-https://github.com/Droid-Deck/DroidDeck}" "$droiddeck_commit" &&
-        { fetched=true; break; }
+      for repo in "${droiddeck_repos[@]}"; do
+        GIT_TERMINAL_PROMPT=0 g -C "$droiddeck_dir" fetch -q --depth 1 "$repo" "$droiddeck_commit" &&
+          [ "$(git -C "$droiddeck_dir" rev-parse FETCH_HEAD)" = "$droiddeck_commit" ] && { fetched=true; break 2; }
+        log "no DroidDeck commit from $repo"
+      done
       warn "DroidDeck fetch failed (attempt $attempt)"; sleep $((attempt * 5))
     done
     $fetched || { rm -rf "$droiddeck_dir"; die "could not fetch DroidDeck $droiddeck_commit (use --no-droiddeck to build without it)"; }
