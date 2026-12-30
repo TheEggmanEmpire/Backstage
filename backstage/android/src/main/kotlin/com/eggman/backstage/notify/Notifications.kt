@@ -166,9 +166,8 @@ object Notifications {
             val shown = displayedQuestion?.takeIf { it.length <= TaskNotificationModel.MAX_TEXT } ?: return false
             return AgentAccess.answerFromUi(text, current.id, shown)
         }
-        // Ordinary questions may be answered programmatically too, including when their notification is shortened.
-        AgentAccess.answer(text)
-        return true
+        // An ordinary question fits by its key, also when the notification shows it shortened.
+        return AgentAccess.answerFromUi(text, current.id, current.question?.text ?: return false)
     }
 
     fun notifyTask(context: Context, snapshot: TaskSnapshot) {

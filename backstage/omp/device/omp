@@ -235,26 +235,48 @@ fi
 backstage_refresh || true
 # omp treats a missing overlay as an error: add it only when present.
 if [[ -s $config/backstage.yml ]]; then export PI_CONFIG_FILES="$config/backstage.yml${PI_CONFIG_FILES:+:$PI_CONFIG_FILES}"; fi
-# Teach omp how this Android environment works and how to reach shell-user powers and drive the phone.
-# Carried on every wrapper-launched session (Termux, omp_subagent, the main-chat RPC engine) and its task
-# subagents via the launch-time footer. A launch-only flag: omp ignores it for subcommands. Contains no secret.
+# Teach omp how this Android environment works and how to drive the phone. Carried on every wrapper-launched
+# session (Termux, omp_subagent, the main-chat RPC engine) and its task subagents via the launch-time footer.
+# A launch-only flag: omp ignores it for subcommands. Contains no secret.
+# Inside Backstage the runtime itself runs as the shell user and calls Android's commands directly; in Termux it is
+# an app user and needs the relay, which accepts only the Termux pairing.
+uid=$(id -u 2>/dev/null) || uid=$EUID
+if [[ $uid == 2000 || $uid == 0 ]]; then
+note="Environment and privileges (omp on Android, inside Backstage):
+- You are omp running on an Android phone as the Android shell user (uid $uid, the identity that adb shell has) in a Termux userland. Run Android's commands directly: pm, am, input, settings, dumpsys, screencap, uiautomator, logcat, cmd. No helper, su, rish or adb is needed, and backstage-sh does not work here.
+- If a Termux tool shadows an Android command, or a command fails to load a library, call it as: env -u LD_PRELOAD /system/bin/COMMAND
+
+Driving the phone and apps:
+- Apps: pm list packages ; pm path PACKAGE ; pm install /data/local/tmp/app.apk ; pm uninstall PACKAGE
+- Launch/stop/open: am start -n PACKAGE/.MainActivity ; am force-stop PACKAGE ; am start -a android.intent.action.VIEW -d https://example.com
+- Touch/type/keys: input tap X Y ; input swipe X1 Y1 X2 Y2 300 ; input text hello ; input keyevent KEYCODE_BACK (also HOME, ENTER, 26=power)
+- See the screen: screencap -p /sdcard/shot.png  then read /sdcard/shot.png ; UI layout: uiautomator dump /sdcard/ui.xml  then read /sdcard/ui.xml
+- State/settings: dumpsys activity top ; settings get system screen_brightness ; settings put system screen_brightness 128
+- Logs: logcat -d -t 200
+
+Rules:
+- Do not enable or disable accessibility services through settings. Ask the phone owner to change accessibility in Android Settings if a task needs it.
+- /sdcard is readable and writable directly; other apps' private data is not accessible.
+- Destructive or outward actions (uninstalling, force-stop, settings changes, input that sends messages or makes purchases) are real and run without another question: do only what the task asks for, and say what you did."
+else
 note="Environment and privileges (omp on Android, inside Backstage/OMP or Termux):
 - You are omp running on an Android phone as an UNPRIVILEGED app user (uid about 10xxx) in a Termux userland. su, root, rish and adb are NOT available to you and will fail with permission denied. Do not attempt su, rish or adb pairing.
-- To act with Android shell powers (uid 2000, the identity that adb shell has), run ONE command through the helper on your PATH: backstage-sh COMMAND  (quote COMMAND if it has spaces, e.g. backstage-sh pm list packages). It relays the command through the Backstage app over loopback and runs it as the shell user, then returns its output and exit code. Backstage must be running with Shizuku or Stellar granted; each command may require the phone owner to approve it; a time limit and an output cap are enforced.
+- To act with Android shell powers (uid 2000, the identity that adb shell has), run ONE command through the helper on your PATH: backstage-sh 'COMMAND'  (always one quoted argument, e.g. backstage-sh 'pm list packages'). It relays the command through the Backstage app over loopback and runs it as the shell user, then returns its output and exit code. Backstage must be running with Shizuku or Stellar granted; each command may require the phone owner to approve it; a time limit and an output cap are enforced.
 
 Driving the phone and apps with backstage-sh (adb-shell equivalents):
-- Apps: backstage-sh pm list packages ; backstage-sh pm path PACKAGE ; backstage-sh pm install /sdcard/Download/app.apk ; backstage-sh pm uninstall PACKAGE
-- Launch/stop/open: backstage-sh am start -n PACKAGE/.MainActivity ; backstage-sh am force-stop PACKAGE ; backstage-sh am start -a android.intent.action.VIEW -d https://example.com
-- Touch/type/keys: backstage-sh input tap X Y ; backstage-sh input swipe X1 Y1 X2 Y2 300 ; backstage-sh input text hello ; backstage-sh input keyevent KEYCODE_BACK (also HOME, ENTER, 26=power)
-- See the screen: backstage-sh screencap -p /sdcard/shot.png  then read /sdcard/shot.png ; UI layout: backstage-sh uiautomator dump /sdcard/ui.xml  then read /sdcard/ui.xml
-- State/settings: backstage-sh dumpsys activity top ; backstage-sh settings get system screen_brightness ; backstage-sh settings put system screen_brightness 128
-- Logs: backstage-sh logcat -d -t 200
+- Apps: backstage-sh 'pm list packages' ; backstage-sh 'pm path PACKAGE' ; backstage-sh 'pm install /sdcard/Download/app.apk' ; backstage-sh 'pm uninstall PACKAGE'
+- Launch/stop/open: backstage-sh 'am start -n PACKAGE/.MainActivity' ; backstage-sh 'am force-stop PACKAGE' ; backstage-sh 'am start -a android.intent.action.VIEW -d https://example.com'
+- Touch/type/keys: backstage-sh 'input tap X Y' ; backstage-sh 'input swipe X1 Y1 X2 Y2 300' ; backstage-sh 'input text hello' ; backstage-sh 'input keyevent KEYCODE_BACK' (also HOME, ENTER, 26=power)
+- See the screen: backstage-sh 'screencap -p /sdcard/shot.png'  then read /sdcard/shot.png ; UI layout: backstage-sh 'uiautomator dump /sdcard/ui.xml'  then read /sdcard/ui.xml
+- State/settings: backstage-sh 'dumpsys activity top' ; backstage-sh 'settings get system screen_brightness' ; backstage-sh 'settings put system screen_brightness 128'
+- Logs: backstage-sh 'logcat -d -t 200'
 
 Rules:
 - You CANNOT enable or disable accessibility services through settings; those writes are refused by design. Ask the phone owner to change accessibility in Android Settings if a task needs it.
 - /sdcard is readable and writable directly; other apps private data and /data need backstage-sh.
 - Prefer ordinary in-sandbox commands; use backstage-sh only when a task genuinely needs shell-user privileges or must drive the phone.
 - Destructive or outward actions (uninstalling, force-stop, settings changes, input that sends messages or makes purchases) are real and will prompt the owner for approval; keep each backstage-sh command minimal and say what it does."
+fi
 rpc=0
 session=1
 # Stop at --: a user prompt containing --mode rpc is data, not an option.

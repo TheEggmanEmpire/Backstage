@@ -117,12 +117,16 @@ class MiniChatRobolectricTest {
             current = snapshot(id = "t9", status = TaskStatus.WAITING_FOR_USER, question = PendingQuestion("Which account?", confirm = false)),
         )
         compose.waitForIdle()
-        // The status line says what the agent waits for; the conversation shows the question.
+        // The status line says what the agent waits for; the answer bar shows the question.
         compose.onNodeWithText("Question: Which account?").assertExists()
-        // In the conversation and in the answer bar, like the in-app chat.
-        compose.onAllNodesWithText("Which account?").assertCountEquals(2)
+        // Only in the answer bar while it waits, like the in-app chat.
+        compose.onAllNodesWithText("Which account?").assertCountEquals(1)
         send("the work one")
         assertEquals(listOf("the work one"), agent.answers)
+        // Once answered the bar is gone and the conversation keeps the question.
+        agent.state.value = AgentState(current = snapshot(id = "t9", step = 14, maxSteps = 80))
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Which account?").assertCountEquals(1)
     }
 
     @Test fun lockedPhoneSendsNothingAndSaysUnlockToSend() {

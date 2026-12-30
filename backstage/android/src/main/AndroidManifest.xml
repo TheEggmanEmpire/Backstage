@@ -62,6 +62,7 @@
     <!-- User-interface permissions. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
@@ -248,10 +249,11 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="backstage" android:host="agent" />
             </intent-filter>
-            <intent-filter android:label="@string/bs_share_label">
+            <intent-filter android:label="@string/bs_agent_label">
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <data android:mimeType="text/plain" />
+                <data android:mimeType="*/*" />
             </intent-filter>
             <intent-filter android:label="@string/bs_process_text_label">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -259,6 +261,17 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- The agent's browser page in the user's hands: signing in, solving a check. Opened by the browser_show tool only. -->
+        <activity
+            android:name="com.eggman.backstage.browser.BrowserActivity"
+            android:exported="false"
+            android:label="@string/bs_agent_label"
+            android:theme="@style/Theme.Backstage.Agent"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.browser"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode" />
 
         <!-- Digital assistant entry (long-press power / assist gesture): floating panel with mic, or the app. -->
         <activity
@@ -390,6 +403,34 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Notifications the user asked the agent to show later. Android delivers its own broadcasts to a private receiver too. -->
+        <receiver
+            android:name="com.eggman.backstage.media.ScheduledNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Sound the agent plays in the background, with a notification that pauses and stops it. -->
+        <service
+            android:name="com.eggman.backstage.media.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
+        <!-- Invisible host of Android's photo picker and of its question before items go to the trash. -->
+        <activity
+            android:name="com.eggman.backstage.media.MediaRequestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Quick Settings tile: voice command -->
         <service

@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
+import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 
 /**
  * How each permission-gated device tool gets its access: the runtime permissions to ask for in a
@@ -28,6 +30,12 @@ object DeviceAccess {
     ) {
         CONTACTS("Contacts", "Look up a contact's number or email directly (contacts_search).",
             setOf("contacts"), listOf(Manifest.permission.READ_CONTACTS)),
+        DELETE_CONTACTS("Delete contacts", "Delete a contact you name (contact_delete). You approve every deletion first.",
+            setOf("contacts_delete"), listOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS)),
+        PHOTOS("Photos and videos", "Find, view, import and delete photos and videos, also by the place they were taken at. You approve every deletion. " +
+            "You can allow only selected photos.",
+            setOf("photos"), listOfNotNull(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO,
+                if (Build.VERSION.SDK_INT >= 34) Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED else null, Manifest.permission.ACCESS_MEDIA_LOCATION)),
         SMS("Send SMS", "Send a text directly (sms_send). You approve every message before it is sent.",
             setOf("sms"), listOf(Manifest.permission.SEND_SMS)),
         PHONE("Phone calls", "Start a call directly (phone_call). You approve every call before it is placed.",
@@ -50,13 +58,14 @@ object DeviceAccess {
         }.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
-    /** Kinds this device can use at all (no SMS or calls without telephony). */
+    /** Kinds this device can use at all (no SMS or calls without telephony) and this build may ask for (Google Play limits photo access). */
     fun supported(context: Context): Set<Kind> {
         val pm = context.packageManager
         return Kind.entries.filter { k ->
             when (k) {
                 Kind.SMS -> runCatching { pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_MESSAGING) }.getOrDefault(false)
                 Kind.PHONE -> runCatching { pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING) }.getOrDefault(false)
+                Kind.PHOTOS, Kind.DELETE_CONTACTS -> !PLAY_DISTRIBUTION
                 else -> true
             }
         }.toSet()

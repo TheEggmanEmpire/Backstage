@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:00:00 +0900
+Subject: [PATCH] linux-folder-rules
+
+---
+ .../moe/n4tsu/dextop/linux/LinuxFolders.kt    | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxFolders.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxFolders.kt
+index 73ae32b828d134ba89c65863a0c8d3cb1222df6f..48c32e7668b1b27ef3604da870d5efeb67676e56 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxFolders.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxFolders.kt
+@@ -58,9 +58,30 @@ internal object LinuxFolders {
+     private const val O_CREAT = 0x40
+     private const val O_EXCL = 0x80
+     private const val O_TRUNC = 0x200
++    private const val O_APPEND = 0x400
+     private const val RENAME_NOREPLACE = 1
+ 
+     private class Errno(val code: Int) : Exception()
++
++    /** Rules for changes in the picked folders. Answers are Linux errnos; 0 lets the request go on. */
++    internal interface Guard {
++        /** Before [path] (as Linux sees it) is created, opened for writing, renamed or deleted. */
++        fun write(context: Context, path: String): Int
++        /** Before the content of [document] is lost: deleted, replaced or, when [overwritten], emptied in place. */
++        fun discard(context: Context, path: String, document: Uri, directory: Boolean, overwritten: Boolean): Int
++        /** Before an existing [document] is opened for changes in place: anything in it may be overwritten afterwards. */
++        fun change(context: Context, path: String, document: Uri): Int
++    }
++    /** Without a guard every request is served. */
++    @Volatile var guard: Guard? = null
++    private fun checkWrite(context: Context, target: Target) = refuse(guard?.write(context, guestPath(target)))
++    private fun checkDiscard(context: Context, target: Target, entry: Entry, overwritten: Boolean = false) =
++        refuse(guard?.discard(context, guestPath(target), uri(target, entry.id), entry.directory, overwritten))
++    private fun checkChange(context: Context, target: Target, entry: Entry) =
++        refuse(guard?.change(context, guestPath(target), uri(target, entry.id)))
++    private fun refuse(errno: Int?) { if (errno != null && errno != 0) throw Errno(errno) }
++    private fun guestPath(target: Target) = "$GUEST/${target.name}/${target.rel}"
++
+     private class Entry(val id: String, val name: String, val directory: Boolean, val size: Long, val modified: Long)
+     private class Target(val name: String, val tree: Uri, val rel: String) {
+         val parent get() = rel.substringBeforeLast('/', "")
+@@ -286,6 +307,10 @@ internal object LinuxFolders {
+             flags and O_TRUNC != 0 -> "rwt"
+             else -> "rw"
+         }
++        if (mode != "r") checkWrite(context, target)
++        if (mode == "rwt") checkDiscard(context, target, entry, overwritten = true)
++        // Appending leaves what is there, so it needs no copy.
++        if (mode == "rw" && flags and O_APPEND == 0) checkChange(context, target, entry)
+         val descriptor = context.contentResolver.openFileDescriptor(uri(target, entry.id), mode) ?: throw Errno(EIO)
+         descriptor.use {
+             socket.setFileDescriptorsForSend(arrayOf(it.fileDescriptor))
+@@ -298,6 +323,7 @@ internal object LinuxFolders {
+ 
+     private fun create(context: Context, target: Target, directory: Boolean): Entry {
+         if (target.rel.isEmpty()) throw Errno(EEXIST)
++        checkWrite(context, target)
+         val parent = resolve(context, Target(target.name, target.tree, target.parent)) ?: throw Errno(ENOENT)
+         if (!parent.directory) throw Errno(ENOTDIR)
+         val mime = if (directory) Document.MIME_TYPE_DIR else MimeTypeMap.getSingleton()
+@@ -331,6 +357,8 @@ internal object LinuxFolders {
+         if (!directory && entry.directory) return EISDIR
+         // A provider deletes a directory with everything in it; rmdir only takes an empty one.
+         if (directory && children(context, target.tree, entry.id).isNotEmpty()) return ENOTEMPTY
++        checkWrite(context, target)
++        checkDiscard(context, target, entry)
+         if (!DocumentsContract.deleteDocument(context.contentResolver, uri(target, entry.id))) return EIO
+         forget(context, target.name, target.rel)
+         synchronized(lock) { deleteTree(shadow(context, target)) }
+@@ -356,6 +384,9 @@ internal object LinuxFolders {
+                 if (children(context, to.tree, existing.id).isNotEmpty()) return ENOTEMPTY
+             } else if (source.directory) return ENOTDIR
+         }
++        checkWrite(context, from)
++        checkWrite(context, to)
++        if (existing != null) checkDiscard(context, to, existing)
+         val result = try {
+             LinuxDocumentMove.replace(
+                 source = uri(from, source.id),

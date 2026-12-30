@@ -1,0 +1,2068 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 19:03:04 +0900
+Subject: [PATCH] menu-pane-and-settings-blocks
+
+---
+ .../n4tsu/dextop/DextopLauncherActivity.kt    |   4 +-
+ lib/backstage_menu.dart                       | 678 ++++++++++++++++++
+ lib/backstage_settings.dart                   | 210 +++++-
+ lib/backstage_shell.dart                      | 125 ++--
+ lib/home_content.dart                         |   2 +-
+ lib/home_screen.dart                          |   9 +-
+ lib/main.dart                                 |   2 +
+ lib/settings_screen.dart                      | 121 ++--
+ test/backstage_menu_test.dart                 | 425 +++++++++++
+ test/backstage_shell_test.dart                |  51 +-
+ test/backstage_updater_test.dart              |   4 +-
+ 11 files changed, 1437 insertions(+), 194 deletions(-)
+ create mode 100644 lib/backstage_menu.dart
+ create mode 100644 test/backstage_menu_test.dart
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+index 30cbc6927290ce9f07d46fd778372f4cffe60069..c71e4d81c2dcd55b0780369f5ef7561574cb5022 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/DextopLauncherActivity.kt
+@@ -30,7 +30,9 @@ class DextopLauncherActivity : Activity() {
+         if (launchDisplayId == Display.DEFAULT_DISPLAY && page != null) {
+             launch(Intent(this, MainActivity::class.java)
+                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+-                .putExtra(com.eggman.backstage.shell.ShellPage.EXTRA, page), null)
++                .putExtra(com.eggman.backstage.shell.ShellPage.EXTRA, page)
++                .putExtra(com.eggman.backstage.shell.ShellPage.EXTRA_SECTION,
++                    intent.getStringExtra(com.eggman.backstage.shell.ShellPage.EXTRA_SECTION)), null)
+             return
+         }
+         // The open app comes back as the user left it. A restart (CLEAR_TASK) opens it anew.
+diff --git a/lib/backstage_menu.dart b/lib/backstage_menu.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8264b5c3fe175d302df27c6ee7b183156d04f1b
+--- /dev/null
++++ b/lib/backstage_menu.dart
+@@ -0,0 +1,678 @@
++part of 'main.dart';
++
++// The app's one menu, drawn the same way on the Flutter pages and on the agent's native pages: a pane beside the page
++// in a wide window, a drawer over the page in a narrow one. Both sides keep its state under the same preference keys
++// (native side: ShellMenu.kt).
++
++/// From this window width on the menu is a pane beside the page.
++const double backstagePaneMinWidth = 720;
++const double backstagePaneWidth = 280;
++
++/// Dextop's settings categories the menu and the native side may open by name.
++const Set<String> backstageDextopSections = {
++  'display',
++  'auto',
++  'mouse',
++  'keyboard',
++  'apps',
++  'interaction',
++  'status',
++  'device',
++  'about',
++};
++
++class BackstageMenuState {
++  static const _openKey = 'backstage_menu_open';
++  static const _backstageKey = 'backstage_menu_backstage';
++  static const _dextopKey = 'backstage_menu_dextop';
++
++  // Shared by every state object, so a page that is built again starts with the known values.
++  static bool _open = true;
++  static bool _backstage = false;
++  static bool _dextop = false;
++  static int _edits = 0;
++
++  bool get open => _open;
++  bool get backstage => _backstage;
++  bool get dextop => _dextop;
++
++  /// The settings search takes the place of the settings page while the pane is open.
++  bool searching = false;
++
++  /// The categories the native side knows.
++  String sent = '';
++
++  /// Reads the stored state again: the native pages change it too.
++  static Future<void> load() async {
++    final edits = _edits;
++    final preferences = await SharedPreferences.getInstance();
++    await preferences.reload();
++    // A tap during the read is newer than what was read.
++    if (edits != _edits) return;
++    _open = preferences.getBool(_openKey) ?? true;
++    _backstage = preferences.getBool(_backstageKey) ?? false;
++    _dextop = preferences.getBool(_dextopKey) ?? false;
++  }
++
++  static Future<void> _store(String key, bool value) async {
++    _edits++;
++    final preferences = await SharedPreferences.getInstance();
++    await preferences.setBool(key, value);
++  }
++
++  set open(bool value) {
++    if (_open == value) return;
++    _open = value;
++    unawaited(_store(_openKey, value));
++  }
++
++  set backstage(bool value) {
++    if (_backstage == value) return;
++    _backstage = value;
++    unawaited(_store(_backstageKey, value));
++  }
++
++  set dextop(bool value) {
++    if (_dextop == value) return;
++    _dextop = value;
++    unawaited(_store(_dextopKey, value));
++  }
++}
++
++class BackstageMenuEntry {
++  const BackstageMenuEntry(this.id, this.title, this.icon, {this.dot = false});
++
++  /// `agent:<screen>`, `linux`, `desktop`, `backstage:<group>` or `dextop:<category>`.
++  final String id;
++  final String title;
++
++  /// Null stands for the penguin of the Linux page.
++  final IconData? icon;
++  final bool dot;
++}
++
++class BackstageMenuBlock {
++  const BackstageMenuBlock({
++    required this.title,
++    required this.icon,
++    required this.entries,
++    required this.unfolded,
++    required this.onToggle,
++  });
++
++  final String title;
++  final IconData icon;
++  final List<BackstageMenuEntry> entries;
++  final bool unfolded;
++  final VoidCallback onToggle;
++}
++
++/// The menu's scrolling part: single entries, then the foldable blocks.
++class BackstageMenuList extends StatefulWidget {
++  const BackstageMenuList({
++    required this.entries,
++    required this.blocks,
++    required this.selected,
++    required this.onSelect,
++    super.key,
++  });
++
++  final List<BackstageMenuEntry> entries;
++  final List<BackstageMenuBlock> blocks;
++  final String? selected;
++  final ValueChanged<String> onSelect;
++
++  @override
++  State<BackstageMenuList> createState() => _BackstageMenuListState();
++}
++
++class _BackstageMenuListState extends State<BackstageMenuList> {
++  final _selectedKey = GlobalKey();
++  var _revealPending = true;
++
++  @override
++  void initState() {
++    super.initState();
++    _reveal();
++  }
++
++  @override
++  void didUpdateWidget(BackstageMenuList oldWidget) {
++    super.didUpdateWidget(oldWidget);
++    if (oldWidget.selected != widget.selected) _revealPending = true;
++    if (_revealPending) _reveal();
++  }
++
++  /// Scrolls the current page's entry into view, also when its block unfolds only now.
++  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
++    final target = _selectedKey.currentContext;
++    if (!mounted || target == null) return;
++    for (final policy in const [
++      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
++      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
++    ]) {
++      Scrollable.ensureVisible(target, alignmentPolicy: policy);
++    }
++  });
++
++  void _unfolded() {
++    if (!_revealPending) return;
++    _reveal();
++    _revealPending = false;
++  }
++
++  @override
++  Widget build(BuildContext context) => SingleChildScrollView(
++    padding: EdgeInsets.fromLTRB(
++      12,
++      4,
++      12,
++      16 + MediaQuery.paddingOf(context).bottom,
++    ),
++    child: Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        for (final (index, entry) in widget.entries.indexed) ...[
++          if (index > 0) const SizedBox(height: 2),
++          _entry(entry, height: 48, start: 16, end: 16),
++        ],
++        for (final (index, block) in widget.blocks.indexed) ...[
++          SizedBox(
++            height: index > 0
++                ? 8
++                : widget.entries.isEmpty
++                ? 0
++                : 12,
++          ),
++          _block(block),
++        ],
++      ],
++    ),
++  );
++
++  Widget _entry(
++    BackstageMenuEntry entry, {
++    required double height,
++    required double start,
++    required double end,
++  }) {
++    final selected = entry.id == widget.selected;
++    return _BackstageMenuRow(
++      key: selected ? _selectedKey : null,
++      title: entry.title,
++      icon: entry.icon,
++      dot: entry.dot,
++      selected: selected,
++      height: height,
++      start: start,
++      end: end,
++      onTap: () {
++        _revealPending = false;
++        widget.onSelect(entry.id);
++      },
++    );
++  }
++
++  Widget _block(BackstageMenuBlock block) => Material(
++    color: Theme.of(context).colorScheme.surfaceContainerHigh,
++    borderRadius: BorderRadius.circular(28),
++    clipBehavior: Clip.antiAlias,
++    child: Padding(
++      padding: const EdgeInsets.all(4),
++      child: Column(
++        crossAxisAlignment: CrossAxisAlignment.stretch,
++        children: [
++          _BackstageMenuRow(
++            title: block.title,
++            icon: block.icon,
++            dot: !block.unfolded && block.entries.any((entry) => entry.dot),
++            unfolded: block.unfolded,
++            height: 48,
++            start: 12,
++            end: 12,
++            onTap: () {
++              _revealPending = false;
++              block.onToggle();
++            },
++          ),
++          AnimatedSize(
++            duration: const Duration(milliseconds: 200),
++            curve: Curves.easeOutCubic,
++            alignment: Alignment.topCenter,
++            onEnd: _unfolded,
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.stretch,
++              children: [
++                if (block.unfolded)
++                  for (final entry in block.entries)
++                    _entry(entry, height: 44, start: 24, end: 12),
++              ],
++            ),
++          ),
++        ],
++      ),
++    ),
++  );
++}
++
++class _BackstageMenuRow extends StatelessWidget {
++  const _BackstageMenuRow({
++    required this.title,
++    required this.icon,
++    required this.dot,
++    required this.height,
++    required this.start,
++    required this.end,
++    required this.onTap,
++    this.selected = false,
++    this.unfolded,
++    super.key,
++  });
++
++  final String title;
++  final IconData? icon;
++  final bool dot;
++  final bool selected;
++
++  /// Set only for the header of a block.
++  final bool? unfolded;
++  final double height;
++  final double start;
++  final double end;
++  final VoidCallback onTap;
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    final colors = theme.colorScheme;
++    final header = unfolded != null;
++    final iconColor = selected
++        ? colors.onSecondaryContainer
++        : header
++        ? colors.primary
++        : colors.onSurfaceVariant;
++    return Semantics(
++      button: true,
++      selected: header ? null : selected,
++      expanded: unfolded,
++      child: Material(
++        color: selected ? colors.secondaryContainer : Colors.transparent,
++        shape: const StadiumBorder(),
++        clipBehavior: Clip.antiAlias,
++        child: InkWell(
++          onTap: onTap,
++          child: ConstrainedBox(
++            constraints: BoxConstraints(minHeight: height),
++            child: Padding(
++              padding: EdgeInsetsDirectional.only(start: start, end: end),
++              child: Row(
++                children: [
++                  M3EBadge(
++                    showDot: dot,
++                    child: icon == null
++                        ? PenguinIcon(size: 20, color: iconColor)
++                        : Icon(icon, size: 20, color: iconColor),
++                  ),
++                  const SizedBox(width: 12),
++                  Expanded(
++                    child: Text(
++                      title,
++                      maxLines: 1,
++                      overflow: TextOverflow.ellipsis,
++                      style: theme.textTheme.labelLarge?.copyWith(
++                        color: selected
++                            ? colors.onSecondaryContainer
++                            : colors.onSurface,
++                        fontWeight: selected || header
++                            ? FontWeight.w700
++                            : FontWeight.w500,
++                      ),
++                    ),
++                  ),
++                  if (unfolded case final unfolded?)
++                    AnimatedRotation(
++                      turns: unfolded ? .5 : 0,
++                      duration: const Duration(milliseconds: 200),
++                      child: Icon(
++                        M3EIcons.expand_more_rounded,
++                        size: 20,
++                        color: colors.onSurfaceVariant,
++                      ),
++                    ),
++                ],
++              ),
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++}
++
++/// The whole menu: its title row with the menu button, then [list].
++class BackstageMenu extends StatelessWidget {
++  const BackstageMenu({
++    required this.list,
++    required this.onMenuButton,
++    super.key,
++  });
++
++  final BackstageMenuList list;
++  final VoidCallback onMenuButton;
++
++  @override
++  Widget build(BuildContext context) {
++    final theme = Theme.of(context);
++    return SafeArea(
++      bottom: false,
++      child: Column(
++        crossAxisAlignment: CrossAxisAlignment.stretch,
++        children: [
++          SizedBox(
++            height: 64,
++            child: Padding(
++              padding: const EdgeInsetsDirectional.only(start: 28, end: 8),
++              child: Row(
++                children: [
++                  Expanded(
++                    child: Text(
++                      backstageAppName,
++                      maxLines: 1,
++                      style: theme.textTheme.titleLarge?.copyWith(
++                        color: theme.colorScheme.onSurface,
++                      ),
++                    ),
++                  ),
++                  BackstageMenuButton(onPressed: onMenuButton),
++                ],
++              ),
++            ),
++          ),
++          Expanded(child: list),
++        ],
++      ),
++    );
++  }
++}
++
++class BackstageMenuButton extends StatelessWidget {
++  const BackstageMenuButton({required this.onPressed, super.key});
++
++  final VoidCallback onPressed;
++
++  @override
++  Widget build(BuildContext context) => IconButton(
++    tooltip: 'Menu',
++    icon: const Icon(M3EIcons.menu_rounded),
++    color: Theme.of(context).colorScheme.onSurfaceVariant,
++    onPressed: onPressed,
++  );
++}
++
++extension _BackstageMenu on _HomeScreenState {
++  bool get backstagePaneFits =>
++      backstageAiTab &&
++      MediaQuery.sizeOf(context).width >= backstagePaneMinWidth;
++
++  bool get backstagePane => backstagePaneFits && backstageMenuState.open;
++
++  /// What the open pane takes from the window's width, with the system inset at its side.
++  double get backstagePaneSpace =>
++      backstagePane ? backstagePaneWidth + _paneInset : 0;
++
++  double get _paneInset {
++    final padding = MediaQuery.paddingOf(context);
++    return Directionality.of(context) == TextDirection.ltr
++        ? padding.left
++        : padding.right;
++  }
++
++  /// The settings page shows one category at a time, chosen in the pane or in its own list.
++  bool get backstageSettingsDetail => wideLayout || backstagePane;
++
++  void backstageToggleMenu() {
++    if (backstagePaneFits) {
++      mutate(() {
++        backstageMenuState.open = !backstageMenuState.open;
++        backstageMenuState.searching = false;
++      });
++      return;
++    }
++    final scaffold = backstageScaffold.currentState;
++    if (scaffold == null) return;
++    scaffold.isDrawerOpen ? scaffold.closeDrawer() : scaffold.openDrawer();
++  }
++
++  /// The menu button in front of the title on every main page; the open pane has it instead.
++  Widget? get backstageMenuButton => backstageAiTab && !backstagePane
++      ? BackstageMenuButton(onPressed: backstageToggleMenu)
++      : null;
++
++  /// The Linux page keeps its compact title row while the button is in the pane.
++  Widget? get backstageLinuxMenuButton => backstagePane
++      ? SizedBox(width: wideLayout ? 0 : 12, height: 48)
++      : backstageMenuButton;
++
++  String? get backstageMenuSelection => switch (page) {
++    0 => 'desktop',
++    1 => 'linux',
++    _ when backstageSettingsDetail => switch (desktopSettingsSection) {
++      'samsung' || 'diagnostics' => 'dextop:about',
++      final section => 'dextop:$section',
++    },
++    _ => null,
++  };
++
++  /// Dextop's settings categories by id. While only Linux is set up, the others cannot be used.
++  List<BackstageMenuEntry> backstageDextopCategories() {
++    final l = AppLocalizations.of(context);
++    final text = currentLocalizations();
++    return [
++      if (!widget.linuxOnly) ...[
++        BackstageMenuEntry(
++          'display',
++          l.display,
++          M3EIcons.display_settings_outlined,
++        ),
++        if (carCompanionInstalled)
++          BackstageMenuEntry(
++            'auto',
++            l.autoSettingsTitle,
++            M3EIcons.directions_car_outlined,
++          ),
++        BackstageMenuEntry(
++          'mouse',
++          l.mouseSettingsTitle,
++          M3EIcons.mouse_outlined,
++        ),
++        BackstageMenuEntry(
++          'keyboard',
++          l.keyboardSettingsTitle,
++          M3EIcons.keyboard_alt_outlined,
++        ),
++        BackstageMenuEntry(
++          'apps',
++          text.uiAppLauncherSettings,
++          M3EIcons.apps_outlined,
++        ),
++        BackstageMenuEntry(
++          'interaction',
++          text.uiInputAndGestures,
++          M3EIcons.gesture_rounded,
++        ),
++        BackstageMenuEntry(
++          'status',
++          text.uiConditionAndDiagnosis,
++          M3EIcons.monitor_heart_outlined,
++        ),
++        BackstageMenuEntry(
++          'device',
++          text.uiTerminalAndPermissions,
++          M3EIcons.devices_outlined,
++        ),
++      ],
++      BackstageMenuEntry('about', l.appInfo, M3EIcons.info_outline_rounded),
++    ];
++  }
++
++  /// The native pages show the same categories, so they get the localized titles.
++  void backstageSendCategories(List<BackstageMenuEntry> categories) {
++    // The first status tells whether the car companion is installed.
++    if (loading) return;
++    final entries = [
++      for (final entry in categories) {'id': entry.id, 'title': entry.title},
++    ];
++    final encoded = jsonEncode(entries);
++    if (encoded == backstageMenuState.sent) return;
++    backstageMenuState.sent = encoded;
++    unawaited(
++      BackstageShellBridge.invoke<bool>('menuEntries', {'entries': entries}),
++    );
++  }
++
++  /// The menu's entries; [blocksOnly] leaves the two settings blocks.
++  BackstageMenuList backstageMenuList({bool blocksOnly = false}) {
++    final text = currentLocalizations();
++    final categories = backstageDextopCategories();
++    backstageSendCategories(categories);
++    return BackstageMenuList(
++      selected: backstageMenuSelection,
++      onSelect: backstageMenuSelect,
++      entries: [
++        if (!blocksOnly) ...[
++          BackstageMenuEntry('agent:chat', text.home, M3EIcons.home_outlined),
++          const BackstageMenuEntry(
++            'agent:history',
++            'Task history',
++            M3EIcons.history_rounded,
++          ),
++          const BackstageMenuEntry(
++            'agent:schedules',
++            'Automate',
++            M3EIcons.schedule_rounded,
++          ),
++          BackstageMenuEntry('linux', text.nativePlasmaCategoryLinux, null),
++        ],
++      ],
++      blocks: [
++        if (backstageSettings.groups.isNotEmpty)
++          BackstageMenuBlock(
++            title: backstageBlockTitle,
++            icon: M3EIcons.tune_outlined,
++            unfolded: backstageMenuState.backstage,
++            onToggle: () => mutate(
++              () =>
++                  backstageMenuState.backstage = !backstageMenuState.backstage,
++            ),
++            entries: [
++              for (final group in backstageSettings.ordered)
++                BackstageMenuEntry(
++                  'backstage:${group['id']}',
++                  group['title'] ?? '',
++                  backstageSettingsIcon(group['id']),
++                  dot: group['id'] == 'UPDATES' && updateAvailable,
++                ),
++            ],
++          ),
++        BackstageMenuBlock(
++          title: backstageDextopBlockTitle,
++          icon: M3EIcons.desktop_windows_outlined,
++          unfolded: backstageMenuState.dextop,
++          onToggle: () => mutate(
++            () => backstageMenuState.dextop = !backstageMenuState.dextop,
++          ),
++          entries: [
++            const BackstageMenuEntry(
++              'desktop',
++              'Desktop options',
++              M3EIcons.space_dashboard_outlined,
++            ),
++            for (final entry in categories)
++              BackstageMenuEntry('dextop:${entry.id}', entry.title, entry.icon),
++          ],
++        ),
++      ],
++    );
++  }
++
++  void backstageMenuSelect(String id) {
++    backstageScaffold.currentState?.closeDrawer();
++    final separator = id.indexOf(':');
++    final name = id.substring(separator + 1);
++    switch (separator < 0 ? id : id.substring(0, separator)) {
++      case 'agent':
++        unawaited(BackstageShellBridge.openAgent(screen: name));
++      case 'backstage':
++        backstageOpenSettings(name);
++      case 'dextop':
++        backstageOpenPage('settings/$name');
++      default:
++        backstageOpenPage(id);
++    }
++  }
++
++  Widget? backstageDrawer() => backstagePaneFits
++      ? null
++      : Drawer(
++          width: backstagePaneWidth,
++          backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
++          shape: const RoundedRectangleBorder(
++            borderRadius: BorderRadiusDirectional.horizontal(
++              end: Radius.circular(28),
++            ),
++          ),
++          child: BackstageMenu(
++            list: backstageMenuList(),
++            onMenuButton: backstageToggleMenu,
++          ),
++        );
++
++  /// The page beside the open pane, or alone. The page keeps its state when the pane opens or closes.
++  Widget backstageBody(Widget child) {
++    final media = MediaQuery.of(context);
++    final pane = backstagePane;
++    final ltr = Directionality.of(context) == TextDirection.ltr;
++    final space = backstagePaneSpace;
++    return Row(
++      children: [
++        if (pane)
++          SizedBox(
++            width: space,
++            child: Material(
++              color: Theme.of(context).colorScheme.surfaceContainerLow,
++              child: MediaQuery.removePadding(
++                context: context,
++                removeLeft: !ltr,
++                removeRight: ltr,
++                child: BackstageMenu(
++                  list: backstageMenuList(),
++                  onMenuButton: backstageToggleMenu,
++                ),
++              ),
++            ),
++          ),
++        Expanded(
++          key: const ValueKey('backstage-page'),
++          child: MediaQuery(
++            data: media
++                .copyWith(
++                  size: Size(media.size.width - space, media.size.height),
++                )
++                .removePadding(
++                  removeLeft: pane && ltr,
++                  removeRight: pane && !ltr,
++                ),
++            // The Linux page's wide layout leaves the status bar to its window.
++            child: SafeArea(
++              top: page == 1 && wideLayout,
++              bottom: false,
++              left: false,
++              right: false,
++              child: child,
++            ),
++          ),
++        ),
++      ],
++    );
++  }
++}
+diff --git a/lib/backstage_settings.dart b/lib/backstage_settings.dart
+index b9490e7ea19d59d204c9a2ca9416f3a38a035512..1d2014a05aa7cd58ed24da4a76c98bf4846e6c75 100644
+--- a/lib/backstage_settings.dart
++++ b/lib/backstage_settings.dart
+@@ -3,6 +3,9 @@ part of 'main.dart';
+ // Backstage: the agent's settings inside the app's one Settings page. The native side lists the groups and searches
+ // their single settings; a tap opens the group's page. The desktop's own Settings (in a desktop window) stay as they are.
+ 
++const String backstageBlockTitle = 'Backstage settings';
++const String backstageDextopBlockTitle = 'Dextop settings';
++
+ class BackstageSettingsModel {
+   BackstageSettingsModel(this.onChanged) {
+     search.addListener(_queryChanged);
+@@ -28,6 +31,11 @@ class BackstageSettingsModel {
+       if (group['area'] == name) group,
+   ];
+ 
++  /// Every group in the order the menu and the settings list show them.
++  List<Map<String, String>> get ordered => [
++    for (final name in const ['AGENT', 'DESKTOP', 'APP']) ...area(name),
++  ];
++
+   /// Which groups exist depends on the installed variant and on the companion's state.
+   Future<void> load() async {
+     final value = _rows(
+@@ -71,6 +79,8 @@ IconData backstageSettingsIcon(String? group) => switch (group) {
+   'SCREEN' => M3EIcons.visibility_outlined,
+   'ACCESSIBILITY' => M3EIcons.accessibility_new_rounded,
+   'VOICE' => M3EIcons.mic_none_rounded,
++  'LINUX' => M3EIcons.folder_outlined,
++  'COMPUTERS' => M3EIcons.dns_outlined,
+   'BUBBLE' => M3EIcons.chat_bubble_outline_rounded,
+   'CONNECTIONS' => M3EIcons.hub_outlined,
+   'AUTOMATION' => M3EIcons.bolt_outlined,
+@@ -134,8 +144,8 @@ extension _BackstageSettings on _HomeScreenState {
+     return releaseCheckSucceeded ? l.upToDate : l.updateNotChecked;
+   }
+ 
+-  List<Widget> backstageSettingsGroups(String area) => [
+-    for (final group in backstageSettings.area(area))
++  List<Widget> backstageSettingsGroups() => [
++    for (final group in backstageSettings.ordered)
+       _categoryTile(
+         backstageSettingsIcon(group['id']),
+         group['title'] ?? '',
+@@ -147,7 +157,8 @@ extension _BackstageSettings on _HomeScreenState {
+       ),
+   ];
+ 
+-  Widget backstageSettingsSearch() => M3ESearchBar(
++  Widget backstageSettingsSearch({bool autoFocus = false}) => M3ESearchBar(
++    autoFocus: autoFocus,
+     controller: backstageSettings.search,
+     expandOnFocus: false,
+     margin: 0,
+@@ -207,21 +218,188 @@ extension _BackstageSettings on _HomeScreenState {
+     ];
+   }
+ 
+-  /// Sidebar entries of the wide Settings page; [backstageOpenSection] opens them.
+-  List<(String, IconData, String, String)> backstageSections(String area) => [
+-    if (backstageAiTab)
+-      for (final group in backstageSettings.area(area))
+-        (
+-          'backstage:${group['id']}',
+-          backstageSettingsIcon(group['id']),
+-          group['title'] ?? '',
+-          backstageGroupSummary(group),
++  /// What the search finds in the wide page's [sections] and in the agent's settings.
++  List<Widget> backstageSectionResults(
++    List<(String, IconData, String, String)> sections,
++  ) => backstageSearchResults([
++    for (final (id, icon, title, summary) in sections)
++      if (backstageSettingsMatch(backstageSettings.query, [
++        title,
++        summary,
++        backstageCategoryWords(icon),
++      ]))
++        _categoryTile(
++          icon,
++          title,
++          summary,
++          widget.linuxOnly && id != 'about'
++              ? null
++              : () {
++                  backstageSetSearching(false);
++                  mutate(() => desktopSettingsSection = id);
++                },
++        ),
++  ]);
++
++  void backstageSetSearching(bool value) {
++    if (!value) backstageSettings.search.clear();
++    mutate(() => backstageMenuState.searching = value);
++  }
++
++  /// The search in place of the category's page, while the open pane is the list of categories.
++  Widget backstageSearchPage(
++    List<(String, IconData, String, String)> sections,
++  ) => SafeArea(
++    bottom: false,
++    child: Column(
++      crossAxisAlignment: CrossAxisAlignment.stretch,
++      children: [
++        Padding(
++          padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
++          child: Row(
++            children: [
++              M3EIconButton(
++                variant: M3EIconButtonVariant.standard,
++                tooltip: 'Close search',
++                onPressed: () => backstageSetSearching(false),
++                icon: const Icon(M3EIcons.arrow_back_rounded),
++              ),
++              const SizedBox(width: 4),
++              Expanded(child: backstageSettingsSearch(autoFocus: true)),
++            ],
++          ),
++        ),
++        Expanded(
++          child: Align(
++            alignment: Alignment.topCenter,
++            child: ConstrainedBox(
++              constraints: const BoxConstraints(maxWidth: 760),
++              child: ListView(
++                padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
++                children: backstageSettings.query.isEmpty
++                    ? const []
++                    : backstageSectionResults(sections),
++              ),
++            ),
++          ),
+         ),
++      ],
++    ),
++  );
++
++  /// Search and theme, at the end of the category's title row while the pane is open.
++  List<Widget> backstageSettingsActions(AppLocalizations l) => [
++    M3EIconButton(
++      variant: M3EIconButtonVariant.standard,
++      tooltip: 'Search settings',
++      onPressed: () => backstageSetSearching(true),
++      icon: const Icon(M3EIcons.search_rounded),
++    ),
++    M3EIconButton(
++      variant: M3EIconButtonVariant.standard,
++      tooltip: l.theme,
++      onPressed: () => backstageChooseTheme(l),
++      icon: const Icon(M3EIcons.palette_outlined),
++    ),
+   ];
+ 
+-  bool backstageOpenSection(String id) {
+-    if (!id.startsWith('backstage:')) return false;
+-    backstageOpenSettings(id.substring('backstage:'.length));
+-    return true;
++  Future<void> backstageChooseTheme(AppLocalizations l) async {
++    final mode = await M3EDialog.show<ThemeMode>(
++      context,
++      dialog: Builder(
++        builder: (dialogContext) => M3EDialog(
++          icon: const Icon(M3EIcons.palette_outlined),
++          title: l.theme,
++          content: DextopGroup(
++            children: [
++              for (final (mode, label) in [
++                (ThemeMode.system, l.system),
++                (ThemeMode.light, l.light),
++                (ThemeMode.dark, l.dark),
++              ])
++                DextopChoice<ThemeMode>(
++                  value: mode,
++                  groupValue: widget.themeMode,
++                  title: label,
++                  onChanged: (value) => Navigator.pop(dialogContext, value),
++                ),
++            ],
++          ),
++        ),
++      ),
++    );
++    if (mode != null && mounted) widget.onThemeModeChanged(mode);
++  }
++
++  /// The heading of one of the two blocks in the phone's settings list.
++  Widget backstageBlockHeader(String title, IconData icon) {
++    final theme = Theme.of(context);
++    return Padding(
++      padding: const EdgeInsets.fromLTRB(16, 24, 16, 10),
++      child: Row(
++        children: [
++          Icon(icon, size: 20, color: theme.colorScheme.primary),
++          const SizedBox(width: 12),
++          Expanded(
++            child: Text(
++              title,
++              style: theme.textTheme.titleMedium?.copyWith(
++                color: theme.colorScheme.onSurface,
++              ),
++            ),
++          ),
++        ],
++      ),
++    );
++  }
++
++  void backstageOpenAppInfo() {
++    // The page shows Home's live update state and syncs it with the native updater on open.
++    unawaited(_checkForUpdates());
++    Navigator.of(context).push(
++      dextopRoute<void>(
++        ValueListenableBuilder<int>(
++          valueListenable: releaseState,
++          builder: (_, _, _) => AppInfoPage(
++            bridge: bridge,
++            appVersion: appVersion,
++            updateAvailable: updateAvailable,
++            checking: releaseChecking,
++            checkSucceeded: releaseCheckSucceeded,
++            checkError: releaseCheckError,
++            onCheck: () => _checkForUpdates(manual: true),
++            onShowUpdate: backstageShowUpdate,
++            updateCheck: !backstageAiTab,
++            onOpenLicenses: backstageOpenLicenses,
++            isRunning: active,
++            onExperimentalFeaturesChanged: _loadHomeSelections,
++          ),
++        ),
++      ),
++    );
++  }
++
++  /// A settings category as a page of its own, as a tap in the phone's settings list opens it.
++  void backstagePushCategory(String id) {
++    final l = AppLocalizations.of(context);
++    switch (id) {
++      case 'display':
++        _openDisplaySettings(l);
++      case 'auto':
++        Navigator.of(context).push(dextopRoute<void>(const AutoSettingsPage()));
++      case 'mouse':
++        _openMouseSettings(l);
++      case 'keyboard':
++        Navigator.of(context)
++            .push(dextopRoute<void>(KeyboardSettingsPage(isRunning: active)));
++      case 'apps':
++        _openFeatureCategory('apps', launcherOnly: true);
++      case 'interaction' || 'status':
++        _openFeatureCategory(id);
++      case 'device':
++        _openDeviceSettings(l);
++      case 'about':
++        backstageOpenAppInfo();
++    }
+   }
+ }
+diff --git a/lib/backstage_shell.dart b/lib/backstage_shell.dart
+index 93f5baf6e4639a2976c5fe814d7ac33385a75f54..9879beb1f8394600bd1926aca74d9fe39bfa33b5 100644
+--- a/lib/backstage_shell.dart
++++ b/lib/backstage_shell.dart
+@@ -4,7 +4,7 @@ part of 'main.dart';
+ //
+ // The start screen (the agent's chat with the live desktop) is a native activity in the same task, shown without a
+ // transition. These pages lie below it: Linux, Settings and Dextop's Home as the desktop options (launcher, workspaces,
+-// orientation, repair). The menu in front of every title leads to all of them.
++// orientation, repair). The menu (backstage_menu.dart) leads to all of them.
+ // Native side: backstage/dextop-glue BackstageShell.kt on the channel below.
+ 
+ const String backstageAppName = 'Backstage';
+@@ -66,9 +66,17 @@ int? backstageShellPageIndex(Object? page) => switch (page) {
+   'desktop' || 'start' => 0,
+   'linux' => 1,
+   'settings' => 2,
++  _ when backstageShellSection(page) != null => 2,
+   _ => null,
+ };
+ 
++/// The settings category in `settings/<id>`, from the same kind of allow-list.
++String? backstageShellSection(Object? page) {
++  if (page is! String || !page.startsWith('settings/')) return null;
++  final id = page.substring('settings/'.length);
++  return backstageDextopSections.contains(id) ? id : null;
++}
++
+ extension _BackstageShell on _HomeScreenState {
+   void backstageInit() {
+     if (!backstageAiTab) return;
+@@ -82,10 +90,36 @@ extension _BackstageShell on _HomeScreenState {
+   void backstageOpenPage(String? name) {
+     final target = backstageShellPageIndex(name);
+     if (!mounted || target == null) return;
++    // Pages pushed above another page, or above the settings list, belong to it. A
++    // full-screen notice stays until it is answered.
++    if (name != 'start' && (target != page || target == 2)) {
++      Navigator.of(context).popUntil(
++        (route) =>
++            route.isFirst || route is PageRoute && route.fullscreenDialog,
++      );
++    }
++    backstageMenuState.searching = false;
++    final section = backstageShellSection(name);
++    final usable = section != null && (!widget.linuxOnly || section == 'about');
++    if (usable) desktopSettingsSection = section;
+     selectPage(target);
++    if (usable) backstageShowCategory(section);
+     if (name == 'start') unawaited(backstageStartDextop());
+   }
+ 
++  /// In a narrow window a settings category is a page above the settings list.
++  void backstageShowCategory(String section) {
++    if (!mounted || page != 2 || desktopSettingsSection != section) return;
++    if (MediaQuery.sizeOf(context).isEmpty) {
++      // The activity has no window size yet.
++      WidgetsBinding.instance.addPostFrameCallback(
++        (_) => backstageShowCategory(section),
++      );
++      return;
++    }
++    if (!backstageSettingsDetail) backstagePushCategory(section);
++  }
++
+   /// The user went back to the start screen or to another app.
+   bool get backstageLeft => switch (WidgetsBinding.instance.lifecycleState) {
+     AppLifecycleState.hidden ||
+@@ -115,9 +149,23 @@ extension _BackstageShell on _HomeScreenState {
+   }
+ 
+   void backstagePageSelected(int target) {
+-    if (!backstageAiTab || target != 2) return;
++    if (!backstageAiTab) return;
+     unawaited(backstageSettings.load());
+-    unawaited(_checkForUpdates());
++    unawaited(backstageLoadMenu(target));
++    if (target == 2) unawaited(_checkForUpdates());
++  }
++
++  /// The menu as the native pages left it, with the current page's block unfolded.
++  Future<void> backstageLoadMenu(int target) async {
++    await BackstageMenuState.load();
++    if (!mounted) return;
++    mutate(() {
++      if (page != target) return;
++      if (backstageMenuSelection case final id?
++          when id == 'desktop' || id.startsWith('dextop:')) {
++        backstageMenuState.dextop = true;
++      }
++    });
+   }
+ 
+   /// The phone's pages have the menu; Dextop's UI inside the desktop window keeps its own navigation.
+@@ -135,6 +183,8 @@ extension _BackstageShell on _HomeScreenState {
+             final scaffold = backstageScaffold.currentState;
+             if (scaffold?.isDrawerOpen ?? false) {
+               scaffold!.closeDrawer();
++            } else if (backstageMenuState.searching) {
++              backstageSetSearching(false);
+             } else {
+               backstageOpenStart();
+             }
+@@ -142,73 +192,4 @@ extension _BackstageShell on _HomeScreenState {
+           child: child,
+         )
+       : child;
+-
+-  /// The desktop options are a page of the start screen, so they have a way back in place of the menu.
+-  Widget? get backstageBackButton => backstageAiTab
+-      ? IconButton(
+-          tooltip: 'Back',
+-          icon: const Icon(M3EIcons.arrow_back_rounded),
+-          onPressed: backstageOpenStart,
+-        )
+-      : null;
+-
+-  /// The menu in front of the title on every main page, with the same entries as on the Agent pages.
+-  Widget? get backstageMenuButton => backstageAiTab
+-      ? IconButton(
+-          tooltip: 'Menu',
+-          icon: const Icon(M3EIcons.menu_rounded),
+-          onPressed: () => backstageScaffold.currentState?.openDrawer(),
+-        )
+-      : null;
+-
+-  Widget? backstageMenu() {
+-    if (!backstageAiTab) return null;
+-    // An agent page by its name, or one of Dextop's pages by its index.
+-    final entries = <(String?, int?, Widget, String)>[
+-      (
+-        'chat',
+-        null,
+-        const Icon(M3EIcons.home_outlined),
+-        currentLocalizations().home,
+-      ),
+-      ('history', null, const Icon(M3EIcons.history_rounded), 'Task history'),
+-      ('schedules', null, const Icon(M3EIcons.schedule_rounded), 'Automate'),
+-      (
+-        null,
+-        1,
+-        const PenguinIcon(),
+-        currentLocalizations().nativePlasmaCategoryLinux,
+-      ),
+-      (
+-        null,
+-        2,
+-        _settingsNavigationIcon(M3EIcons.tune_outlined),
+-        currentLocalizations().settings,
+-      ),
+-    ];
+-    final selected = entries.indexWhere((entry) => entry.$2 == page);
+-    return NavigationDrawer(
+-      selectedIndex: selected < 0 ? null : selected,
+-      onDestinationSelected: (index) {
+-        backstageScaffold.currentState?.closeDrawer();
+-        final (screen, target, _, _) = entries[index];
+-        if (target != null) {
+-          selectPage(target);
+-        } else {
+-          BackstageShellBridge.openAgent(screen: screen);
+-        }
+-      },
+-      children: [
+-        Padding(
+-          padding: const EdgeInsets.fromLTRB(28, 24, 16, 12),
+-          child: Text(
+-            backstageAppName,
+-            style: Theme.of(context).textTheme.titleLarge,
+-          ),
+-        ),
+-        for (final (_, _, icon, label) in entries)
+-          NavigationDrawerDestination(icon: icon, label: Text(label)),
+-      ],
+-    );
+-  }
+ }
+diff --git a/lib/home_content.dart b/lib/home_content.dart
+index 706d43d48250f9eb23241e25ea06e92958f88972..5977242a14a89b93b4add9d97fdc5b8de877e84f 100644
+--- a/lib/home_content.dart
++++ b/lib/home_content.dart
+@@ -97,7 +97,7 @@ extension _HomeContent on _HomeScreenState {
+           M3EAppBar.sliver(
+             pinned: true,
+             variant: M3EAppBarVariant.small,
+-            leading: backstageBackButton,
++            leading: backstageMenuButton,
+             titleText: backstageAiTab ? 'Desktop options' : backstageAppName,
+             actions: actions,
+           )
+diff --git a/lib/home_screen.dart b/lib/home_screen.dart
+index 44018c557faf4652718cb4bc2c0215b65c48e5fd..33daba963c73fbb045a2b34d67bf059521ada0a9 100644
+--- a/lib/home_screen.dart
++++ b/lib/home_screen.dart
+@@ -389,6 +389,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   StreamSubscription<void>? shortcutActionSubscription;
+   StreamSubscription<String>? backstagePageSubscription;
+   final backstageScaffold = GlobalKey<ScaffoldState>();
++  final backstageMenuState = BackstageMenuState();
+   Future<void> backstageProfileSave = Future.value();
+   int backstageProfileEdits = 0;
+   late final BackstageSettingsModel backstageSettings = BackstageSettingsModel(
+@@ -1394,10 +1395,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       return backstageBackToStart(
+         Scaffold(
+           key: backstageScaffold,
+-          drawer: backstageMenu(),
++          drawer: backstageDrawer(),
+           drawerEnableOpenDragGesture: false,
+           backgroundColor: colors.surface,
+-          body: pageContent(),
++          body: backstageBody(pageContent()),
+         ),
+       );
+     }
+@@ -1509,7 +1510,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+   /// A tablet-sized window (DeX, a tablet, an unfolded phone, or Dextop's own desktop
+   /// in landscape): navigation moves to a rail and pages use the width.
+   bool get wideLayout =>
+-      MediaQuery.sizeOf(context).width >= 840 ||
++      MediaQuery.sizeOf(context).width - backstagePaneSpace >= 840 ||
+       (widget.desktopWindow &&
+           MediaQuery.orientationOf(context) == Orientation.landscape);
+ 
+@@ -1521,7 +1522,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
+       0 => overview(),
+       1 => LinuxPage(
+         key: const ValueKey('linux'),
+-        menuButton: backstageMenuButton,
++        menuButton: backstageLinuxMenuButton,
+         onSwitchToPlasmaV2: () => setWindowManager('dextop_book'),
+         // Linux only: privilege comes with Dextop's full setup, started from Home.
+         onSetupPrivilege: widget.linuxOnly ? null : connect,
+diff --git a/lib/main.dart b/lib/main.dart
+index 21caf2247f8ac022f0ea18faa7f54d27140cb016..e6008d939918a8f73c26ca6fa76a51b5219a1f43 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -34,6 +34,7 @@ part 'overlay_entry.dart';
+ part 'app_shell.dart';
+ part 'home_screen.dart';
+ part 'home_content.dart';
++part 'backstage_menu.dart';
+ part 'backstage_settings.dart';
+ part 'backstage_shell.dart';
+ part 'play_desktop_start.dart';
+@@ -63,6 +64,7 @@ Future<void> main() async {
+   if (!preferences.containsKey('keep_awake_during_session')) {
+     await preferences.setBool('keep_awake_during_session', true);
+   }
++  await BackstageMenuState.load();
+   await AppAnalytics.initialize();
+   runApp(const DextopApp());
+ }
+diff --git a/lib/settings_screen.dart b/lib/settings_screen.dart
+index 3707c0a22a40cdf89eb679f945a4147b1be174c0..92afb8f4cf48a57c0b4ea91823c60867d36105f7 100644
+--- a/lib/settings_screen.dart
++++ b/lib/settings_screen.dart
+@@ -3,7 +3,7 @@ part of 'main.dart';
+ extension _SettingsContent on _HomeScreenState {
+   Widget settings() {
+     final l = AppLocalizations.of(context);
+-    if (wideLayout) return _desktopSettings(l);
++    if (backstageSettingsDetail) return _desktopSettings(l);
+     return CustomScrollView(
+       key: const ValueKey('settings'),
+       slivers: [
+@@ -31,15 +31,22 @@ extension _SettingsContent on _HomeScreenState {
+                   ),
+                 ],
+               ),
+-              if (backstageSettings.area('AGENT').isNotEmpty) ...[
+-                const DextopSection('Agent'),
+-                DextopGroup(children: backstageSettingsGroups('AGENT')),
+-                const DextopSection('Desktop and input'),
++              if (backstageAiTab) ...[
++                if (backstageSettings.groups.isNotEmpty) ...[
++                  backstageBlockHeader(
++                    backstageBlockTitle,
++                    M3EIcons.tune_outlined,
++                  ),
++                  DextopGroup(children: backstageSettingsGroups()),
++                ],
++                backstageBlockHeader(
++                  backstageDextopBlockTitle,
++                  M3EIcons.desktop_windows_outlined,
++                ),
+               ] else
+                 const SizedBox(height: 16),
+               DextopGroup(
+                 children: [
+-                  ...backstageSettingsGroups('DESKTOP'),
+                   _categoryTile(
+                     M3EIcons.display_settings_outlined,
+                     l.display,
+@@ -105,42 +112,19 @@ extension _SettingsContent on _HomeScreenState {
+                   ),
+                 ],
+               ),
+-              const DextopSection(backstageAppName),
++              if (backstageAiTab)
++                const SizedBox(height: 12)
++              else
++                const DextopSection(backstageAppName),
+               DextopGroup(
+                 children: [
+-                  ...backstageSettingsGroups('APP'),
+                   _categoryTile(
+                     M3EIcons.info_outline_rounded,
+                     l.appInfo,
+                     appVersion.isEmpty
+                         ? backstageAppName
+                         : '$backstageAppName $appVersion',
+-                    () {
+-                      // The page shows Home's live update state and syncs it with the native updater on open.
+-                      unawaited(_checkForUpdates());
+-                      Navigator.of(context).push(
+-                        dextopRoute<void>(
+-                          ValueListenableBuilder<int>(
+-                            valueListenable: releaseState,
+-                            builder: (_, _, _) => AppInfoPage(
+-                              bridge: bridge,
+-                              appVersion: appVersion,
+-                              updateAvailable: updateAvailable,
+-                              checking: releaseChecking,
+-                              checkSucceeded: releaseCheckSucceeded,
+-                              checkError: releaseCheckError,
+-                              onCheck: () => _checkForUpdates(manual: true),
+-                              onShowUpdate: backstageShowUpdate,
+-                              updateCheck: !backstageAiTab,
+-                              onOpenLicenses: backstageOpenLicenses,
+-                              isRunning: active,
+-                              onExperimentalFeaturesChanged:
+-                                  _loadHomeSelections,
+-                            ),
+-                          ),
+-                        ),
+-                      );
+-                    },
++                    backstageOpenAppInfo,
+                     badge: updateAvailable && !backstageAiTab
+                         ? l.updateAvailable
+                         : null,
+@@ -164,15 +148,13 @@ extension _SettingsContent on _HomeScreenState {
+ 
+   Widget _desktopSettings(AppLocalizations l) {
+     final sections = <(String, IconData, String, String)>[
+-      ...backstageSections('AGENT'),
+-      ...backstageSections('DESKTOP'),
+       (
+         'display',
+         M3EIcons.display_settings_outlined,
+         l.display,
+         currentLocalizations().uiSecureDisplayFoldable,
+       ),
+-      if (carCompanionInstalled)
++      if (carCompanionInstalled || desktopSettingsSection == 'auto')
+         (
+           'auto',
+           M3EIcons.directions_car_outlined,
+@@ -215,7 +197,6 @@ extension _SettingsContent on _HomeScreenState {
+         currentLocalizations().uiTerminalAndPermissions,
+         currentLocalizations().uiDeviceInformationDesktopModeAccessibility,
+       ),
+-      ...backstageSections('APP'),
+       (
+         'about',
+         M3EIcons.info_outline_rounded,
+@@ -243,10 +224,17 @@ extension _SettingsContent on _HomeScreenState {
+           ),
+           _ => sections.firstWhere((item) => item.$1 == desktopSettingsSection),
+         };
++        if (backstagePane && backstageMenuState.searching) {
++          return backstageSearchPage(sections);
++        }
+         return Row(
+           children: [
+-            SizedBox(
+-              width: constraints.maxWidth >= 1200 ? 276 : 240,
++            if (!backstagePane) SizedBox(
++              width: backstageAiTab
++                  ? backstagePaneWidth
++                  : constraints.maxWidth >= 1200
++                  ? 276
++                  : 240,
+               child: DecoratedBox(
+                 decoration: BoxDecoration(color: colors.surfaceContainerLow),
+                 child: SafeArea(
+@@ -288,28 +276,10 @@ extension _SettingsContent on _HomeScreenState {
+                         child: query.isNotEmpty
+                             ? ListView(
+                                 padding: const EdgeInsets.all(10),
+-                                children: backstageSearchResults([
+-                                  for (final item in sections)
+-                                    if (!item.$1.startsWith('backstage:') &&
+-                                        backstageSettingsMatch(query, [
+-                                          item.$3,
+-                                          item.$4,
+-                                          backstageCategoryWords(item.$2),
+-                                        ]))
+-                                      _categoryTile(
+-                                        item.$2,
+-                                        item.$3,
+-                                        item.$4,
+-                                        () {
+-                                          backstageSettings.search.clear();
+-                                          mutate(
+-                                            () => desktopSettingsSection =
+-                                                item.$1,
+-                                          );
+-                                        },
+-                                      ),
+-                                ]),
++                                children: backstageSectionResults(sections),
+                               )
++                            : backstageAiTab
++                            ? backstageMenuList(blocksOnly: true)
+                             : ListView.builder(
+                                 padding: const EdgeInsets.symmetric(
+                                   horizontal: 10,
+@@ -327,8 +297,7 @@ extension _SettingsContent on _HomeScreenState {
+                                                   'diagnostics'));
+                                   final enabled =
+                                       !widget.linuxOnly ||
+-                                      item.$1 == 'about' ||
+-                                      item.$1.startsWith('backstage:');
++                                      item.$1 == 'about';
+                                   final fg = !enabled
+                                       ? colors.onSurfaceVariant.withValues(
+                                           alpha: 0.38,
+@@ -356,11 +325,6 @@ extension _SettingsContent on _HomeScreenState {
+                                       child: InkWell(
+                                         onTap: enabled
+                                             ? () {
+-                                                if (backstageOpenSection(
+-                                                  item.$1,
+-                                                )) {
+-                                                  return;
+-                                                }
+                                                 mutate(
+                                                   () => desktopSettingsSection =
+                                                       item.$1,
+@@ -415,7 +379,7 @@ extension _SettingsContent on _HomeScreenState {
+                 ),
+               ),
+             ),
+-            const M3EDivider(axis: M3EDividerAxis.vertical),
++            if (!backstagePane) const M3EDivider(axis: M3EDividerAxis.vertical),
+             Expanded(
+               child: SafeArea(
+                 left: false,
+@@ -429,9 +393,9 @@ extension _SettingsContent on _HomeScreenState {
+                                 desktopSettingsSection == 'diagnostics'
+                             ? 16
+                             : 28,
+-                        20,
+-                        28,
+-                        14,
++                        backstagePane ? 8 : 20,
++                        backstagePane ? 8 : 28,
++                        backstagePane ? 8 : 14,
+                       ),
+                       child: AnimatedSwitcher(
+                         duration: const Duration(milliseconds: 240),
+@@ -462,10 +426,17 @@ extension _SettingsContent on _HomeScreenState {
+                             ],
+                             Icon(selected.$2, color: colors.primary),
+                             const SizedBox(width: 12),
+-                            Text(
+-                              selected.$3,
+-                              style: Theme.of(context).textTheme.headlineSmall,
++                            Expanded(
++                              child: Text(
++                                selected.$3,
++                                maxLines: 1,
++                                overflow: TextOverflow.ellipsis,
++                                style: Theme.of(
++                                  context,
++                                ).textTheme.headlineSmall,
++                              ),
+                             ),
++                            if (backstagePane) ...backstageSettingsActions(l),
+                           ],
+                         ),
+                       ),
+diff --git a/test/backstage_menu_test.dart b/test/backstage_menu_test.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..69ce3b4a2e6f125fe9e3d3c575059cdef0bfc72b
+--- /dev/null
++++ b/test/backstage_menu_test.dart
+@@ -0,0 +1,425 @@
++import 'package:flutter/services.dart';
++import 'package:flutter_test/flutter_test.dart';
++import 'package:free_dextop/expressive/dextop_expressive.dart';
++import 'package:free_dextop/expressive/dextop_widgets.dart';
++import 'package:free_dextop/l10n/app_localizations.dart';
++import 'package:free_dextop/main.dart';
++import 'package:material_3_expressive/material_3_expressive.dart';
++import 'package:material_ui/material_ui.dart';
++import 'package:shared_preferences/shared_preferences.dart';
++
++// The menu as a pane beside the page or a drawer over it, its two blocks of settings, and the settings categories opened
++// by name.
++void main() {
++  TestWidgetsFlutterBinding.ensureInitialized();
++
++  const display = MethodChannel('app.freedextop/display');
++  const shell = MethodChannel('com.eggman.backstage/shell');
++  final messenger =
++      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
++  late List<MethodCall> calls;
++  String? coldPage;
++  var newerVersion = false;
++  var carCompanion = false;
++
++  Map<String, String> group(String id, String area, String title) => {
++    'id': id,
++    'area': area,
++    'title': title,
++    'subtitle': 'About $title',
++  };
++
++  setUp(() {
++    calls = [];
++    coldPage = null;
++    newerVersion = false;
++    carCompanion = false;
++    SharedPreferences.setMockInitialValues({'setup_completed': true});
++    messenger.setMockMethodCallHandler(display, (call) async {
++      if (call.method != 'status') return null;
++      return {
++        'active': false,
++        'privileged': true,
++        'shizukuInstalled': true,
++        'shizukuRunning': true,
++        'shizukuGranted': true,
++        'secureSettingsGranted': true,
++        'carCompanionInstalled': carCompanion,
++      };
++    });
++    messenger.setMockMethodCallHandler(shell, (call) async {
++      calls.add(call);
++      return switch (call.method) {
++        'takeShellPage' => coldPage,
++        'onboardingDone' => true,
++        'checkUpdates' => {
++          'enabled': true,
++          'latest': '9.0.0',
++          'newer': newerVersion,
++          'checkedAt': 0,
++        },
++        // Not in the menu's order.
++        'settingsGroups' => [
++          group('UPDATES', 'APP', 'Updates'),
++          group('DESKTOP', 'DESKTOP', 'Popups'),
++          group('MODEL', 'AGENT', 'Model & provider'),
++        ],
++        'searchSettings' => const <Object>[],
++        _ => true,
++      };
++    });
++  });
++
++  tearDown(() {
++    messenger.setMockMethodCallHandler(display, null);
++    messenger.setMockMethodCallHandler(shell, null);
++  });
++
++  Future<void> settle(WidgetTester tester) async {
++    for (var frame = 0; frame < 14; frame++) {
++      await tester.pump(const Duration(milliseconds: 50));
++    }
++  }
++
++  Future<void> open(WidgetTester tester, double width, [String? page]) async {
++    tester.view.physicalSize = Size(width, 1000);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.reset);
++    coldPage = page;
++    await tester.pumpWidget(const DextopApp());
++    await settle(tester);
++  }
++
++  Future<void> close(WidgetTester tester) async {
++    await tester.pumpWidget(const SizedBox());
++    // The Linux page's session list waits this long for its service.
++    await tester.pump(const Duration(seconds: 20));
++  }
++
++  Future<bool?> select(WidgetTester tester, String page) async {
++    Object? answer;
++    await messenger.handlePlatformMessage(
++      shell.name,
++      const StandardMethodCodec().encodeMethodCall(
++        MethodCall('selectPage', page),
++      ),
++      (reply) => answer = const StandardMethodCodec().decodeEnvelope(reply!),
++    );
++    await settle(tester);
++    return answer as bool?;
++  }
++
++  Finder entry(String label) => find.descendant(
++    of: find.byType(BackstageMenu),
++    matching: find.text(label),
++  );
++
++  String? selected(WidgetTester tester) =>
++      tester.widget<BackstageMenuList>(find.byType(BackstageMenuList)).selected;
++
++  Object? argument(String name) =>
++      (calls.lastWhere((c) => c.method == 'openAgent').arguments as Map)[name];
++
++  testWidgets('the pane stays open when pages are chosen', (tester) async {
++    await open(tester, 900, 'linux');
++    expect(tester.getSize(find.byType(BackstageMenu)).width, 280);
++    expect(selected(tester), 'linux');
++    await tester.tap(entry('Dextop settings'));
++    await settle(tester);
++    await tester.tap(entry('Mouse'));
++    await settle(tester);
++    expect(selected(tester), 'dextop:mouse');
++    expect(find.byType(MouseSettingsPage), findsOneWidget);
++    await tester.tap(entry('Desktop options'));
++    await settle(tester);
++    expect(selected(tester), 'desktop');
++    await tester.tap(entry('Home'));
++    await settle(tester);
++    expect(argument('screen'), 'chat');
++    expect(find.byType(BackstageMenu), findsOneWidget);
++    await close(tester);
++  });
++
++  testWidgets('the menu button closes the pane and the choice is stored', (
++    tester,
++  ) async {
++    await open(tester, 900, 'desktop');
++    expect(find.byTooltip('Menu'), findsOneWidget);
++    await tester.tap(find.byTooltip('Menu'));
++    await settle(tester);
++    expect(find.byType(BackstageMenu), findsNothing);
++    final preferences = await SharedPreferences.getInstance();
++    expect(preferences.getBool('backstage_menu_open'), false);
++    await tester.pumpWidget(const SizedBox());
++    await open(tester, 900, 'desktop');
++    expect(find.byType(BackstageMenu), findsNothing);
++    await tester.tap(find.byTooltip('Menu'));
++    await settle(tester);
++    expect(find.byType(BackstageMenu), findsOneWidget);
++    expect(preferences.getBool('backstage_menu_open'), true);
++    await close(tester);
++  });
++
++  testWidgets('state stored by the native pages applies on the next page', (
++    tester,
++  ) async {
++    await open(tester, 900, 'linux');
++    expect(find.byType(BackstageMenu), findsOneWidget);
++    SharedPreferences.setMockInitialValues({
++      'setup_completed': true,
++      'backstage_menu_open': false,
++    });
++    await select(tester, 'desktop');
++    expect(find.byType(BackstageMenu), findsNothing);
++    await close(tester);
++  });
++
++  for (final (width, pane) in [(719.0, false), (720.0, true)]) {
++    testWidgets('the menu at ${width.round()} dp', (tester) async {
++      await open(tester, width, 'desktop');
++      expect(find.byType(BackstageMenu), pane ? findsOneWidget : findsNothing);
++      await close(tester);
++    });
++  }
++
++  testWidgets('back leaves the open pane alone', (tester) async {
++    await open(tester, 900, 'linux');
++    await tester.binding.handlePopRoute();
++    await settle(tester);
++    expect(argument('screen'), 'chat');
++    expect(find.byType(BackstageMenu), findsOneWidget);
++    await close(tester);
++  });
++
++  testWidgets('the block of the current page is unfolded', (tester) async {
++    await open(tester, 900, 'linux');
++    expect(entry('Display'), findsNothing);
++    expect(entry('Model & provider'), findsNothing);
++    await select(tester, 'settings/keyboard');
++    expect(entry('Keyboard'), findsOneWidget);
++    expect(entry('Model & provider'), findsNothing);
++    final before = calls.length;
++    await tester.tap(entry('Dextop settings'));
++    await settle(tester);
++    expect(entry('Keyboard'), findsNothing);
++    expect(selected(tester), 'dextop:keyboard');
++    expect(calls.skip(before).any((c) => c.method == 'openAgent'), false);
++    await close(tester);
++  });
++
++  testWidgets('Backstage settings keep their order and open their page', (
++    tester,
++  ) async {
++    await open(tester, 900, 'linux');
++    await tester.tap(entry('Backstage settings'));
++    await settle(tester);
++    final tops = [
++      for (final title in ['Model & provider', 'Popups', 'Updates'])
++        tester.getTopLeft(entry(title)).dy,
++    ];
++    expect(tops, [...tops]..sort());
++    await tester.tap(entry('Updates'));
++    await settle(tester);
++    expect(argument('group'), 'UPDATES');
++    await close(tester);
++  });
++
++  testWidgets('an available update marks the folded block, then its entry', (
++    tester,
++  ) async {
++    newerVersion = true;
++    await open(tester, 900, 'settings');
++    bool dot(String title) => tester
++        .widget<M3EBadge>(
++          find.descendant(
++            of: find
++                .ancestor(of: entry(title), matching: find.byType(InkWell))
++                .first,
++            matching: find.byType(M3EBadge),
++          ),
++        )
++        .showDot;
++    expect(dot('Backstage settings'), true);
++    expect(dot('Dextop settings'), false);
++    await tester.tap(entry('Backstage settings'));
++    await settle(tester);
++    expect(dot('Backstage settings'), false);
++    expect(dot('Updates'), true);
++    await close(tester);
++  });
++
++  testWidgets('the open pane is the only list of categories', (tester) async {
++    await open(tester, 1200, 'settings/mouse');
++    expect(find.byType(BackstageMenuList), findsOneWidget);
++    expect(find.byType(M3ESearchBar), findsNothing);
++    await tester.tap(find.byTooltip('Menu'));
++    await settle(tester);
++    expect(find.byType(BackstageMenu), findsNothing);
++    expect(find.byType(BackstageMenuList), findsOneWidget);
++    expect(find.byType(M3ESearchBar), findsOneWidget);
++    expect(find.byType(MouseSettingsPage), findsOneWidget);
++    await close(tester);
++  });
++
++  testWidgets('search beside the open pane finds and opens a category', (
++    tester,
++  ) async {
++    await open(tester, 900, 'settings');
++    await tester.tap(find.byIcon(M3EIcons.search_rounded));
++    await settle(tester);
++    await tester.enterText(find.byType(EditableText), 'pointer');
++    await settle(tester);
++    await tester.tap(
++      find.descendant(
++        of: find.byType(DextopGroup),
++        matching: find.text('Mouse'),
++      ),
++    );
++    await settle(tester);
++    expect(selected(tester), 'dextop:mouse');
++    expect(find.byType(M3ESearchBar), findsNothing);
++    await tester.tap(find.byIcon(M3EIcons.search_rounded));
++    await settle(tester);
++    final before = calls.length;
++    await tester.binding.handlePopRoute();
++    await settle(tester);
++    expect(find.byType(M3ESearchBar), findsNothing);
++    expect(calls.skip(before).any((c) => c.method == 'openAgent'), false);
++    await close(tester);
++  });
++
++  testWidgets('a category is a page above the list in a narrow window', (
++    tester,
++  ) async {
++    await open(tester, 411, 'settings/mouse');
++    expect(find.byType(MouseSettingsPage), findsOneWidget);
++    expect(await select(tester, 'settings/keyboard'), true);
++    expect(find.byType(KeyboardSettingsPage), findsOneWidget);
++    expect(find.byType(MouseSettingsPage, skipOffstage: false), findsNothing);
++    await tester.binding.handlePopRoute();
++    await settle(tester);
++    expect(find.byType(KeyboardSettingsPage), findsNothing);
++    expect(find.text('Backstage settings'), findsOneWidget);
++    await close(tester);
++  });
++
++  testWidgets('every category opens in narrow and wide windows', (
++    tester,
++  ) async {
++    for (final width in [411.0, 900.0]) {
++      await open(tester, width, 'linux');
++      for (final id in backstageDextopSections) {
++        expect(await select(tester, 'settings/$id'), true, reason: id);
++        expect(tester.takeException(), isNull, reason: '$id at $width');
++      }
++      await close(tester);
++    }
++  });
++
++  testWidgets('unknown pages are refused', (tester) async {
++    await open(tester, 900, 'linux');
++    for (final name in [
++      'settings/',
++      'settings/samsung',
++      'settings/../x',
++      'x',
++    ]) {
++      expect(await select(tester, name), false, reason: name);
++    }
++    expect(selected(tester), 'linux');
++    await close(tester);
++  });
++
++  testWidgets('the narrow settings list has two headed blocks', (tester) async {
++    tester.view.physicalSize = const Size(411, 3000);
++    await open(tester, 411, 'settings');
++    tester.view.physicalSize = const Size(411, 3000);
++    await settle(tester);
++    double top(String text) => tester.getTopLeft(find.text(text)).dy;
++    expect(top('Backstage settings'), lessThan(top('Model & provider')));
++    expect(top('Updates'), lessThan(top('Dextop settings')));
++    expect(top('Dextop settings'), lessThan(top('Mouse')));
++    expect(top('Mouse'), lessThan(top('App information')));
++    await close(tester);
++  });
++
++  testWidgets('the native pages get the categories once and after a change', (
++    tester,
++  ) async {
++    List<Object?> sent() => [
++      for (final call in calls)
++        if (call.method == 'menuEntries')
++          [
++            for (final row in (call.arguments as Map)['entries'] as List)
++              (row as Map)['id'],
++          ],
++    ];
++    await open(tester, 411, 'desktop');
++    expect(sent(), hasLength(1));
++    expect(sent().single, isNot(contains('auto')));
++    await tester.tap(find.byTooltip('Menu'));
++    await settle(tester);
++    expect(sent(), hasLength(1));
++    carCompanion = true;
++    await tester.binding.handlePopRoute();
++    await settle(tester);
++    await tester.tap(find.byIcon(M3EIcons.refresh_rounded));
++    await settle(tester);
++    expect(sent(), hasLength(2));
++    expect((sent().last! as List).take(2), ['display', 'auto']);
++    await close(tester);
++  });
++
++  Future<void> home(
++    WidgetTester tester, {
++    bool desktopWindow = false,
++    bool linuxOnly = false,
++  }) async {
++    tester.view.physicalSize = const Size(1000, 1000);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.reset);
++    await tester.pumpWidget(
++      MaterialApp(
++        theme: DextopExpressive.buildMuiTheme(Brightness.light),
++        builder: (_, child) => DextopExpressive(child: child!),
++        localizationsDelegates: const [
++          ...AppLocalizations.localizationsDelegates,
++          dextopMaterialUiLocalizations,
++        ],
++        home: HomeScreen(
++          themeMode: ThemeMode.light,
++          onThemeModeChanged: (_) {},
++          desktopWindow: desktopWindow,
++          linuxOnly: linuxOnly,
++        ),
++      ),
++    );
++    await settle(tester);
++  }
++
++  testWidgets('a desktop window keeps its own navigation', (tester) async {
++    await home(tester, desktopWindow: true);
++    expect(find.byType(NavigationRail), findsOneWidget);
++    await tester.tap(find.text('Settings'));
++    await settle(tester);
++    expect(find.byType(BackstageMenuList), findsNothing);
++    expect(find.text('Backstage settings'), findsNothing);
++    await tester.tap(find.text('Mouse'));
++    await settle(tester);
++    expect(find.byType(MouseSettingsPage), findsOneWidget);
++    expect(calls.any((c) => c.method == 'menuEntries'), false);
++    await close(tester);
++  });
++
++  testWidgets('with only Linux set up the other categories stay closed', (
++    tester,
++  ) async {
++    await home(tester, linuxOnly: true);
++    await select(tester, 'settings/mouse');
++    expect(find.byType(MouseSettingsPage), findsNothing);
++    expect(selected(tester), 'dextop:about');
++    expect(entry('Mouse'), findsNothing);
++    expect(entry('App information'), findsOneWidget);
++    await close(tester);
++  });
++}
+diff --git a/test/backstage_shell_test.dart b/test/backstage_shell_test.dart
+index 8781ede1f36eeb4a385d1cf6ff3b0ad7f8dbd793..0918544f93c680e9eac9adabe3916c6e8e65f3ae 100644
+--- a/test/backstage_shell_test.dart
++++ b/test/backstage_shell_test.dart
+@@ -99,6 +99,13 @@ void main() {
+     }
+   }
+ 
++  /// A phone's window, where the menu lies over the page.
++  void phone(WidgetTester tester) {
++    tester.view.physicalSize = const Size(411, 891);
++    tester.view.devicePixelRatio = 1;
++    addTearDown(tester.view.reset);
++  }
++
+   Future<void> select(WidgetTester tester, String page) async {
+     await messenger.handlePlatformMessage(
+       shell.name,
+@@ -123,9 +130,9 @@ void main() {
+       addTearDown(tester.view.reset);
+       await tester.pumpWidget(const DextopApp());
+       await settle(tester);
+-      expect(find.text('Desktop options'), findsOneWidget);
++      expect(find.text('Desktop options'), findsWidgets);
+       for (final (page, title) in [
+-        ('settings', 'Settings'),
++        ('settings', size.width < 720 ? 'Settings' : 'Dextop settings'),
+         ('desktop', 'Desktop options'),
+       ]) {
+         await select(tester, page);
+@@ -134,7 +141,7 @@ void main() {
+         expect(find.byType(NavigationRail), findsNothing, reason: page);
+       }
+       await select(tester, 'ai');
+-      expect(find.text('Desktop options'), findsOneWidget);
++      expect(find.text('Desktop options'), findsWidgets);
+       await tester.pumpWidget(const SizedBox());
+       await tester.pump(const Duration(seconds: 20));
+     });
+@@ -143,22 +150,22 @@ void main() {
+   testWidgets('the desktop options lead back to the start screen', (
+     tester,
+   ) async {
++    phone(tester);
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+-    expect(find.byTooltip('Menu'), findsNothing);
+-    await tester.tap(find.byTooltip('Back'));
++    expect(find.byTooltip('Menu'), findsOneWidget);
++    await tester.binding.handlePopRoute();
+     await settle(tester);
+     expect(shellCalls.where((c) => c.method == 'openAgent'), hasLength(1));
+     expect(opened(), 'chat');
+-    await tester.binding.handlePopRoute();
+-    await settle(tester);
+-    expect(shellCalls.where((c) => c.method == 'openAgent'), hasLength(2));
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
+   });
+ 
+   testWidgets('the menu holds every page and closes with back', (tester) async {
++    phone(tester);
+     Finder entry(String label) => find.descendant(
+-      of: find.byType(NavigationDrawer),
++      of: find.byType(BackstageMenu),
+       matching: find.text(label),
+     );
+     for (final page in ['linux', 'settings']) {
+@@ -173,33 +180,24 @@ void main() {
+       ]) {
+         await tester.tap(find.byTooltip('Menu'));
+         await settle(tester);
+-        expect(
+-          find.descendant(
+-            of: find.byType(NavigationDrawer),
+-            matching: find.byType(NavigationDrawerDestination),
+-          ),
+-          findsNWidgets(5),
+-        );
++        expect(entry('Linux'), findsOneWidget);
++        expect(entry('Backstage settings'), findsOneWidget);
++        expect(entry('Dextop settings'), findsOneWidget);
+         await tester.tap(entry(label));
+         await settle(tester);
+         expect(opened(), screen, reason: '$page $label');
+-        expect(find.byType(NavigationDrawer), findsNothing);
++        expect(find.byType(BackstageMenu), findsNothing);
+       }
+       final before = shellCalls.length;
+       await tester.tap(find.byTooltip('Menu'));
+       await settle(tester);
+       await tester.binding.handlePopRoute();
+       await settle(tester);
+-      expect(find.byType(NavigationDrawer), findsNothing);
++      expect(find.byType(BackstageMenu), findsNothing);
+       expect(
+         shellCalls.skip(before).any((c) => c.method == 'openAgent'),
+         false,
+       );
+-      await tester.tap(find.byTooltip('Menu'));
+-      await settle(tester);
+-      await tester.tap(entry('Settings'));
+-      await settle(tester);
+-      expect(find.text('Model & provider'), findsOneWidget);
+       await tester.pumpWidget(const SizedBox());
+     }
+     // The Linux page's session list waits this long for its service.
+@@ -250,6 +248,7 @@ void main() {
+   }, skip: PlayDesktopStart.enabled);
+ 
+   testWidgets('a settings group opens its own page', (tester) async {
++    phone(tester);
+     coldPage = 'settings';
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+@@ -261,6 +260,7 @@ void main() {
+       'tools': false,
+     });
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
+   });
+ 
+   testWidgets('completed Backstage setup migrates the desktop preference', (
+@@ -273,11 +273,13 @@ void main() {
+     final preferences = await SharedPreferences.getInstance();
+     expect(preferences.getBool('setup_completed'), isTrue);
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
+   });
+ 
+   testWidgets('one search finds agent settings and desktop categories', (
+     tester,
+   ) async {
++    phone(tester);
+     coldPage = 'settings';
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+@@ -306,11 +308,13 @@ void main() {
+     await settle(tester);
+     expect(find.text('Model & provider'), findsOneWidget);
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
+   });
+ 
+   testWidgets('updates have one place, outside the app info page', (
+     tester,
+   ) async {
++    phone(tester);
+     coldPage = 'settings';
+     await tester.pumpWidget(const DextopApp());
+     await settle(tester);
+@@ -336,5 +340,6 @@ void main() {
+     await settle(tester);
+     expect(find.text('Check for updates'), findsNothing);
+     await tester.pumpWidget(const SizedBox());
++    await tester.pump(const Duration(seconds: 20));
+   });
+ }
+diff --git a/test/backstage_updater_test.dart b/test/backstage_updater_test.dart
+index 5c5ca3a05e8aee019dee3bd12a423dc28a621b6f..ad2bcfa8b69e282f86601c1a7ee8aa0d26aa2b79 100644
+--- a/test/backstage_updater_test.dart
++++ b/test/backstage_updater_test.dart
+@@ -18,10 +18,10 @@ void main() {
+ 
+   test('App info shows the live update state', () {
+     final home = File('lib/home_screen.dart').readAsStringSync();
+-    final settings = File('lib/settings_screen.dart').readAsStringSync();
++    final settings = File('lib/backstage_settings.dart').readAsStringSync();
+     final resume = home.substring(home.indexOf('void didChangeAppLifecycleState'));
+     expect(resume.substring(0, resume.indexOf('}')), contains('_checkForUpdates()'));
+-    final route = settings.substring(settings.indexOf('l.appInfo,'), settings.indexOf('updateAvailable && !backstageAiTab'));
++    final route = settings.substring(settings.indexOf('void backstageOpenAppInfo'), settings.indexOf('void backstagePushCategory'));
+     expect(route, contains('valueListenable: releaseState'));
+     expect(route, contains('unawaited(_checkForUpdates())'));
+   });

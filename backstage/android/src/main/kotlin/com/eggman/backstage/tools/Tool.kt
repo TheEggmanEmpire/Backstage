@@ -254,7 +254,8 @@ interface ToolContext {
     val hiddenAllowed: Boolean get() = true
     val taskRequest: com.eggman.backstage.agent.api.TaskRequest? get() = null
     /**
-     * What the user said for this task (request, later instructions, answers to ask_user), newest last; null for a
+     * What the user wrote themselves for this task (request, later instructions, answers to ask_user), newest last, without
+     * shared, received or programmatic text ([com.eggman.backstage.agent.api.TaskRequest.waiverText]); null for a
      * direct MCP call, whose caller is explicit. Tools that change something only on the user's explicit wish
      * (desktop_presentation full) check it ([PresentationRequest]).
    */
@@ -271,6 +272,8 @@ interface ToolContext {
     val parentLink: com.eggman.backstage.agent.ParentLink? get() = null
     /** Turns on the shared screen while subagents use it; null when nobody shares it. */
     val screenTurns: com.eggman.backstage.agent.ScreenTurns? get() = null
+    /** This agent's tools for the "phone" program in its Linux commands; null where there is no task (direct MCP calls). */
+    val phoneTools: com.eggman.backstage.linux.PhoneTools? get() = null
 }
 
 /**
@@ -292,6 +295,13 @@ interface Tool {
      * with nobody to ask (a direct MCP call) the call is refused.
    */
     val irreversible: Boolean get() = false
+    /** Whether the tool can work right now (its feature is on, its permission granted). Read when a task's tools are chosen. */
+    val offered: Boolean get() = true
+    /**
+     * Needs no extra question in a task that someone else's message started ([UntrustedTasks]): the tool only reads what
+     * such a task may read, or it asks or refuses by itself through [approveOrRefuse].
+     */
+    val guarded: Boolean get() = false
     /**
      * The approval question for an [irreversible] call, worded by the tool from its validated arguments (never by the
      * model). Throws [ToolArgumentException] for bad arguments and [ToolFailure] when the call cannot work anyway, so

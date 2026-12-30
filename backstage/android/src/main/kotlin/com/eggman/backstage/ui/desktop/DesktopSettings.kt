@@ -7,9 +7,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -54,9 +54,9 @@ fun DesktopSettingsButton(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val available = remember(context) { DesktopSettings.available(context) }
     if (!available) return
-    OutlinedButton(onClick = { DesktopSettings.open(context) }, modifier = modifier) {
+    FilledTonalButton(onClick = { DesktopSettings.open(context) }, modifier = modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
             Text(DesktopSettings.LABEL)
         }
     }

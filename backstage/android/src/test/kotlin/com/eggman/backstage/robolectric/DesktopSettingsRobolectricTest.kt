@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import com.eggman.backstage.agent.api.Target
 import com.eggman.backstage.entry.AgentAccess
@@ -16,6 +17,7 @@ import com.eggman.backstage.entry.EntryRouter
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.host.DesktopHostExtras
 import com.eggman.backstage.notify.SessionNotification
+import com.eggman.backstage.shell.ShellMenu
 import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.surfaces.FakeAgent
 import com.eggman.backstage.surfaces.memorySettings
@@ -122,7 +124,20 @@ class DesktopSettingsRobolectricTest {
         compose.onNodeWithContentDescription("Refresh").assertExists()
         assertNull(startedFromActivity())
         menu("Linux"); assertOpened(ShellPage.LINUX)
-        menu("Settings"); assertOpened(ShellPage.SETTINGS)
+        // A block of settings unfolds in place; its entries open the pages.
+        menu("Dextop settings")
+        assertNull(startedFromActivity())
+        compose.onNodeWithText("Desktop options").performScrollTo().performClick(); compose.waitForIdle()
+        assertOpened(ShellPage.DESKTOP)
+    }
+
+    @Test fun aDextopCategoryOpensItsSectionOfTheSettings() {
+        withPages(); ShellMenu.setDextop(app, listOf(ShellMenu.Entry("mouse", "Mouse and touchpad"))); start()
+        menu("Dextop settings")
+        compose.onNodeWithText("Mouse and touchpad").performScrollTo().performClick(); compose.waitForIdle()
+        val started = startedFromActivity()!!
+        assertEquals(ShellPage.SETTINGS.wireName, started.getStringExtra(ShellPage.EXTRA))
+        assertEquals("mouse", started.getStringExtra(ShellPage.EXTRA_SECTION))
     }
 
     @Test fun backOnTheStartScreenLeavesTheAppOpen() {
@@ -139,12 +154,12 @@ class DesktopSettingsRobolectricTest {
         val host = FakeDesktopHost(active = false)
         AgentAccess.hostOverride = host
         start()
-        compose.onNodeWithText(DesktopPaneRules.START).performClick(); compose.waitForIdle()
+        compose.onNodeWithContentDescription(DesktopPaneRules.START_MENU).performClick(); compose.waitForIdle()
         compose.onNodeWithText(DesktopPaneRules.START_DEXTOP).performClick(); compose.waitForIdle()
         assertOpened(ShellPage.START_DEXTOP)
         assertFalse(host.active)
+        // The button itself starts it in the background, like the first entry of its menu.
         compose.onNodeWithText(DesktopPaneRules.START).performClick(); compose.waitForIdle()
-        compose.onNodeWithText(DesktopPaneRules.START_BACKGROUND).performClick(); compose.waitForIdle()
         if (com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION) {
             // Without a privilege manager this build says what is missing instead.
             compose.onNodeWithText("Close").assertExists()

@@ -6,8 +6,11 @@ import android.graphics.drawable.ColorDrawable
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -56,8 +59,8 @@ private val BackstageTypography = Typography().run {
     )
 }
 
-/** Cards use medium, dialogs and sheets extraLarge. */
-private val BackstageShapes = Shapes(medium = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp))
+/** Text fields use extraSmall, cards medium, dialogs and sheets extraLarge. */
+private val BackstageShapes = Shapes(extraSmall = RoundedCornerShape(12.dp), medium = RoundedCornerShape(20.dp), extraLarge = RoundedCornerShape(28.dp))
 
 @Composable
 private fun rememberThemeMode(): String? {
@@ -78,18 +81,19 @@ private fun rememberThemeMode(): String? {
 
 /**
  * The look every Compose screen shares with the Flutter pages: the system's Material You colours, the app-wide
- * light/dark choice, and the same type scale and corner radii.
+ * light/dark choice, the same type scale and corner radii, and the expressive motion.
  *
  * Sets the default content colour ([LocalContentColor] = onSurface) so icons
  * and text outside a Scaffold/Surface (the chat sheet over other apps, the bubble)
  * use the theme's light-on-dark or dark-on-light colour, like the Send icon.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun BackstageTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val scheme = if (ThemeMode.isDark(rememberThemeMode(), isSystemInDarkTheme())) dynamicDarkColorScheme(context)
     else dynamicLightColorScheme(context)
-    MaterialTheme(colorScheme = scheme, typography = BackstageTypography, shapes = BackstageShapes) {
+    MaterialExpressiveTheme(colorScheme = scheme, motionScheme = MotionScheme.expressive(), typography = BackstageTypography, shapes = BackstageShapes) {
         CompositionLocalProvider(LocalContentColor provides scheme.onSurface, content = content)
     }
 }

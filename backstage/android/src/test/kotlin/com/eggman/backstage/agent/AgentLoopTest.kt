@@ -171,6 +171,16 @@ class AgentLoopTest {
         assertTrue(exec.actions.isEmpty())
     }
 
+    @Test fun sendingTypedTextAsksHoweverSubmitIsWritten() = runBlocking {
+        exec.capture = Screens.app(Screens.node("Message", cls = "android.widget.EditText", b = com.eggman.backstage.exec.Box(0, 0, 500, 100), editable = true))
+        for (submit in listOf("true", "\"yes\"", "1")) {
+            val out = loop(ScriptedLlm(script(call("get_screen"), call("type_text", """{"index":0,"text":"hi","submit":$submit}"""), call("finish", """{"summary":"x"}"""))),
+                user = User(approve = false)).run(mutableListOf(Message.user("write hi")))
+            assertEquals(submit, EndReason.DECLINED, out.reason)
+        }
+        assertTrue(exec.actions.isEmpty())
+    }
+
     @Test fun deniedConfirmationEndsTheTaskUnsuccessfully() = runBlocking {
         // / a refusal ends the task with success=false; the model cannot report it as a success.
         val llm = ScriptedLlm(script(

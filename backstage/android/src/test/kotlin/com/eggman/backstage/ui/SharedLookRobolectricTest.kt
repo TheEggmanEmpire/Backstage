@@ -1,19 +1,10 @@
 package com.eggman.backstage.ui
 
 import android.content.Context
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.test.assertHeightIsAtLeast
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.unit.dp
-import com.eggman.backstage.entry.EntryRouter.Screen
-import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.ThemeMode
 import org.junit.Assert.assertEquals
@@ -26,7 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/** The theme and the menu that the Compose screens share with the Flutter pages. */
+/** The theme that the Compose screens share with the Flutter pages. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h891dp-xxhdpi")
 class SharedLookRobolectricTest {
@@ -62,15 +53,5 @@ class SharedLookRobolectricTest {
     @Test fun aValueOfAnotherTypeCountsAsNoChoice() {
         preferences.edit().putInt(ThemeMode.KEY, 1).commit()
         assertEquals(null, ThemeMode.read(preferences))
-    }
-
-    @Test fun theMenuHoldsEveryPageOfTheApp() {
-        val chosen = mutableListOf<MenuTarget>()
-        compose.setContent { BackstageTheme { AgentMenu(rememberDrawerState(DrawerValue.Open), Screen.CHAT, chosen::add) {} } }
-        compose.onNodeWithText("Home").assertIsSelected()
-        for (label in listOf("Home", "Task history", "Automate", "Linux", "Settings"))
-            compose.onNodeWithText(label).assertHeightIsAtLeast(48.dp).performClick()
-        assertEquals(listOf(MenuTarget.Agent(Screen.CHAT), MenuTarget.Agent(Screen.HISTORY), MenuTarget.Agent(Screen.SCHEDULES),
-            MenuTarget.Page(ShellPage.LINUX), MenuTarget.Page(ShellPage.SETTINGS)), chosen)
     }
 }

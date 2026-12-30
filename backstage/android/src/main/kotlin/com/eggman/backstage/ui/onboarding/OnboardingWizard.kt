@@ -9,9 +9,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,11 +17,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,12 +46,16 @@ import com.eggman.backstage.R
 import com.eggman.backstage.a11y.AccessibilityAutoEnable
 import com.eggman.backstage.data.Provider
 import com.eggman.backstage.llm.ModelListResult
-import com.eggman.backstage.privileged.Privileged
 import com.eggman.backstage.privileged.PrivilegeProviders
+import com.eggman.backstage.privileged.Privileged
 import com.eggman.backstage.privileged.ShizukuSetup
 import com.eggman.backstage.privileged.ShizukuState
 import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.PageBody
 import com.eggman.backstage.ui.PrimaryButton
+import com.eggman.backstage.ui.components.BackstageProgress
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.ChoiceGroup
 import com.eggman.backstage.ui.components.PrivilegeManagerButtons
 import com.eggman.backstage.ui.settings.BackstageSettingsStore
 import com.eggman.backstage.ui.settings.ChatGptAccount
@@ -187,12 +186,9 @@ internal fun OnboardingWizard(
         }
     }
 
-    Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(stringResource(R.string.onboarding_title), style = MaterialTheme.typography.headlineSmall)
-        LinearProgressIndicator(progress = { (pageIndex + 1f) / pages.size }, modifier = Modifier.fillMaxWidth())
+    PageBody(modifier) {
+        Text(stringResource(R.string.onboarding_title), Modifier.padding(top = 16.dp), style = MaterialTheme.typography.headlineSmall)
+        BackstageProgress(Modifier.fillMaxWidth().padding(vertical = 8.dp), (pageIndex + 1f) / pages.size)
 
         when (page) {
             OnboardingPage.WELCOME -> BackstageCard(Modifier.fillMaxWidth()) {
@@ -207,7 +203,7 @@ internal fun OnboardingWizard(
                     Text(stringResource(R.string.onboarding_privilege_body))
                     if (privilegeReady) {
                         Text(stringResource(R.string.onboarding_provider_connected))
-                    } else if (privilegeState != ShizukuState.NOT_INSTALLED) OutlinedButton(
+                    } else if (privilegeState != ShizukuState.NOT_INSTALLED) FilledTonalButton(
                         onClick = ::openPrivilegeManager,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -245,7 +241,7 @@ internal fun OnboardingWizard(
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (page != OnboardingPage.WELCOME) OutlinedButton(onClick = ::previousPage, modifier = Modifier.weight(1f)) {
+            if (page != OnboardingPage.WELCOME) FilledTonalButton(onClick = ::previousPage, modifier = Modifier.weight(1f)) {
                 Text(stringResource(R.string.onboarding_back))
             }
             if (!finalPage) PrimaryButton(onClick = {
@@ -319,18 +315,18 @@ private fun DesktopAccessibilityStep(
                 Text(stringResource(if (enabled) R.string.onboarding_desktop_accessibility_enabled else R.string.onboarding_desktop_accessibility_disabled))
             }
             Text(stringResource(R.string.onboarding_accessibility_step_one, serviceName))
-            OutlinedButton(onClick = { request(AccessibilityAction.OPEN_SETTINGS) }) {
+            FilledTonalButton(onClick = { request(AccessibilityAction.OPEN_SETTINGS) }) {
                 Text(stringResource(R.string.onboarding_desktop_accessibility_open))
             }
             Text(stringResource(R.string.onboarding_accessibility_step_two))
-            OutlinedButton(onClick = { context.startActivity(AndroidPermissionProbe.appDetails(context)) }) {
+            FilledTonalButton(onClick = { context.startActivity(AndroidPermissionProbe.appDetails(context)) }) {
                 Text(stringResource(R.string.onboarding_open_app_details))
             }
             Text(stringResource(R.string.onboarding_accessibility_step_three, serviceName))
-            OutlinedButton(onClick = { request(AccessibilityAction.OPEN_SETTINGS) }) {
+            FilledTonalButton(onClick = { request(AccessibilityAction.OPEN_SETTINGS) }) {
                 Text(stringResource(R.string.onboarding_desktop_accessibility_open))
             }
-            if (automatic != null) OutlinedButton(
+            if (automatic != null) FilledTonalButton(
                 enabled = !settingUp,
                 onClick = { request(AccessibilityAction.AUTOMATIC) },
             ) {
@@ -362,23 +358,18 @@ private fun ProviderSetup(store: BackstageSettingsStore, choice: ProviderSetupCh
             store.providerId = Provider.CHATGPT.name
         }
     }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(
-            selected = choice == ProviderSetupChoice.FREE,
-            onClick = { choose(ProviderSetupChoice.FREE); store.freeModelsEnabled = true; store.providerId = Provider.FREE.name },
-            label = { Text(stringResource(R.string.onboarding_free_models)) },
-        )
-        FilterChip(
-            selected = choice == ProviderSetupChoice.CHATGPT,
-            onClick = { choose(ProviderSetupChoice.CHATGPT); selectChatGpt() },
-            label = { Text(stringResource(R.string.onboarding_chatgpt)) },
-        )
-        FilterChip(
-            selected = choice == ProviderSetupChoice.API_KEY,
-            onClick = { choose(ProviderSetupChoice.API_KEY) },
-            label = { Text(stringResource(R.string.onboarding_use_key)) },
-        )
-    }
+    ChoiceGroup(listOf(
+        ProviderSetupChoice.FREE to stringResource(R.string.onboarding_free_models),
+        ProviderSetupChoice.CHATGPT to stringResource(R.string.onboarding_chatgpt),
+        ProviderSetupChoice.API_KEY to stringResource(R.string.onboarding_use_key),
+    ), choice, { picked ->
+        choose(picked)
+        when (picked) {
+            ProviderSetupChoice.FREE -> { store.freeModelsEnabled = true; store.providerId = Provider.FREE.name }
+            ProviderSetupChoice.CHATGPT -> selectChatGpt()
+            ProviderSetupChoice.API_KEY -> Unit
+        }
+    })
     when (choice) {
         ProviderSetupChoice.FREE -> com.eggman.backstage.ui.settings.FreeModelsBox(store)
         ProviderSetupChoice.CHATGPT -> ChatGptAccount(store, onChanged = ::selectChatGpt)
@@ -409,7 +400,7 @@ private fun ModelSetup(store: BackstageSettingsStore, provider: Provider, select
             Text(stringResource(R.string.onboarding_choose_model), style = MaterialTheme.typography.titleLarge)
             Text(stringResource(R.string.onboarding_model_hint))
             Text(provider.label, style = MaterialTheme.typography.labelLarge)
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (loading) BackstageProgress(Modifier.fillMaxWidth())
             val error = when (val loaded = result) {
                 is ModelListResult.KeyRejected -> loaded.message
                 is ModelListResult.Unavailable -> loaded.message
@@ -419,7 +410,7 @@ private fun ModelSetup(store: BackstageSettingsStore, provider: Provider, select
                 Text(error, style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = { retry++ }) { Text(stringResource(R.string.onboarding_reload_models)) }
             }
-            if (models.size > 1) OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+            if (models.size > 1) BackstageTextField(query, { query = it }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.onboarding_search_models)) }, singleLine = true)
             Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState()).selectableGroup()) {
                 models.filter { it.contains(query.trim(), ignoreCase = true) }.forEach { model ->
@@ -435,7 +426,7 @@ private fun ModelSetup(store: BackstageSettingsStore, provider: Provider, select
                     }
                 }
             }
-            if (provider != Provider.CHATGPT) OutlinedTextField(custom, { custom = it }, Modifier.fillMaxWidth(),
+            if (provider != Provider.CHATGPT) BackstageTextField(custom, { custom = it }, Modifier.fillMaxWidth(),
                 label = { Text(stringResource(R.string.onboarding_custom_model)) }, singleLine = true,
                 trailingIcon = {
                     TextButton(onClick = { onSelect(custom.trim()); query = ""; custom = "" }, enabled = custom.isNotBlank()) {

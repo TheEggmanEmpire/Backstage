@@ -64,6 +64,7 @@ FGS_SERVICES = {
     "com.eggman.backstage.agent.AgentService",
     "com.eggman.backstage.voice.WakeWordService",
     "com.eggman.backstage.overlay.BubbleService",
+    "com.eggman.backstage.media.MediaPlaybackService",
 }
 
 # foregroundServiceType bit -> (name, permission required on API 34+; None = no type permission)

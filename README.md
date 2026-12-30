@@ -61,6 +61,18 @@ operates its apps for you, in the background, with your own model and keys.
   start screen, or pop them out.
 - **Fast native control**: precise taps, long presses, swipes, scrolling and right-clicks, and app launching.
 - **ADB shell**: the agent runs shell commands with ADB rights, so it can also install and remove apps.
+- **Linux**: the agent runs commands, scripts and background jobs in the phone's own Linux and works on its files, with
+  a workspace per chat. Scripts can call the agent's phone functions.
+- **Folders and Trash**: choose which phone folders Linux may use, each with full access, no deleting or read only.
+  What is deleted or replaced in protected folders goes to a Trash and can be restored.
+- **Your computers**: commands and files on your Mac, Linux or Windows computers over SSH.
+- **Other Android devices**: pair your other phones, tablets and TVs over wireless ADB; the agent runs commands, installs
+  apps, copies files and looks at their screens.
+- **Own browser**: opens pages, fills forms, runs scripts, downloads files and takes full-page pictures, separate from
+  your browser.
+- **Files and photos**: share files with a chat, find photos by date, album or place, and turn recordings into text on
+  the phone.
+- **Android system**: apps, permissions, network, battery and storage as data, and changes to them with your approval.
 - **Built-in tools**: web search and page reading, calendar, alarms and timers, weather, clipboard and notifications.
 - **Instructions, rules and memory**: standing instructions for every task, rules per app, and memories the agent
   saves and recalls.
@@ -80,7 +92,7 @@ operates its apps for you, in the background, with your own model and keys.
 
 **Connections**
 
-- **MCP client**: connect remote MCP servers as extra tools.
+- **MCP client**: connect remote MCP servers, or run them inside the phone's Linux, as extra tools.
 - **MCP server**: let MCP clients on your computer drive the phone and desktop through Backstage. Off until you
   switch it on.
 - **Same setup in Termux**: Backstage ships the omp coding agent. Pair Termux once, type `omp`, and it uses the same

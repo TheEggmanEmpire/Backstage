@@ -91,6 +91,36 @@ data class RemoteMcpServer(
     val knownTools: Set<String> = emptySet(),
 )
 
+/** An MCP server that runs as a program inside the Linux container. [environment] values may be secrets. */
+data class LocalMcpServer(
+    val id: String,
+    val name: String,
+    val command: String,
+    val environment: Map<String, String> = emptyMap(),
+    val enabled: Boolean = true,
+    val disabledTools: Set<String> = emptySet(),
+)
+
+/** One of the user's own computers, reached over SSH from the Linux container. */
+data class Computer(
+    val id: String,
+    val name: String,
+    val host: String,
+    val user: String,
+    val port: Int = 22,
+    /** Either a password or a private key (with [passphrase] when it is protected). */
+    val password: String = "",
+    val privateKey: String = "",
+    val passphrase: String = "",
+    /** The host keys the user accepted, in known_hosts format; empty until the first connection is confirmed. */
+    val knownHosts: String = "",
+    val windows: Boolean = false,
+    val enabled: Boolean = true,
+)
+
+/** What Linux and the agent may do in a folder of the phone. */
+enum class FolderRule(val label: String) { FULL("Full access"), KEEP("No deleting"), READ_ONLY("Read only") }
+
 /** When a confirm_action request arrives from a source that cannot answer (Tasker, schedule, MCP). */
 enum class NonInteractiveConfirm { DENY, ALLOW_IF_REQUESTED, ALLOW }
 
@@ -558,6 +588,73 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
             }.toString())
         }
 
+    // ---- Linux, folders, computers, browser --------------------------------------------------------
+    var linuxTools: Boolean get() = p.getBoolean("linux_tools", true); set(v) = p.putBoolean("linux_tools", v)
+    var linuxAutoApprove: Boolean get() = p.getBoolean("linux_auto_approve", false); set(v) = p.putBoolean("linux_auto_approve", v)
+    /** The container the agent works in; empty = the running one, else the first. */
+    var linuxContainer: String get() = p.getString("linux_container").orEmpty(); set(v) = p.putString("linux_container", v)
+    /** The "phone" command inside the agent's Linux commands. */
+    var linuxPhoneCommands: Boolean get() = p.getBoolean("linux_phone_commands", true); set(v) = p.putBoolean("linux_phone_commands", v)
+    /** Rules by the path Linux sees; a rule covers everything below its path. */
+    var folderRules: Map<String, FolderRule>
+        get() = runCatching {
+            val o = org.json.JSONObject(p.getString("folder_rules") ?: "{}")
+            o.keys().asSequence().mapNotNull { path -> FolderRule.entries.firstOrNull { it.name == o.optString(path) }?.let { path to it } }.toMap()
+        }.getOrDefault(emptyMap())
+        set(v) = p.putString("folder_rules", org.json.JSONObject(v.mapValues { it.value.name }).toString())
+    /** Deleting in a protected folder moves to the Trash instead of failing. */
+    var folderTrash: Boolean get() = p.getBoolean("folder_trash", true); set(v) = p.putBoolean("folder_trash", v)
+    var browserTools: Boolean get() = p.getBoolean("browser_tools", true); set(v) = p.putBoolean("browser_tools", v)
+    var browserAutoApprove: Boolean get() = p.getBoolean("browser_auto_approve", false); set(v) = p.putBoolean("browser_auto_approve", v)
+    /** The agent may reach other Android devices over ADB. */
+    var adbDevices: Boolean get() = p.getBoolean("adb_devices", true); set(v) = p.putBoolean("adb_devices", v)
+    var adbDevicesAutoApprove: Boolean get() = p.getBoolean("adb_devices_auto_approve", false); set(v) = p.putBoolean("adb_devices_auto_approve", v)
+    var computersAutoApprove: Boolean get() = p.getBoolean("computers_auto_approve", false); set(v) = p.putBoolean("computers_auto_approve", v)
+
+    /** Stored encrypted as a whole: environment values may be secrets. */
+    var localMcpServers: List<LocalMcpServer>
+        get() = secretList("local_mcp") {
+            LocalMcpServer(it.getString("id"), it.optString("name"), it.getString("command"),
+                it.optJSONObject("env")?.let { e -> e.keys().asSequence().associateWith { k -> e.optString(k) } } ?: emptyMap(),
+                it.optBoolean("enabled", true), names(it.optJSONArray("disabled_tools")))
+        }
+        set(v) = putSecretList("local_mcp", v.map {
+            org.json.JSONObject().put("id", it.id).put("name", it.name).put("command", it.command)
+                .put("env", org.json.JSONObject(it.environment)).put("enabled", it.enabled)
+                .put("disabled_tools", org.json.JSONArray(it.disabledTools.sorted()))
+        })
+
+    /** Stored encrypted as a whole: passwords and private keys. */
+    var computers: List<Computer>
+        get() = secretList("computers") {
+            Computer(it.getString("id"), it.optString("name"), it.getString("host"), it.getString("user"), it.optInt("port", 22),
+                it.optString("password"), it.optString("key"), it.optString("passphrase"), it.optString("known_hosts"),
+                it.optBoolean("windows"), it.optBoolean("enabled", true))
+        }
+        set(v) = putSecretList("computers", v.map {
+            org.json.JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("user", it.user).put("port", it.port)
+                .put("password", it.password).put("key", it.privateKey).put("passphrase", it.passphrase)
+                .put("known_hosts", it.knownHosts).put("windows", it.windows).put("enabled", it.enabled)
+        })
+
+    private fun <T> secretList(key: String, read: (org.json.JSONObject) -> T): List<T> = runCatching {
+        val a = org.json.JSONArray(p.getString(key)?.let { secrets.decrypt(it) } ?: "[]")
+        (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { o -> runCatching { read(o) }.getOrNull() } }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Refuses to replace a list that cannot be read at the moment (a transient keystore failure), and to store the new one
+     * unencrypted, which [KeystoreCipher] falls back to. The stored list stays in both cases.
+     */
+    private fun putSecretList(key: String, items: List<org.json.JSONObject>) {
+        val stored = p.getString(key)
+        check(stored == null || secrets.decrypt(stored) != null || secrets.keyMissing()) { "The device keystore is unavailable. Try again." }
+        val plain = org.json.JSONArray(items).toString()
+        val encrypted = secrets.encrypt(plain)
+        check(secrets === SecretCipher.Plain || encrypted != plain) { "The device keystore is unavailable. Try again." }
+        p.putString(key, encrypted)
+    }
+
     private fun names(a: org.json.JSONArray?): Set<String> =
         if (a == null) emptySet() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.toSet()
 
@@ -645,7 +742,8 @@ class Settings(private val p: KeyValueStore, private val secrets: SecretCipher =
             runCatching { p.getString(key)?.let(secrets::decrypt) }.getOrNull()?.takeIf(String::isNotEmpty)
         }
         val remote = remoteMcpServers.mapNotNull { it.token.takeIf(String::isNotBlank) }
-        return providers + brokers + remote
+        val local = localMcpServers.flatMap { it.environment.values } + computers.flatMap { listOf(it.password, it.privateKey, it.passphrase) }
+        return providers + brokers + remote + local.filter { it.length >= 4 }
     }
 
     val ompHarnessToken: String get() = ompToken("omp_harness_token")

@@ -12,17 +12,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +34,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,7 +50,16 @@ import com.eggman.backstage.rules.DeviceEvents
 import com.eggman.backstage.rules.NotificationRule
 import com.eggman.backstage.rules.RuleApproval
 import com.eggman.backstage.rules.WordMatch
-import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.ChoiceMenu
+import com.eggman.backstage.ui.components.BackstageSwitch
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.GroupHeading
+import com.eggman.backstage.ui.components.ListRow
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.MoreButton
+import com.eggman.backstage.ui.components.SegmentedGroup
+import com.eggman.backstage.ui.components.SettingBlock
+import com.eggman.backstage.ui.schedule.NewButton
 import java.text.DateFormat
 import java.util.Date
 import java.util.UUID
@@ -93,64 +102,70 @@ internal fun AutomationSections() {
     Heading("Notification rules") {
         ruleEdit = NotificationRule(UUID.randomUUID().toString(), "", packages = emptyList(), instruction = "")
     }
-    if (!canRead) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Needs notification access.", Modifier.weight(1f))
-        TextButton(onClick = { openSettings(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
-            Text("Grant access")
-        }
-    }
-    if (!canPost) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Approval and countdown controls need notifications.", Modifier.weight(1f))
-        TextButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow") }
-        TextButton(onClick = {
-            openSettings(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-        }) { Text("Settings") }
-    }
     val approvalChannel = remember(permissions, version) {
         com.eggman.backstage.notify.Notifications.ruleApprovalAvailable(context)
     }
-    if (canPost && !approvalChannel) {
-        TextButton(onClick = {
-            openSettings(context, Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                .putExtra(Settings.EXTRA_CHANNEL_ID, com.eggman.backstage.notify.Notifications.RULE_CHANNEL))
-        }) { Text("Enable automation approvals") }
-    }
-    for (rule in rules) {
-        val problem = remember(permissions, version, rule) { AutomationAccess.ruleProblem(context, rule) }
-        AutomationRow(
-            name = rule.name, detail = "${rule.packages.joinToString()} · " +
-                if (rule.approval == RuleApproval.ASK) "Ask" else "Countdown ${rule.countdownSeconds} s",
-            problem = problem, last = store.lastRun(rule.id, event = false), enabled = rule.enabled,
-            toggle = { enabled -> store.save(rule.copy(enabled = enabled)) },
-            edit = { ruleEdit = rule }, delete = { delete = rule.name to { store.deleteRule(rule.id) } },
-            testLabel = "Run with the latest matching notification",
-            test = { toast(context, AutomationRules.install(context).test(rule)) },
-        )
-    }
+    SegmentedGroup {
+        if (!canRead) ListRow("Needs notification access.", icon = Icons.Outlined.NotificationsOff) {
+            TextButton(onClick = { openSettings(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+                Text("Grant access")
+            }
+        }
+        if (!canPost) SettingBlock(null, icon = Icons.Outlined.NotificationsOff) {
+            Text("Approval and countdown controls need notifications.")
+            Row {
+                TextButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Allow") }
+                TextButton(onClick = {
+                    openSettings(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }) { Text("Settings") }
+            }
+        }
+        if (canPost && !approvalChannel) {
+            TextButton(onClick = {
+                openSettings(context, Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, com.eggman.backstage.notify.Notifications.RULE_CHANNEL))
+            }) { Text("Enable automation approvals") }
+        }
+        if (rules.isEmpty()) Text("Start a task when a notification you choose arrives.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for (rule in rules) {
+            val problem = remember(permissions, version, rule) { AutomationAccess.ruleProblem(context, rule) }
+            AutomationRow(
+                name = rule.name, detail = "${rule.packages.joinToString()} · " +
+                    if (rule.approval == RuleApproval.ASK) "Ask" else "Countdown ${rule.countdownSeconds} s",
+                problem = problem, last = store.lastRun(rule.id, event = false), enabled = rule.enabled,
+                toggle = { enabled -> store.save(rule.copy(enabled = enabled)) },
+                edit = { ruleEdit = rule }, delete = { delete = rule.name to { store.deleteRule(rule.id) } },
+                testLabel = "Run with the latest matching notification",
+                test = { toast(context, AutomationRules.install(context).test(rule)) },
+            )
+        }
 
-    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    }
     Heading("Device events") {
         eventEdit = DeviceEventTrigger(UUID.randomUUID().toString(), "", DeviceEventKind.CHARGING_STARTED, "")
     }
-    monitoringProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    for (trigger in events) {
-        val problem = remember(permissions, version, trigger) { AutomationAccess.eventProblem(context, trigger) }
-        AutomationRow(
-            name = trigger.name,
-            detail = when (trigger.kind) {
-                DeviceEventKind.BATTERY_BELOW -> "Battery below ${trigger.batteryPercent}%"
-                else -> trigger.kind.label
-            },
-            problem = problem, last = store.lastRun(trigger.id, event = true), enabled = trigger.enabled,
-            toggle = { enabled ->
-                store.save(trigger.copy(enabled = enabled))
-                DeviceEvents.refresh(context, startService = true)
-            },
-            edit = { eventEdit = trigger },
-            delete = { delete = trigger.name to { store.deleteEvent(trigger.id) } },
-            testLabel = "Test run", test = { toast(context, DeviceEvents.test(context, trigger)) },
-        )
+    SegmentedGroup {
+        if (events.isEmpty()) Text("Start a task when the phone charges, connects or runs low.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        monitoringProblem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        for (trigger in events) {
+            val problem = remember(permissions, version, trigger) { AutomationAccess.eventProblem(context, trigger) }
+            AutomationRow(
+                name = trigger.name,
+                detail = when (trigger.kind) {
+                    DeviceEventKind.BATTERY_BELOW -> "Battery below ${trigger.batteryPercent}%"
+                    else -> trigger.kind.label
+                },
+                problem = problem, last = store.lastRun(trigger.id, event = true), enabled = trigger.enabled,
+                toggle = { enabled ->
+                    store.save(trigger.copy(enabled = enabled))
+                    DeviceEvents.refresh(context, startService = true)
+                },
+                edit = { eventEdit = trigger },
+                delete = { delete = trigger.name to { store.deleteEvent(trigger.id) } },
+                testLabel = "Test run", test = { toast(context, DeviceEvents.test(context, trigger)) },
+            )
+        }
     }
     ruleEdit?.let { initial ->
         RuleEditor(initial, onDismiss = { ruleEdit = null }) { rule ->
@@ -182,35 +197,21 @@ internal fun AutomationSections() {
 }
 
 @Composable
-private fun Heading(title: String, add: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-        FilledTonalButton(onClick = add) { Text("New") }
-    }
-}
+private fun Heading(title: String, add: () -> Unit) = GroupHeading(title, action = { NewButton(add) })
 
 @Composable
 private fun AutomationRow(
     name: String, detail: String, problem: String?, last: AutomationStore.Run?, enabled: Boolean,
     toggle: (Boolean) -> Unit, edit: () -> Unit, delete: () -> Unit, testLabel: String, test: () -> Unit,
 ) {
-    BackstageCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.titleMedium)
-                    Text(detail, style = MaterialTheme.typography.bodySmall)
-                    Text(last?.let { "Last run ${DateFormat.getDateTimeInstance().format(Date(it.at))} · ${it.status}" }
-                        ?: "No runs yet", style = MaterialTheme.typography.bodySmall)
-                    problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
-                Switch(checked = enabled, onCheckedChange = toggle)
-            }
-            Row {
-                TextButton(onClick = edit) { Text("Edit") }
-                TextButton(onClick = delete) { Text("Delete") }
-            }
-            TextButton(onClick = test, enabled = problem == null) { Text(testLabel) }
+    val run = last?.let { "Last run ${DateFormat.getDateTimeInstance().format(Date(it.at))} · ${it.status}" } ?: "No runs yet"
+    ListRow(name, detail = "$detail\n$run", problem = problem, onClick = edit, onClickLabel = "Edit") {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BackstageSwitch(enabled, toggle, Modifier.semantics { contentDescription = "$name on" })
+            MoreButton("More for $name", listOf(
+                listOf(MenuEntry("Edit", Icons.Outlined.Edit, onClick = edit), MenuEntry(testLabel, Icons.Rounded.PlayArrow, enabled = problem == null, onClick = test)),
+                listOf(MenuEntry("Delete", Icons.Outlined.Delete, destructive = true, onClick = delete)),
+            ))
         }
     }
 }
@@ -324,21 +325,13 @@ private fun Editor(title: String, onDismiss: () -> Unit, onSave: () -> String?, 
 
 @Composable
 private fun Field(label: String, value: String, multiline: Boolean = false, edit: (String) -> Unit) {
-    OutlinedTextField(value, edit, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !multiline,
+    BackstageTextField(value, edit, modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = !multiline,
         minLines = if (multiline) 3 else 1)
 }
 
 @Composable
 private fun <T> Choice(label: String, value: T, options: List<T>, description: (T) -> String, choose: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        TextButton(onClick = { open = true }) { Text("$label · ${description(value)}") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { option ->
-                DropdownMenuItem(text = { Text(description(option)) }, onClick = { open = false; choose(option) })
-            }
-        }
-    }
+    ChoiceMenu(label, options.map { com.eggman.backstage.ui.Choice(it, description(it), "") }, value, choose)
 }
 
 private fun targetLabel(target: Target): String = when (target) {

@@ -3,8 +3,8 @@ package com.eggman.backstage.ui.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +18,7 @@ import com.eggman.backstage.agent.LockedModeLog
 import com.eggman.backstage.agent.LockedModeReport
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.host.DesktopHostExtras
+import com.eggman.backstage.ui.components.SettingBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -41,11 +42,10 @@ internal fun LockedModeRow(extras: DesktopHostExtras, refreshKey: Int) {
         }
     }
     val r = report ?: return
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text("Locked mode", style = MaterialTheme.typography.labelLarge)
+    SettingBlock("Locked mode") {
         Text(r.summary, style = MaterialTheme.typography.bodySmall)
-        r.lines.forEach { line ->
-            Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodySmall)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            r.lines.forEach { line -> Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodySmall) }
         }
         val label = when (r.action) {
             LockedModeReport.Action.RESTART_DESKTOP -> "Restart the desktop now"
@@ -53,7 +53,7 @@ internal fun LockedModeRow(extras: DesktopHostExtras, refreshKey: Int) {
             LockedModeReport.Action.NONE -> null
         }
         if (label != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = !busy, onClick = {
+            FilledTonalButton(enabled = !busy, onClick = {
                 busy = true
                 scope.launch {
                     withContext(Dispatchers.Default) {

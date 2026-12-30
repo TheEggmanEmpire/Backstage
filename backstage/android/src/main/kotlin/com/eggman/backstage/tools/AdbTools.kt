@@ -39,7 +39,7 @@ internal object AdbCommand {
     }
 
     /** This tool never toggles accessibility, even with per-command approval or ADB Auto. */
-    private fun refuseAccessibilitySettingsWrite(command: String) {
+    internal fun refuseAccessibilitySettingsWrite(command: String) {
         // Strip shell quoting/escapes so quoted keys, quote concatenation, cmd settings, shell wrappers and
         // content-provider bindings/where clauses receive the same policy. Inspect the whole compound command.
         val plain = command.filterNot { it.code in setOf(34, 39, 92) }.lowercase(java.util.Locale.ROOT)

@@ -5,26 +5,30 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.PersistableBundle
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,10 +38,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.eggman.backstage.ui.components.ActionButton
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.GroupHeading
+import com.eggman.backstage.ui.components.SegmentedGroup
+import com.eggman.backstage.ui.components.SwitchRow
 
 /** The one card of every screen: quiet container, 20 dp corners (the theme's medium shape), no shadow. */
 @Composable
@@ -60,53 +71,65 @@ fun PrimaryButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
     }
 }
 
-/** Height of the title row, equal to the app bar of the Flutter pages. */
+/** Height of the title row, equal to the app bar of the Flutter pages and the head of the menu. */
 internal val HEADER_HEIGHT = 64.dp
 
-/** Title row of a page below another one, or of an Agent page with the [menu] button in front. */
+/** The widest a page of settings, tasks or messages gets; wider windows centre it. */
+internal val CONTENT_MAX_WIDTH = 760.dp
+
+/**
+ * Title row of a page. A page below another one has [onBack], a main page the [menu] button, which is null while the menu
+ * stays open beside the page. [icon] is the one the page has in the menu.
+ */
 @Composable
-fun PageHeader(title: String, onBack: (() -> Unit)? = null, menu: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onBack != null) IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } else menu()
-        Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), style = MaterialTheme.typography.titleLarge)
+fun PageHeader(
+    title: String, onBack: (() -> Unit)? = null, menu: (@Composable () -> Unit)? = null, icon: ImageVector? = null,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    val button = onBack != null || menu != null
+    Row(Modifier.fillMaxWidth().heightIn(min = HEADER_HEIGHT).padding(start = if (button) 4.dp else 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onBack != null) ActionButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onBack) else menu?.invoke()
+        if (icon != null) Icon(icon, null, Modifier.padding(start = if (button) 4.dp else 0.dp, end = 8.dp), tint = MaterialTheme.colorScheme.primary)
+        Text(title, Modifier.weight(1f).padding(horizontal = 4.dp), style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
         actions()
     }
 }
 
+/** A scrolling page body: centred, at most [CONTENT_MAX_WIDTH] wide. */
+@Composable
+fun PageBody(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Box(modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
+        Column(Modifier.widthIn(max = CONTENT_MAX_WIDTH).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    }
+}
+
+/** A titled group of settings. Its rows are segments of one rounded list ([SegmentedGroup]). */
 @Composable
 fun Section(title: String?, subtitle: String? = null, content: @Composable () -> Unit) {
-    // The container colour of the grouped lists on the Flutter pages.
-    BackstageCard(Modifier.fillMaxWidth(), containerColor = MaterialTheme.colorScheme.surfaceContainerHighest) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title != null) Text(title, style = MaterialTheme.typography.titleMedium)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            content()
-        }
+    Column(Modifier.fillMaxWidth()) {
+        if (title != null) GroupHeading(title, detail = subtitle)
+        else if (subtitle != null) Text(subtitle, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SegmentedGroup(content = content)
     }
 }
 
 @Composable
-fun ToggleRow(label: String, detail: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
+fun ToggleRow(label: String, detail: String?, checked: Boolean, enabled: Boolean = true, icon: ImageVector? = null, onChange: (Boolean) -> Unit) =
+    SwitchRow(label, detail, checked, enabled, icon, onChange)
 
 /** A toggle bound to a settings getter/setter, re-read on each composition key change. */
 @Composable
-fun SettingToggle(label: String, detail: String?, get: () -> Boolean, enabled: Boolean = true, set: (Boolean) -> Unit) {
+fun SettingToggle(label: String, detail: String?, get: () -> Boolean, enabled: Boolean = true, icon: ImageVector? = null, set: (Boolean) -> Unit) {
     var v by remember { mutableStateOf(get()) }
-    ToggleRow(label, detail, v, enabled) { v = it; set(it) }
+    ToggleRow(label, detail, v, enabled, icon) { v = it; set(it) }
 }
 
 @Composable
 fun NumberSetting(label: String, value: Int, modifier: Modifier = Modifier, onChange: (Int) -> Unit) {
     var text by remember(value) { mutableStateOf(value.toString()) }
-    OutlinedTextField(
+    BackstageTextField(
         text, { t -> text = t.filter(Char::isDigit).take(6); text.toIntOrNull()?.let(onChange) }, modifier,
         label = { Text(label) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
     )
@@ -116,8 +139,8 @@ fun NumberSetting(label: String, value: Int, modifier: Modifier = Modifier, onCh
 fun CodeBlock(text: String) {
     Text(
         text, fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-        modifier = Modifier.fillMaxWidth()
-            .padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHighest, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

@@ -9,6 +9,7 @@ object EntryRouter {
 
     const val ACTION_VIEW = "android.intent.action.VIEW"
     const val ACTION_SEND = "android.intent.action.SEND"
+    const val ACTION_SEND_MULTIPLE = "android.intent.action.SEND_MULTIPLE"
     const val ACTION_PROCESS_TEXT = "android.intent.action.PROCESS_TEXT"
     const val ACTION_ASSIST = "android.intent.action.ASSIST"
     const val ACTION_VOICE_COMMAND = "android.intent.action.VOICE_COMMAND"
@@ -26,12 +27,15 @@ object EntryRouter {
     const val EXTRA_REVEAL_TOOLS = "com.eggman.backstage.extra.REVEAL_TOOLS"
 
     const val MAX_PREFILL = 4000
+    const val MAX_FILES = 20
 
     enum class Screen { CHAT, HISTORY, DESKTOP, SCHEDULES, SETTINGS, SETUP, LICENSES, SKILLS }
 
     sealed interface Action {
         data object None : Action
         data class Prefill(val text: String, val attachment: Pair<String, String>? = null) : Action
+        /** Files another app shared (content addresses): copied into the current chat and shown in the composer, with [text]. */
+        data class Files(val uris: List<String>, val text: Prefill? = null, val refused: Int = 0) : Action
         /** Arm the microphone and submit what is heard (our own tile only). */
         data object Voice : Action
         /** Arm the microphone but only fill the composer: the user presses Send (ASSIST, deep links, other apps). */
@@ -45,6 +49,9 @@ object EntryRouter {
         val type: String? = null,
         val sendText: String? = null,
         val sendSubject: String? = null,
+        val streams: List<String> = emptyList(),
+        /** The app's package: its own content providers are not a source of shared files. */
+        val ownPackage: String = "com.eggman.backstage",
         val processText: String? = null,
         val voiceExtra: Boolean = false,
         val screenExtra: String? = null,
@@ -54,14 +61,16 @@ object EntryRouter {
 
     fun route(i: Incoming): Action = when (i.action) {
         ACTION_ASSIST, ACTION_VOICE_COMMAND -> Action.VoiceDraft
-        ACTION_SEND -> {
+        ACTION_SEND, ACTION_SEND_MULTIPLE -> {
             val text = listOfNotNull(i.sendSubject?.takeIf { it.isNotBlank() }, i.sendText?.takeIf { it.isNotBlank() })
                 .joinToString("\n").trim()
-            if (text.isEmpty()) Action.None
-            else Action.Prefill(
+            val prefill = if (text.isEmpty()) null else Action.Prefill(
                 "Help me with this:\n" + text.take(MAX_PREFILL),
                 "shared_text" to text.take(MAX_PREFILL),
             )
+            val files = i.streams.distinct().filter { shareable(it, i.ownPackage) }
+            if (i.streams.isEmpty()) prefill ?: Action.None
+            else Action.Files(files.take(MAX_FILES), prefill, refused = i.streams.distinct().size - minOf(files.size, MAX_FILES))
         }
         ACTION_PROCESS_TEXT -> i.processText?.trim()?.takeIf { it.isNotEmpty() }
             ?.let { Action.Prefill("“${it.take(MAX_PREFILL)}”\n", "selected_text" to it.take(MAX_PREFILL)) } ?: Action.None
@@ -94,6 +103,17 @@ object EntryRouter {
             path.isEmpty() -> Action.Open(Screen.CHAT)
             else -> screenOf(path)?.let { Action.Open(it) } ?: Action.Open(Screen.CHAT)
         }
+    }
+
+    /**
+     * Whether a shared address may be read: only another app's content provider. A file path or one of the app's own
+     * providers would make it read its private files for the app that shared them.
+     */
+    fun shareable(uri: String, ownPackage: String): Boolean {
+        val authority = Regex("^content://([^/?#]+)/", RegexOption.IGNORE_CASE).find(uri)?.groupValues?.get(1) ?: return false
+        val name = decode(authority).substringAfterLast('@').lowercase()
+        val own = ownPackage.lowercase()
+        return name.isNotEmpty() && name != own && !name.startsWith("$own.")
     }
 
     /** Whether speech captured for [action] is submitted without a tap on Send (our own tile/widgets only). */

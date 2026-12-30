@@ -2,19 +2,20 @@ package com.eggman.backstage.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,24 +27,30 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.exec.AppEntry
 import com.eggman.backstage.tools.BrowserSearch
 import com.eggman.backstage.tools.CalendarInfo
-import com.eggman.backstage.tools.WebSearch
 import com.eggman.backstage.tools.MemoryItem
+import com.eggman.backstage.tools.WebSearch
 import com.eggman.backstage.ui.NumberSetting
 import com.eggman.backstage.ui.SettingToggle
 import com.eggman.backstage.ui.ToggleRow
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.ChoiceGroup
+import com.eggman.backstage.ui.components.ListRow
+import com.eggman.backstage.ui.components.SearchField
+import com.eggman.backstage.ui.components.SettingBlock
 import com.eggman.backstage.ui.licenses.appVersionName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** The choice of a search address of the user's own; no preset has it. */
+private const val CUSTOM_SEARCH = "custom"
 
 /** Weather, web search, alarms and calendar: the agent's optional tool modules. */
 @Composable
@@ -51,20 +58,18 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     SettingsSection("Modules", "Optional tools the agent can use. Each one contacts only the service named here, and only when you set it up.") {
-        Text("Weather (OpenWeatherMap)", style = MaterialTheme.typography.labelLarge)
+        SettingBlock("Weather (OpenWeatherMap)", icon = Icons.Outlined.WbSunny) {
         var weatherKey by remember { mutableStateOf(store.weatherApiKey) }
         var location by remember { mutableStateOf(store.weatherDefaultLocation) }
         var units by remember { mutableStateOf(store.weatherUnits) }
         var weatherTest by remember { mutableStateOf<String?>(null) }
-        OutlinedTextField(weatherKey, { weatherKey = it; store.weatherApiKey = it; weatherTest = null }, Modifier.fillMaxWidth(),
+        BackstageTextField(weatherKey, { weatherKey = it; store.weatherApiKey = it; weatherTest = null }, Modifier.fillMaxWidth(),
             label = { Text("OpenWeatherMap API key") }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
             supportingText = { Text("Without a key the agent looks the weather up with web search") })
-        OutlinedTextField(location, { location = it; store.weatherDefaultLocation = it }, Modifier.fillMaxWidth(),
+        BackstageTextField(location, { location = it; store.weatherDefaultLocation = it }, Modifier.fillMaxWidth(),
             label = { Text("Home location") }, singleLine = true, supportingText = { Text("Used when you do not name a place, e.g. \"Berlin, DE\"") })
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(units == "metric", { units = "metric"; store.weatherUnits = units }, { Text("°C, m/s") })
-            FilterChip(units == "imperial", { units = "imperial"; store.weatherUnits = units }, { Text("°F, mph") })
-            OutlinedButton(enabled = weatherKey.isNotBlank() && location.isNotBlank(), onClick = {
+        ChoiceGroup(listOf("metric" to "°C, m/s", "imperial" to "°F, mph"), units, { units = it; store.weatherUnits = it })
+            FilledTonalButton(enabled = weatherKey.isNotBlank() && location.isNotBlank(), onClick = {
                 weatherTest = "Testing…"
                 scope.launch {
                     val r = withContext(Dispatchers.IO) {
@@ -73,11 +78,10 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
                     weatherTest = ModuleSettingsLogic.weatherTestResult(r, units)
                 }
             }) { Text("Test") }
-        }
-        weatherTest?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
-        HorizontalDivider()
-        Text("Web search", style = MaterialTheme.typography.labelLarge)
+        weatherTest?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+        SettingBlock("Web search", icon = Icons.Outlined.TravelExplore) {
         var provider by remember { mutableStateOf(store.searchProvider) }
         var searchKey by remember { mutableStateOf(store.searchApiKey) }
         var searxng by remember { mutableStateOf(store.searxngUrl) }
@@ -85,29 +89,25 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
         var headerName by remember { mutableStateOf(store.customSearchHeaderName) }
         var headerValue by remember { mutableStateOf(store.customSearchHeaderValue) }
         var searchTest by remember { mutableStateOf<String?>(null) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            CoreSettingsStore.SEARCH_PROVIDERS.forEach { p ->
-                FilterChip(provider == p, { provider = p; store.searchProvider = p; searchTest = null }, { Text(ModuleSettingsLogic.searchLabel(p)) })
-            }
-        }
+        ChoiceGroup(CoreSettingsStore.SEARCH_PROVIDERS.map { it to ModuleSettingsLogic.searchLabel(it) }, provider, { provider = it; store.searchProvider = it; searchTest = null })
         if (ModuleSettingsLogic.searchNeedsKey(provider)) {
-            OutlinedTextField(searchKey, { searchKey = it; store.searchApiKey = it; searchTest = null }, Modifier.fillMaxWidth(),
+            BackstageTextField(searchKey, { searchKey = it; store.searchApiKey = it; searchTest = null }, Modifier.fillMaxWidth(),
                 label = { Text("${ModuleSettingsLogic.searchLabel(provider)} API key") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
                 supportingText = if (provider == "kagi") { { Text("From kagi.com/api/keys; searches are billed to your Kagi API balance") } } else null)
         }
         if (provider == "searxng") {
-            OutlinedTextField(searxng, { searxng = it; store.searxngUrl = it }, Modifier.fillMaxWidth(),
+            BackstageTextField(searxng, { searxng = it; store.searxngUrl = it }, Modifier.fillMaxWidth(),
                 label = { Text("SearXNG address") }, singleLine = true, placeholder = { Text("https://search.example.org") })
         }
         if (provider == "custom") {
-            OutlinedTextField(customUrl, { customUrl = it; store.customSearchUrl = it; searchTest = null }, Modifier.fillMaxWidth(),
+            BackstageTextField(customUrl, { customUrl = it; store.customSearchUrl = it; searchTest = null }, Modifier.fillMaxWidth(),
                 label = { Text("Search URL with {query}") }, singleLine = true,
                 placeholder = { Text("https://search.example.org/api?q={query}&n={count}") },
                 supportingText = { Text("{query}: the search words (URL-encoded); {count}: how many results. JSON result lists and HTML result pages both work.") })
-            OutlinedTextField(headerName, { headerName = it; store.customSearchHeaderName = it }, Modifier.fillMaxWidth(),
+            BackstageTextField(headerName, { headerName = it; store.customSearchHeaderName = it }, Modifier.fillMaxWidth(),
                 label = { Text("Header name (optional)") }, singleLine = true, placeholder = { Text("Authorization") })
-            OutlinedTextField(headerValue, { headerValue = it; store.customSearchHeaderValue = it }, Modifier.fillMaxWidth(),
+            BackstageTextField(headerValue, { headerValue = it; store.customSearchHeaderValue = it }, Modifier.fillMaxWidth(),
                 label = { Text("Header value (optional, stored encrypted)") }, singleLine = true, placeholder = { Text("Bearer …") },
                 visualTransformation = PasswordVisualTransformation())
         }
@@ -115,7 +115,7 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         ModuleSettingsLogic.searchWarnings(provider, customUrl).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-        OutlinedButton(onClick = {
+        FilledTonalButton(onClick = {
             searchTest = "Searching…"
             scope.launch {
                 val cfg = ModuleSettingsLogic.searchTestConfig(provider, searchKey, searxng, customUrl, headerName, headerValue)
@@ -124,37 +124,33 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
             }
         }) { Text("Test search") }
         searchTest?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-
-        Text("Browser searches", style = MaterialTheme.typography.labelLarge)
+        }
+        SettingBlock("Browser searches", icon = Icons.Outlined.Public) {
         Text("When the agent shows you a search in your default browser, it uses this search engine.", style = MaterialTheme.typography.bodySmall)
         var browserUrl by remember { mutableStateOf(store.browserSearchUrl) }
         var browserCustom by remember { mutableStateOf(BrowserSearch.presetOf(store.browserSearchUrl) == null) }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            BrowserSearch.PRESETS.forEach { p ->
-                FilterChip(!browserCustom && browserUrl.trim() == p.template, {
-                    browserCustom = false; browserUrl = p.template; store.browserSearchUrl = p.template
-                }, { Text(p.label) })
-            }
-            FilterChip(browserCustom, { browserCustom = true }, { Text("Custom") })
-        }
+        ChoiceGroup(BrowserSearch.PRESETS.map { it.template to it.label } + (CUSTOM_SEARCH to "Custom"), if (browserCustom) CUSTOM_SEARCH else browserUrl.trim(), {
+            browserCustom = it == CUSTOM_SEARCH
+            if (!browserCustom) { browserUrl = it; store.browserSearchUrl = it }
+        })
         if (browserCustom) {
             val problem = ModuleSettingsLogic.browserSearchProblem(browserUrl)
-            OutlinedTextField(browserUrl, { browserUrl = it; store.browserSearchUrl = it }, Modifier.fillMaxWidth(),
+            BackstageTextField(browserUrl, { browserUrl = it; store.browserSearchUrl = it }, Modifier.fillMaxWidth(),
                 label = { Text("Browser search URL with {query}") }, singleLine = true, isError = problem != null,
                 placeholder = { Text("https://search.example.org/search?q={query}") },
                 supportingText = { Text(problem ?: "Empty = the browser's own search engine") })
         }
 
-        HorizontalDivider()
-        Text("Alarms and timers", style = MaterialTheme.typography.labelLarge)
+        }
+        SettingBlock("Alarms and timers", icon = Icons.Outlined.Alarm) {
         SettingToggle("Vibrate", null, { store.alarmVibrate }) { store.alarmVibrate = it }
         SettingToggle("Set without opening the clock app", null, { store.alarmSkipUi }) { store.alarmSkipUi = it }
 
-        HorizontalDivider()
-        Text("Calendar", style = MaterialTheme.typography.labelLarge)
+        }
+        SettingBlock("Calendar", icon = Icons.Outlined.CalendarMonth) {
         NumberSetting("Events per answer (1-100)", store.calendarMaxEvents, Modifier.fillMaxWidth()) { store.calendarMaxEvents = it }
         var reminder by remember { mutableStateOf(store.calendarDefaultReminder?.toString().orEmpty()) }
-        OutlinedTextField(reminder, { t ->
+        BackstageTextField(reminder, { t ->
             reminder = t.filter(Char::isDigit).take(5)
             store.calendarDefaultReminder = ModuleSettingsLogic.parseReminder(reminder, store.calendarDefaultReminder)
         }, Modifier.fillMaxWidth(), label = { Text("Reminder for new events, minutes before (empty = none)") }, singleLine = true)
@@ -162,6 +158,7 @@ internal fun ModulesSection(store: BackstageSettingsStore) {
         if (calendars.isEmpty()) {
             Text("Allow calendar access in the setup checklist to pick calendars.", style = MaterialTheme.typography.bodySmall)
         } else CalendarChoices(store, calendars)
+        }
     }
 }
 
@@ -177,11 +174,7 @@ private fun CalendarChoices(store: BackstageSettingsStore, calendars: List<Calen
         }
     }
     Text("New events go to", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        calendars.filter { it.writable }.forEach { c ->
-            FilterChip(default == c.id, { default = c.id; store.calendarDefaultId = c.id }, { Text(c.name) })
-        }
-    }
+    ChoiceGroup(calendars.filter { it.writable }.map { it.id to it.name }, default, { default = it; store.calendarDefaultId = it })
 }
 
 /** Remote MCP servers whose tools the agent may use, with a connection test. */
@@ -197,13 +190,13 @@ internal fun RemoteMcpSection(store: BackstageSettingsStore) {
         "Their tools are offered to your AI provider with every task.") {
         if (servers.isEmpty()) Text("No servers yet.", style = MaterialTheme.typography.bodySmall)
         servers.forEach { s ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            SettingBlock(null) {
                 ToggleRow(s.name, s.url, s.enabled) { on ->
                     servers = servers.map { if (it.id == s.id) it.copy(enabled = on) else it }
                     store.remoteMcpServers = servers
                 }
                 status.value[s.id]?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
                         status.value = status.value + (s.id to "Connecting…")
                         scope.launch {
@@ -254,9 +247,8 @@ internal fun RemoteMcpSection(store: BackstageSettingsStore) {
             }
         }
         val e = editing
-        if (e == null) OutlinedButton(onClick = { editing = RemoteMcpServer("", "", "https://") }) { Text("Add a server") }
+        if (e == null) FilledTonalButton(onClick = { editing = RemoteMcpServer("", "", "https://") }) { Text("Add a server") }
         else key(e.id) {
-            HorizontalDivider()
             RemoteServerEditor(e, onCancel = { editing = null }) { saved ->
                 servers = ModuleSettingsLogic.upsertServer(servers, saved)
                 store.remoteMcpServers = servers
@@ -275,13 +267,13 @@ private fun RemoteServerEditor(initial: RemoteMcpServer, onCancel: () -> Unit, o
     val problem = ModuleSettingsLogic.urlProblem(url)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(if (initial.id.isEmpty()) "Add MCP server" else "Edit MCP server", style = MaterialTheme.typography.labelLarge)
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
-        OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Server URL") }, singleLine = true,
+        BackstageTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        BackstageTextField(url, { url = it }, Modifier.fillMaxWidth(), label = { Text("Server URL") }, singleLine = true,
             isError = problem != null, supportingText = { (problem ?: ModuleSettingsLogic.insecureWarning(url))?.let { Text(it) } })
-        OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Bearer token (optional)") }, singleLine = true,
+        BackstageTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("Bearer token (optional)") }, singleLine = true,
             visualTransformation = PasswordVisualTransformation())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(enabled = problem == null, onClick = { onSave(initial.copy(name = name, url = url, token = token)) }) { Text("Save") }
+            FilledTonalButton(enabled = problem == null, onClick = { onSave(initial.copy(name = name, url = url, token = token)) }) { Text("Save") }
             TextButton(onClick = onCancel) { Text("Cancel") }
         }
     }
@@ -301,9 +293,8 @@ internal fun RulesSection(store: BackstageSettingsStore) {
         if (rules.isEmpty()) Text("No app rules yet.", style = MaterialTheme.typography.bodySmall)
         rules.forEach { (pkg, text) ->
             key(pkg) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(label(pkg), style = MaterialTheme.typography.labelLarge)
-                    OutlinedTextField(text, { t ->
+                SettingBlock(label(pkg)) {
+                    BackstageTextField(text, { t ->
                         rules = rules + (pkg to t.take(CoreSettingsStore.MAX_RULE))
                         store.appRules = rules
                     }, Modifier.fillMaxWidth(), minLines = 2, label = { Text("Rule for ${label(pkg)}") })
@@ -311,9 +302,8 @@ internal fun RulesSection(store: BackstageSettingsStore) {
                 }
             }
         }
-        if (!picking) OutlinedButton(onClick = { picking = true }) { Text("Add a rule for an app") }
+        if (!picking) FilledTonalButton(onClick = { picking = true }) { Text("Add a rule for an app") }
         else {
-            HorizontalDivider()
             AppPicker(apps.value.filterNot { it.packageName in rules }, onCancel = { picking = false }) { app ->
                 rules = rules + (app.packageName to "")
                 picking = false
@@ -328,14 +318,11 @@ private fun AppPicker(apps: List<AppEntry>, onCancel: () -> Unit, onPick: (AppEn
     var query by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Choose an app", style = MaterialTheme.typography.labelLarge)
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search apps") }, singleLine = true)
+        SearchField(query, { query = it }, "Search apps", Modifier.fillMaxWidth())
         val shown = ModuleSettingsLogic.filterApps(apps, query)
         if (shown.isEmpty()) Text("No matching apps.", style = MaterialTheme.typography.bodySmall)
         shown.take(MAX_APPS_SHOWN).forEach { app ->
-            Column(Modifier.fillMaxWidth().clickable { onPick(app) }.padding(vertical = 6.dp)) {
-                Text(app.label, style = MaterialTheme.typography.bodyLarge)
-                Text(app.packageName, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            ListRow(app.label, detail = app.packageName, detailLines = 1, onClick = { onPick(app) })
         }
         if (shown.size > MAX_APPS_SHOWN) Text("${shown.size - MAX_APPS_SHOWN} more: type to narrow the list.", style = MaterialTheme.typography.bodySmall)
         TextButton(onClick = onCancel) { Text("Cancel") }
@@ -387,20 +374,19 @@ internal fun MemorySection(store: BackstageSettingsStore) {
             enabled = it; store.memoryEnabled = it
         }
         if (enabled) {
-            OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), label = { Text("Search memories") }, singleLine = true)
+            SearchField(query, { query = it }, "Search memories", Modifier.fillMaxWidth())
             val shown = ModuleSettingsLogic.filterMemories(items, query)
             Text("${shown.size} of ${items.size} memories", style = MaterialTheme.typography.labelLarge)
             shown.take(MAX_SHOWN).forEach { m ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(m.content, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                ListRow(m.content) {
                     TextButton(onClick = { withMemory { mem -> if (mem.delete(m.id)) "Deleted." else "Already gone." } }) { Text("Delete") }
                 }
             }
             if (shown.size > MAX_SHOWN) Text("Refine the search to see the rest.", style = MaterialTheme.typography.bodySmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { exporter.launch("backstage-memories.json") }) { Text("Export") }
-                OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Import") }
-                OutlinedButton(enabled = items.isNotEmpty(), onClick = { confirmClear = true }) { Text("Delete all") }
+                FilledTonalButton(onClick = { exporter.launch("backstage-memories.json") }) { Text("Export") }
+                FilledTonalButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text("Import") }
+                FilledTonalButton(enabled = items.isNotEmpty(), onClick = { confirmClear = true }) { Text("Delete all") }
             }
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

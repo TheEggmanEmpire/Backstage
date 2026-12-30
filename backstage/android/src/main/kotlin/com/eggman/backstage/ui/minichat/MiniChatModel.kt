@@ -7,6 +7,7 @@ import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.host.DesktopHost.Presentation
 import com.eggman.backstage.notify.SessionMessage
 import com.eggman.backstage.notify.TaskNotificationModel
+import com.eggman.backstage.ui.StatusText
 import com.eggman.backstage.ui.chat.Transcript
 
 /**
@@ -54,8 +55,8 @@ object MiniChatModel {
         }
     }
 
-    /** One status line (the popup caption's wording), or [IDLE_STATUS]. */
-    fun status(state: AgentState): String = MiniStatus.format(state).text ?: IDLE_STATUS
+    /** What an active task does (the popup caption's wording), or [IDLE_STATUS]: results are in the conversation below. */
+    fun status(state: AgentState): String = if (StatusText.isActive(state.current)) MiniStatus.format(state).text ?: IDLE_STATUS else IDLE_STATUS
 
     /**
      * Recent conversation: the last finished tasks from [history] (most recent first, as the controller returns it)

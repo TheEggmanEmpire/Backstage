@@ -11,6 +11,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Encrypts secrets (API keys) before they reach preferences. */
 interface SecretCipher {
+    /** May return [plain] itself when encryption does not work: a caller that must not store that compares the two. */
     fun encrypt(plain: String): String
     /** Null when the stored value cannot be decrypted (e.g. keystore reset). Plain legacy values pass through. */
     fun decrypt(stored: String): String?

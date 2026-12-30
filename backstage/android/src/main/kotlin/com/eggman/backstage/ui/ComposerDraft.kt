@@ -23,14 +23,37 @@ data class ComposerDraft(
     val planOverride: Boolean? = null,
     val prefilled: String? = null,
     val attachments: Map<String, String> = emptyMap(),
+    /** Names of the files that go with the message. They are kept apart from every chat until it is sent ([DraftFiles]). */
+    val files: List<String> = emptyList(),
     /** When it last changed (wall clock): the newer of the stored draft and an activity's saved state wins. */
     val updatedMs: Long = 0,
 ) {
+    /** Nothing is waiting to be sent. */
+    val isEmpty: Boolean get() = text.isBlank() && files.isEmpty() && attachments.isEmpty()
+
+    /** This draft with [added] by another app or a link below what the user already wrote. */
+    fun withForeign(added: String, attachment: Pair<String, String>?): ComposerDraft {
+        // The same text shared or opened again is there already.
+        if (prefilled != null && added.trim() in text) return this
+        val joined = if (text.isBlank()) added else text.trimEnd() + "\n\n" + added
+        val more = if (attachment == null) attachments
+            else attachments + (attachment.first to listOfNotNull(attachments[attachment.first], attachment.second).distinct().joinToString("\n\n"))
+        // Of two foreign texts with the user's words between them only the whole can be told apart.
+        return copy(text = joined, prefilled = if (text.isBlank() || prefilled == null) added else joined, attachments = more)
+    }
+
+    /** What is left once [sent] went out: what the user changed in the meantime stays. */
+    fun without(sent: ComposerDraft, keepFiles: Boolean = false): ComposerDraft {
+        val left = if (keepFiles) files else files - sent.files.toSet()
+        return if (text == sent.text) copy(text = "", prefilled = null, attachments = emptyMap(), files = left) else copy(files = left)
+    }
+
     fun encode(): String = JSONObject()
         .put("text", text)
         .putOpt("plan", planOverride)
         .putOpt("prefilled", prefilled)
         .put("attachments", JSONObject(attachments as Map<*, *>))
+        .put("files", org.json.JSONArray(files))
         .put("at", updatedMs)
         .toString()
 
@@ -44,6 +67,7 @@ data class ComposerDraft(
                 planOverride = if (o.has("plan") && !o.isNull("plan")) o.optBoolean("plan") else null,
                 prefilled = if (o.has("prefilled") && !o.isNull("prefilled")) o.optString("prefilled") else null,
                 attachments = att?.keys()?.asSequence()?.associateWith { att.optString(it) } ?: emptyMap(),
+                files = o.optJSONArray("files")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList(),
                 updatedMs = o.optLong("at"),
             )
         }.getOrNull()

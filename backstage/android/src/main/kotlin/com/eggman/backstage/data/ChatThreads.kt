@@ -77,6 +77,9 @@ interface ChatThreadStore {
     fun appendTask(threadId: String, taskId: String, entries: List<ThreadEntry>, steps: Int, target: String?, timeMs: Long)
     fun rename(id: String, title: String)
     fun delete(id: String)
+    /** Keeps [id] and what belongs to it, also while it is empty, until as many [release] calls: a task of it waits or runs. */
+    fun hold(id: String) = Unit
+    fun release(id: String) = Unit
 }
 
 /**
@@ -87,9 +90,12 @@ class FileChatThreadStore(
     private val file: File?,
     private val now: () -> Long = System::currentTimeMillis,
     private val maxThreads: () -> Int = { DEFAULT_MAX_THREADS },
+    /** Called with every thread that is removed, so that what belongs to it goes too. */
+    private val onRemoved: (ChatThread) -> Unit = {},
 ) : ChatThreadStore {
     private val lock = Any()
     private val all = LinkedHashMap<String, ChatThread>()
+    private val held = HashMap<String, Int>()
     private val _current: MutableStateFlow<String>
     private val _threads = MutableStateFlow<List<ChatThread>>(emptyList())
     override val currentId: StateFlow<String> get() = _current.asStateFlow()
@@ -128,11 +134,22 @@ class FileChatThreadStore(
 
     override fun newThread(): String = synchronized(lock) {
         val cur = all[_current.value]
-        if (cur != null && cur.isEmpty) return cur.id
+        if (cur != null && cur.isEmpty && cur.id !in held) return cur.id
         val t = newEmpty()
         _current.value = t.id
         save()
         t.id
+    }
+
+    override fun hold(id: String) { synchronized(lock) { held[id] = (held[id] ?: 0) + 1 } }
+
+    override fun release(id: String) {
+        synchronized(lock) {
+            val left = (held[id] ?: return) - 1
+            if (left > 0) { held[id] = left; return }
+            held -= id
+            dropIfEmpty(id)
+        }
     }
 
     override fun newAutomationThread(title: String, intro: ThreadEntry): String = synchronized(lock) {
@@ -171,21 +188,23 @@ class FileChatThreadStore(
 
     override fun delete(id: String) {
         synchronized(lock) {
-            all.remove(id) ?: return
+            remove(id) ?: return
             if (_current.value == id) _current.value = newEmpty().id
             save()
         }
     }
 
     private fun dropIfEmpty(id: String) {
-        if (id != _current.value && all[id]?.isEmpty == true) all.remove(id)
+        if (id != _current.value && id !in held && all[id]?.isEmpty == true) remove(id)
     }
 
-    /** Keeps the [maxThreads] most recently active threads (never the current one). */
+    private fun remove(id: String): ChatThread? = all.remove(id)?.also { runCatching { onRemoved(it) } }
+
+    /** Keeps the [maxThreads] most recently active threads, the current one and those with a task. */
     private fun prune() {
         val keep = maxThreads().coerceIn(MIN_THREADS, MAX_THREADS)
         val listed = all.values.filter { !it.isEmpty }.sortedByDescending { it.lastActiveMs }
-        listed.drop(keep).filter { it.id != _current.value }.forEach { all.remove(it.id) }
+        listed.drop(keep).filter { it.id != _current.value && it.id !in held }.forEach { remove(it.id) }
     }
 
     private fun publish() {
@@ -303,6 +322,11 @@ object ChatThreads {
             maxThreads = { runCatching {
                 Settings(SharedPrefsStore(context.applicationContext.getSharedPreferences(Settings.PREFS, Context.MODE_PRIVATE))).chatThreadsMax
             }.getOrDefault(FileChatThreadStore.DEFAULT_MAX_THREADS) },
+            onRemoved = {
+                com.eggman.backstage.files.AgentFiles(context.applicationContext.filesDir, it.id).clear()
+                // A chat without messages had no task that could have used Linux.
+                if (!it.isEmpty) com.eggman.backstage.linux.LinuxWorkspace.deleteLater(it.id)
+            },
         ).also { instance = it }
     }
 

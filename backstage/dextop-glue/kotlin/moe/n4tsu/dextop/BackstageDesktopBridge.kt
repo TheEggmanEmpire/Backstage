@@ -235,6 +235,8 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         hidden = BackstageHiddenScreens(context.applicationContext, this, { privileged() }, ::runWhileLocked,
             taskBridge, ::appScreenTask, ::injectOnDisplay, ::givePhoneFocus).also { it.start() }
         com.eggman.backstage.host.AppPopupFactory.current = com.eggman.backstage.host.AppPopupFactory(::BackstageAppPopup)
+        com.eggman.backstage.linux.LinuxHosts.current = moe.n4tsu.dextop.linux.BackstageLinuxHost(context.applicationContext)
+        moe.n4tsu.dextop.linux.BackstageFolderGuard.install()
         DesktopHosts.current = this
     }
 

@@ -73,7 +73,8 @@ object SettingsBackup {
         "linux-execution", "linux_android_settings", "linux_shortcut_settings", "linux-usb", AutomationCodec.PREFS,
         com.eggman.backstage.routines.RoutineCodec.PREFS,
     )
-    private val secretKeys = setOf("weather_key", "search_key", "search_custom_header_value", "mcp_token", "plugin_secret", "omp_harness_token", "omp_termux_token")
+    private val secretKeys = setOf("weather_key", "search_key", "search_custom_header_value", "mcp_token", "plugin_secret", "omp_harness_token", "omp_termux_token",
+        "local_mcp", "computers")
 
     data class Snapshot(
         val prefs: Map<String, Map<String, Any?>>,

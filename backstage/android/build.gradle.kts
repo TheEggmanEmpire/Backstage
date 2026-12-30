@@ -77,6 +77,9 @@ tasks.withType<Test>().configureEach {
     val androidAll: FileCollection = robolectricAndroidAll
     inputs.files(androidAll).withPropertyName("robolectricAndroidAll").withPathSensitivity(PathSensitivity.NONE)
     maxHeapSize = "1536m"
+    // As on Android, file names and program arguments are UTF-8, whatever the locale of the build is.
+    environment("LC_ALL", "C.UTF-8")
+    defaultCharacterEncoding = "UTF-8"
     jvmArgumentProviders.add(CommandLineArgumentProvider {
         listOf("-Drobolectric.offline=true", "-Drobolectric.dependency.dir=" + androidAll.singleFile.parentFile.absolutePath)
     })

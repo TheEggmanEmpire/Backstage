@@ -132,7 +132,7 @@ class OmpToolPolicy(
             // the user is asked right here, worded from the tool and the element (no confirm_action round
             // trip through the model); a refusal ends the task as before.
             val question = config.guard.approvalQuestion(step, call.name, el?.label?.takeIf { it.isNotBlank() } ?: el?.description,
-                args.optBoolean("submit"), hint, args.optString("text").takeIf { it.isNotEmpty() },
+                com.eggman.backstage.tools.Args(args).bool("submit", false), hint, args.optString("text").takeIf { it.isNotEmpty() },
                 exec?.lastScreen?.foregroundPackage)
             if (question != null && !hooks.confirm(question)) {
                 return ToolResult.error("Not done: the user did not approve “$question”. Do not retry it unless the user asks again.")
@@ -208,7 +208,7 @@ class OmpToolPolicy(
         var done = 0
         suspend fun finalObservation(): ToolResult? {
             val exec = executorPeek(call) ?: return null
-            if (parsed.any { (name, args) -> name == "type_text" && (args.optBoolean("secret") || args.opt("text") is JSONObject) }) {
+            if (parsed.any { (name, args) -> name == "type_text" && (com.eggman.backstage.tools.Args(args).bool("secret", false) || args.opt("text") is JSONObject) }) {
                 Observe.invalidate(exec)
                 return null
             }

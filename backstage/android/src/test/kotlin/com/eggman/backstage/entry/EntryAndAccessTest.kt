@@ -15,12 +15,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EntryAndAccessTest {
+
+    @Test fun sharedFilesOnlyComeFromOtherApps() {
+        fun route(vararg uris: String, text: String? = null) = EntryRouter.route(Incoming(EntryRouter.ACTION_SEND_MULTIPLE, sendText = text, streams = uris.toList(), ownPackage = "com.own.app"))
+        val good = listOf("content://media/external/images/1", "content://10@com.other.files/a%20b", "content://com.own.application/x")
+        assertEquals(Action.Files(good), route(*good.toTypedArray()))
+        for (bad in listOf("file:///data/data/com.own.app/files/x", "content://com.own.app.files/x", "content://COM.own.app.files/x", "content://0@com.own.app.files/x",
+            "content://com%2Eown.app.files/x", "content://com.own.app/x", "http://a.example/x", "content:///x", "content://", "")) {
+            assertFalse(bad, EntryRouter.shareable(bad, "com.own.app"))
+            assertEquals(Action.Files(emptyList(), refused = 1), route(bad))
+        }
+        val many = (1..25).map { "content://media/$it" }
+        val files = route(*many.toTypedArray(), text = "look") as Action.Files
+        assertEquals(20, files.uris.size)
+        assertEquals(5, files.refused)
+        assertEquals("shared_text" to "look", files.text!!.attachment)
+        assertEquals(1, (route("content://media/1", "content://media/1") as Action.Files).uris.size)
+    }
 
     @Test fun assistAndVoiceCommandArmMicrophone() {
         assertEquals(Action.VoiceDraft, EntryRouter.route(Incoming(EntryRouter.ACTION_ASSIST)))

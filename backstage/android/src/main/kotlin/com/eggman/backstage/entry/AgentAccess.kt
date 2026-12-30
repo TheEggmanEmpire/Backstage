@@ -59,11 +59,14 @@ object AgentAccess {
         controller()?.answer(text)
     }
 
-    /** Trusted UI only: bind the answer to the task and the complete question that this surface displayed. */
-    fun answerFromUi(text: String, taskId: String, completeQuestionText: String): Boolean {
+    /**
+     * Trusted UI only: bind the answer to the task and the complete question that this surface displayed. [ownWords]: the
+     * part of [text] the user wrote themselves, or null.
+     */
+    fun answerFromUi(text: String, taskId: String, completeQuestionText: String, ownWords: String? = text): Boolean {
         val controller = controller() ?: return false
         if (controller is com.eggman.backstage.agent.AgentControllerImpl) {
-            return controller.answerFromUi(text, taskId, completeQuestionText)
+            return controller.answerFromUi(text, taskId, completeQuestionText, ownWords)
         }
         // Embedders may supply another controller implementation of the public API.
         val current = controller.state.value.current ?: return false
@@ -78,12 +81,13 @@ object AgentAccess {
 
     fun resume(taskId: String? = null): Boolean = controller()?.resume(taskId) == true
 
-    /** Add an instruction to the running task; it reads it before its next step. */
-    fun instruct(taskId: String?, instruction: String): Boolean = controller()?.instruct(taskId, instruction) == true
+    /** Add an instruction to the running task; it reads it before its next step. [ownWords] as in [answerFromUi]. */
+    fun instruct(taskId: String?, instruction: String, ownWords: String? = instruction): Boolean =
+        controller()?.instruct(taskId, instruction, ownWords) == true
 
-    /** Let a paused task continue with an extra instruction from the user (blank = plain resume). */
-    fun resume(taskId: String?, instruction: String?): Boolean =
-        controller()?.resume(taskId, instruction?.trim()?.takeIf { it.isNotEmpty() }) == true
+    /** Let a paused task continue with an extra instruction from the user (blank = plain resume). [ownWords] as in [answerFromUi]. */
+    fun resume(taskId: String?, instruction: String?, ownWords: String? = instruction): Boolean =
+        controller()?.resume(taskId, instruction?.trim()?.takeIf { it.isNotEmpty() }, ownWords) == true
 }
 
 /** Process-wide scope for surface work that must outlive a receiver/activity (awaiting results). */

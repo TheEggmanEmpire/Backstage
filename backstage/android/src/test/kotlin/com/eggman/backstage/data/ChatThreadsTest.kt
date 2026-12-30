@@ -16,6 +16,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,6 +32,31 @@ class ChatThreadsTest {
     private fun exchange(s: ChatThreadStore, id: String, task: String, msg: String, result: String) =
         s.appendTask(id, task, listOf(ThreadEntry("user", msg, clock, source = "CHAT"), ThreadEntry("action", "tap Send", step = 1),
             ThreadEntry("result", result)), 1, "desktop", clock++)
+
+    @Test fun aHeldChatStaysUntilItsLastRelease() {
+        val removed = mutableListOf<String>()
+        val s = FileChatThreadStore(null, { clock++ }, { 5 }, { removed += it.id })
+        val first = s.currentId.value
+        s.hold(first); s.hold(first)
+        val second = s.newThread()
+        assertNotEquals(first, second)
+        s.release(first)
+        assertTrue(s.select(first))
+        assertEquals("the empty chat nobody uses goes", listOf(second), removed)
+        val third = s.newThread()
+        s.release(first)
+        assertEquals(listOf(second, first), removed)
+        s.release(first)
+        // The limit of kept chats spares it, too.
+        exchange(s, third, "t0", "old", "ok")
+        s.hold(third)
+        s.newThread()
+        for (i in 1..8) s.newAutomationThread("run $i", ThreadEntry("info", "started", clock))
+        assertNotNull(s.get(third))
+        s.release(third)
+        s.newAutomationThread("run 9", ThreadEntry("info", "started", clock))
+        assertNull(s.get(third))
+    }
 
     @Test fun createSwitchRenameDelete() {
         val s = store()

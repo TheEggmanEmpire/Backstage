@@ -43,19 +43,30 @@ object UntrustedTasks {
 
     /** Enter submits what was typed: a message, a form or an address that carries data to its server. */
     private fun sends(name: String, args: JSONObject): Boolean = when (name) {
-        "type_text" -> args.opt("submit")?.toString().equals("true", true) || args.optString("text").any { it == '\n' }
+        "type_text" -> Args(args).bool("submit", false) || args.optString("text").any { it == '\n' || it == '\r' }
         "press_key", "desktop_key_combo" -> args.keys().asSequence().any { args.opt(it).toString().contains("enter", true) }
         else -> false
     }
 
     /** What to ask before [tool] runs in the untrusted task of [request], or null when it needs no question. */
     fun question(request: TaskRequest?, tool: Tool, args: JSONObject): String? {
-        if (!untrusted(request) || tool.irreversible || tool.name in FREE && !sends(tool.name, args)) return null
+        if (!untrusted(request) || tool.irreversible || (tool.guarded || tool.name in FREE) && !sends(tool.name, args)) return null
         val shown = args.keys().asSequence().filter { it != "reason" }.sorted()
-            .joinToString("\n") { "$it: ${if (it == "text" && args.optBoolean("secret")) "(hidden)" else JSONObject.wrap(args.opt(it))}" }
+            .joinToString("\n") { "$it: ${if (it == "text" && Args(args).bool("secret", false)) "(hidden)" else JSONObject.wrap(args.opt(it))}" }
         return "Someone else's message started this task. Allow “${tool.name.replace('_', ' ')}”?" + if (shown.isEmpty()) "" else "\n\n$shown"
     }
 }
 
 /** The user's "Auto" switch [auto] for shell, script and OMP tools. It never applies to an [UntrustedTasks] task: those ask. */
 internal fun ToolContext.autoApproves(auto: () -> Boolean): Boolean = !UntrustedTasks.untrusted(taskRequest) && auto()
+
+/**
+ * Null when [question] was approved: by the user's "Auto" switch [auto], or by a person who read it in full. Otherwise the
+ * refusal to return. A direct MCP call has nobody to ask and is refused unless Auto is on.
+ */
+internal suspend fun ToolContext.approveOrRefuse(question: String, auto: () -> Boolean): ToolResult? {
+    if (autoApproves(auto)) return null
+    val hooks = hooks ?: return ToolResult.error("Refused: this needs the phone user's approval, which a direct MCP call cannot get. Use execute_task, or turn on Auto for it in Backstage settings.")
+    return if (hooks.confirmAlways(question)) null
+    else ToolResult.error("Not done: the user did not approve “${question.take(300)}”. Do not retry it unless the user asks again.")
+}

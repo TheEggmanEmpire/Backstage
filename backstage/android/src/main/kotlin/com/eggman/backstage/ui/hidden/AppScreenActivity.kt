@@ -25,15 +25,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,6 +60,9 @@ import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.hidden
 import com.eggman.backstage.shell.ShellLifecycle
 import com.eggman.backstage.tools.HiddenScreensTool
+import com.eggman.backstage.ui.components.ActionButton
+import com.eggman.backstage.ui.components.Emphasis
+import com.eggman.backstage.ui.components.SearchField
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
 import kotlinx.coroutines.Dispatchers
@@ -121,16 +124,14 @@ class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.systemBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = {
+                    ActionButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back in the app", {
                         SurfaceScope.launch(Dispatchers.IO) { runCatching { screen.key(KeyEvent.KEYCODE_BACK) } }
-                    }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back in the app") }
+                    })
                     app?.let { AppIcon(it.packageName, 24.dp) }
-                    Text(app?.name.orEmpty(), Modifier.weight(1f).padding(start = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    IconButton(onClick = { HiddenScreenPopups.show(this@AppScreenActivity, owner, screen); finish() }) {
-                        Icon(Icons.Default.PictureInPictureAlt, "Pop out")
-                    }
-                    IconButton(onClick = ::finish) { Icon(Icons.Default.FullscreenExit, "Leave full screen") }
-                    IconButton(onClick = { AppScreens.close(screen); finish() }) { Icon(Icons.Default.Close, "Close the app and its screen") }
+                    Text(app?.name.orEmpty(), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    ActionButton(Icons.Outlined.PictureInPictureAlt, "Pop out", { HiddenScreenPopups.show(this@AppScreenActivity, owner, screen); finish() })
+                    ActionButton(Icons.Rounded.FullscreenExit, "Leave full screen", ::finish)
+                    ActionButton(Icons.Rounded.Close, "Close the app and its screen", { AppScreens.close(screen); finish() }, emphasis = Emphasis.DANGER)
                 }
                 AndroidView(factory = { HiddenScreenView(it, owner, screen, ::finish) }, modifier = Modifier.weight(1f).fillMaxWidth())
             }
@@ -176,10 +177,10 @@ internal fun AppPicker(onDismiss: () -> Unit, onPick: (InstalledApp) -> Unit) {
         title = { Text("Open on a per-app screen") },
         text = {
             Column {
-                OutlinedTextField(filter, { filter = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Search apps") })
+                SearchField(filter, { filter = it }, "Search apps", Modifier.fillMaxWidth())
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                     items(apps.orEmpty().filter { it.label.contains(filter.trim(), ignoreCase = true) }, key = { it.packageName }) { app ->
-                        Row(Modifier.fillMaxWidth().clickable { onPick(app) }.padding(vertical = 8.dp),
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(app) }.padding(horizontal = 8.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                             AppIcon(app.packageName, 40.dp, icons)
                             Text(app.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -194,11 +194,15 @@ interface AgentController {
      * [resume]. Returns false when nothing is paused (the instruction is then not used).
    */
     fun resume(taskId: String?, instruction: String?): Boolean = resume(taskId)
+    /** Like above; [ownWords] is the part of [instruction] the user wrote themselves (null: none), as in [TaskRequest.waiverText]. */
+    fun resume(taskId: String?, instruction: String?, ownWords: String?): Boolean = resume(taskId, instruction)
     /**
      * Adds an [instruction] from the user to the running (or queued, already current) task without pausing it: the model
      * reads it before its next step, like a [resume] instruction. Returns false when [taskId] is not the current task.
    */
     fun instruct(taskId: String?, instruction: String): Boolean = false
+    /** Like above; [ownWords] is the part of [instruction] the user wrote themselves (null: none), as in [TaskRequest.waiverText]. */
+    fun instruct(taskId: String?, instruction: String, ownWords: String?): Boolean = instruct(taskId, instruction)
     fun readiness(): Readiness
     /** Persistent task history (most recent first). */
     suspend fun history(limit: Int = 50): List<TaskSnapshot>

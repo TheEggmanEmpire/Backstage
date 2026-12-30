@@ -128,6 +128,11 @@ class ComposeSmokeRobolectricTest {
             return action
         }
         allow("Contacts"); assertEquals(listOf(android.Manifest.permission.READ_CONTACTS), requested())
+        allow("Delete contacts")
+        assertEquals(listOf(android.Manifest.permission.READ_CONTACTS, android.Manifest.permission.WRITE_CONTACTS), requested())
+        allow("Photos and videos")
+        assertEquals(listOf(android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO,
+            android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED, android.Manifest.permission.ACCESS_MEDIA_LOCATION), requested())
         allow("Send SMS"); assertEquals(listOf(android.Manifest.permission.SEND_SMS), requested())
         allow("Phone calls"); assertEquals(listOf(android.Manifest.permission.CALL_PHONE), requested())
         allow("Location")

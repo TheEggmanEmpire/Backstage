@@ -1,5 +1,6 @@
 """Host shell regression tests; no Android, provider credentials or real network."""
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -149,7 +150,7 @@ while True: time.sleep(0.05)
         self.wait_for(lambda: (self.root / 'requests').read_text().count('instructions.txt') >= 3)
         self.assertEqual(before, {x: x.stat().st_mtime_ns for x in paths})
         note = __import__('json').loads((self.root / ('argv-' + str(p.pid))).read_text())
-        appended = note[note.index('--append-system-prompt') + 1]
+        appended = Path(note[note.index('--append-system-prompt') + 1]).read_text()
         self.assertIn('backstage-sh', appended)
         self.assertTrue(appended.endswith('\n\nShared global guidance.'))
         (self.root / 'offline').touch()
@@ -165,6 +166,27 @@ while True: time.sleep(0.05)
         for path in self.agent.rglob('*'):
             if path.is_file(): self.assertNotIn(b'S' * 43, path.read_bytes(), str(path))
         self.assertNotIn(b'S' * 43, Path(f'/proc/{p.pid}/cmdline').read_bytes())
+
+    def note(self, uid):
+        self.script(self.root / 'bin/id', f"#!/bin/sh\necho {uid}\n")
+        p = self.launch('-p', 'task')
+        argv = json.loads((self.root / ('argv-' + str(p.pid))).read_text())
+        return Path(argv[argv.index('--append-system-prompt') + 1]).read_text()
+
+    def test_the_shell_user_is_told_to_call_android_directly(self):
+        note = self.note(2000)
+        self.assertIn('Run Android\'s commands directly', note)
+        self.assertIn('backstage-sh does not work here', note)
+        self.assertNotIn('UNPRIVILEGED', note)
+
+    def test_an_app_user_is_told_to_quote_the_relayed_command(self):
+        note = self.note(10234)
+        self.assertIn('UNPRIVILEGED', note)
+        examples = [line for line in note.splitlines() if line.startswith('- ') and 'backstage-sh ' in line and ' ; ' in line]
+        self.assertTrue(examples)
+        for line in examples:
+            for use in line.split('backstage-sh ')[1:]:
+                self.assertTrue(use.startswith("'") or use.startswith('command'), use)
 
     def test_one_poller_handles_reentry_and_exits_after_last_parent_dies(self):
         one = self.launch('-p', 'one')

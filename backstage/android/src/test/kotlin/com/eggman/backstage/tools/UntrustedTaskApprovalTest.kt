@@ -89,6 +89,17 @@ class UntrustedTaskApprovalTest {
         assertEquals(null, ask("press_key", "key" to "back"))
     }
 
+    @Test fun everyWayToSaySubmitOrSecretCounts() {
+        fun ask(vararg values: Pair<String, Any>) = UntrustedTasks.question(TaskRequest("x", Source.RULE), Probe("type_text"), JSONObject(values.toMap()))
+        for (yes in listOf(true, "true", " TRUE ", "yes", "1", 1, 2.0)) {
+            assertTrue("$yes", Args(JSONObject().put("submit", yes)).bool("submit", false))
+            assertTrue("$yes", ask("text" to "hello", "submit" to yes) != null)
+            assertFalse("$yes", ask("text" to "hunter2", "submit" to true, "secret" to yes)!!.contains("hunter2"))
+        }
+        for (no in listOf(false, "false", "no", "0", 0, "maybe")) assertEquals("$no", null, ask("text" to "hello", "submit" to no))
+        assertTrue(ask("text" to "a\rb") != null)
+    }
+
     @Test fun anApprovalCoversNoLaterStep() {
         val guard = SensitiveActionGuard(true, preAuthorized = false, UntrustedTasks.APPROVAL_WINDOW)
         guard.noteApproval(3)

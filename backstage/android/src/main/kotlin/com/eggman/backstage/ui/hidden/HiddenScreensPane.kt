@@ -15,18 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -51,8 +49,18 @@ import com.eggman.backstage.host.HiddenScreen
 import com.eggman.backstage.host.HiddenScreenHost
 import com.eggman.backstage.host.hidden
 import com.eggman.backstage.ui.AgentScreenActivity
+import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.Choice
 import com.eggman.backstage.ui.ChoiceMenu
+import com.eggman.backstage.ui.chat.CollapseButton
+import com.eggman.backstage.ui.chat.STAGE_BUTTON
+import com.eggman.backstage.ui.chat.STAGE_PICTURE_RADIUS
+import com.eggman.backstage.ui.chat.StageCard
+import com.eggman.backstage.ui.chat.StageHeader
+import com.eggman.backstage.ui.components.ActionButton
+import com.eggman.backstage.ui.components.Emphasis
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.MoreButton
 import com.eggman.backstage.ui.settings.SettingsGroup
 import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.Dispatchers
@@ -105,58 +113,53 @@ internal fun HiddenScreensPane(
     val keyboard = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp().value.toInt() }
     val room = LocalConfiguration.current.screenHeightDp - keyboard
     if (!hiddenChosen && !HiddenScreensPaneRules.besideDesktop(room, typing = keyboard > 0)) return
-    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (cards.isEmpty()) "Per-app screens" else "Per-app screens · ${cards.size}", Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge)
-            IconButton(onClick = { AppScreens.pick(context) }, enabled = opening.app == null && HiddenScreensPaneRules.canAdd(host.hiddenScreens().size, problem)) {
-                Icon(Icons.Default.Add, "Open an app on a new per-app screen")
-            }
-            IconButton(onClick = { onCollapse(!collapsed) }) {
-                Icon(if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                    if (collapsed) "Show the per-app screens" else "Hide the per-app screens")
-            }
+    StageCard(modifier) {
+        StageHeader(Icons.Outlined.Smartphone, "Per-app screens", when (cards.size) { 0 -> null; 1 -> "1 open"; else -> "${cards.size} open" }) {
+            ActionButton(Icons.Rounded.Add, "Open an app on a new per-app screen", { AppScreens.pick(context) }, STAGE_BUTTON, Emphasis.TONAL,
+                enabled = opening.app == null && HiddenScreensPaneRules.canAdd(host.hiddenScreens().size, problem))
+            CollapseButton(collapsed, "Show the per-app screens", "Hide the per-app screens", onCollapse)
         }
-        val line = opening.app?.let { "Opening $it…" } ?: opening.failure
-            ?: (problem ?: "The agent's screen shows here while it works. Tap + to open one yourself.".takeIf { cards.isEmpty() }).takeUnless { collapsed }
-        line?.let {
-            Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                color = if (it == opening.failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        if (collapsed) return@Column
-        if (hiddenChosen && keyboard == 0) AppScreenSizeMenu()
-        // The conversation, questions and the input row come first: with little room left (keyboard, landscape, split
-        // screen) only the titles and buttons stay.
-        // The chat shows one live area at a time: next to the desktop only the titles and buttons stay.
-        val pictures = HiddenScreensPaneRules.pictures(room, typing = keyboard > 0) && (hiddenChosen || !desktopShown)
-        val height = (room / 3).coerceIn(160, 320).dp
-        if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            cards.forEach { card ->
-                key(card.screen ?: card.owner) {
-                    // A landscape screen is as wide as the pane at most; its picture stays whole inside.
-                    val widest = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 48).coerceIn(148, 560).dp
-                    val width = (height * (card.width.toFloat() / card.height.coerceAtLeast(1))).coerceIn(148.dp, widest)
-                    Column(Modifier.width(width)) {
-                        if (pictures) Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                            if (card.owner in popped) TextButton(onClick = { HiddenScreenPopups.hide(card.owner) }) { Text("Popped out. Show here") }
-                            else AndroidView(factory = { HiddenScreenView(it, card.owner, card.screen) }, modifier = Modifier.fillMaxSize())
-                        }
-                        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            card.packageName?.let { AppIcon(it, 20.dp) }
-                            Text(card.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        Row {
-                            val small = Modifier.size(36.dp)
-                            IconButton(onClick = { HiddenScreenPopups.show(context, card.owner, card.screen) }, small) { Icon(Icons.Default.PictureInPictureAlt, "Pop out") }
-                            IconButton(onClick = { AppScreenActivity.showFullScreen(context, card.owner) }, small) { Icon(Icons.Default.Fullscreen, "Full screen") }
-                            IconButton(onClick = { card.screen?.let(AppScreens::close) }, small) {
-                                Icon(Icons.Default.Close, if (card.agentWorking) "Stop the agent and close its screen"
-                                    else "Close the app and its screen")
-                            }
-                        }
-                    }
-                }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            val line = opening.app?.let { "Opening $it…" } ?: opening.failure
+                ?: (problem ?: "The agent's screen shows here while it works. Tap + to open one yourself.".takeIf { cards.isEmpty() }).takeUnless { collapsed }
+            line?.let {
+                Text(it, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                    color = if (it == opening.failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (collapsed) return@Column
+            // The conversation, questions and the input row come first: with little room left (keyboard, landscape, split
+            // screen) only the titles and buttons stay.
+            // The chat shows one live area at a time: next to the desktop only the titles and buttons stay.
+            val pictures = HiddenScreensPaneRules.pictures(room, typing = keyboard > 0) && (hiddenChosen || !desktopShown)
+            if (cards.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                cards.forEach { card -> key(card.screen ?: card.owner) { ScreenCard(card, (room / 4).coerceIn(160, 320), pictures, card.owner in popped) } }
+            }
+            if (hiddenChosen && keyboard == 0) AppScreenSizeMenu()
+        }
+    }
+}
+
+/** One per-app screen: its live picture, the app in it, full screen, and the rest in a menu. */
+@Composable
+private fun ScreenCard(card: HiddenScreenCard, heightDp: Int, picture: Boolean, popped: Boolean) {
+    val context = LocalContext.current
+    // A landscape screen is as wide as the pane at most; its picture stays whole inside.
+    val widest = (LocalConfiguration.current.screenWidthDp - 72).coerceIn(184, 560).dp
+    val width = (heightDp.dp * (card.width.toFloat() / card.height.coerceAtLeast(1))).coerceIn(184.dp, widest)
+    BackstageCard(Modifier.width(width), containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
+        if (picture) Box(Modifier.fillMaxWidth().padding(8.dp).height(heightDp.dp).clip(RoundedCornerShape(STAGE_PICTURE_RADIUS)), contentAlignment = Alignment.Center) {
+            if (popped) FilledTonalButton(onClick = { HiddenScreenPopups.hide(card.owner) }) { Text("Popped out. Show here") }
+            else AndroidView(factory = { HiddenScreenView(it, card.owner, card.screen) }, modifier = Modifier.fillMaxSize())
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = if (picture) 0.dp else 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            card.packageName?.let { AppIcon(it, 24.dp) }
+            Text(card.title.replaceFirstChar(Char::uppercase), Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            ActionButton(Icons.Rounded.Fullscreen, "Full screen", { AppScreenActivity.showFullScreen(context, card.owner) }, STAGE_BUTTON)
+            MoreButton("More for ${card.title}", listOf(
+                listOf(MenuEntry("Pop out", Icons.Outlined.PictureInPictureAlt) { HiddenScreenPopups.show(context, card.owner, card.screen) }),
+                listOf(MenuEntry(if (card.agentWorking) "Stop the agent and close its screen" else "Close the app and its screen", Icons.Rounded.Close,
+                    destructive = true) { card.screen?.let(AppScreens::close) }),
+            ), STAGE_BUTTON)
         }
     }
 }

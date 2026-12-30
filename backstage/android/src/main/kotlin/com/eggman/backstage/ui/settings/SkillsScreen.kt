@@ -15,15 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.skills.ArchiveScan
 import com.eggman.backstage.skills.ImportRow
@@ -53,12 +52,22 @@ import com.eggman.backstage.skills.SkillSyncConfig
 import com.eggman.backstage.skills.SkillSyncInputs
 import com.eggman.backstage.skills.SkillSyncPreferences
 import com.eggman.backstage.skills.SkillSyncSource
+import com.eggman.backstage.ui.PageBody
+import com.eggman.backstage.ui.PageHeader
 import com.eggman.backstage.ui.Section
 import com.eggman.backstage.ui.ToggleRow
+import com.eggman.backstage.ui.components.BackstageMenu
+import com.eggman.backstage.ui.components.BackstageProgress
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.GroupHeading
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.SearchField
+import com.eggman.backstage.ui.components.SegmentedGroup
+import com.eggman.backstage.ui.components.SettingBlock
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** Wording of the skills settings (pure, unit-tested). */
 internal object SkillsText {
@@ -108,7 +117,7 @@ internal fun SkillsSection(onOpenSkills: () -> Unit) {
     }
     SettingsSection("Skills", "Reusable instructions for kinds of tasks (SKILL.md). Import them from a file, a link or GitHub, keep GitHub repositories in sync, or write your own.") {
         if (summary.isNotEmpty()) Text(summary, style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = onOpenSkills) { Text("Manage skills") }
+        FilledTonalButton(onClick = onOpenSkills) { Text("Manage skills") }
     }
 }
 
@@ -141,7 +150,7 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     fun work(label: String, block: suspend () -> String?) {
         scope.launch {
             busy = label
-            message = try { withContext(Dispatchers.IO) { block() } } catch (e: Exception) { "Failed: ${e.message ?: e.javaClass.simpleName}" }
+            message = try { withContext(Dispatchers.IO) { block() } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { "Failed: ${e.message ?: e.javaClass.simpleName}" }
             busy = null
             refresh++
         }
@@ -181,18 +190,16 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = {
-                when {
-                    editor != null -> editor = null
-                    selected != null -> selected = null
-                    else -> onBack()
-                }
-            }) { Text("‹ Back") }
-            Text("Skills", style = MaterialTheme.typography.headlineMedium)
+    Column(modifier.fillMaxSize()) {
+    PageHeader("Skills", onBack = {
+        when {
+            editor != null -> editor = null
+            selected != null -> selected = null
+            else -> onBack()
         }
-        busy?.let { Text(it, style = MaterialTheme.typography.bodySmall); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+    })
+    PageBody(Modifier.weight(1f)) {
+        busy?.let { Text(it, style = MaterialTheme.typography.bodySmall); BackstageProgress(Modifier.fillMaxWidth()) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         val ed = editor
         val sel = selected?.let { n -> skills.firstOrNull { it.name == n } }
@@ -217,13 +224,16 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 onDelete = { val managed = store.managedMessage(sel.name); if (managed != null) message = managed else confirmDelete = sel.name },
             )
             else -> {
-                Text(SkillsText.INTRO, style = MaterialTheme.typography.bodySmall)
-                Text(SkillsText.OMP, style = MaterialTheme.typography.bodySmall)
-                Text(SkillsText.SCRIPTS, style = MaterialTheme.typography.bodySmall)
+                SegmentedGroup {
+                    Text(SkillsText.INTRO, style = MaterialTheme.typography.bodySmall)
+                    Text(SkillsText.OMP, style = MaterialTheme.typography.bodySmall)
+                    Text(SkillsText.SCRIPTS, style = MaterialTheme.typography.bodySmall)
+                    Text(SkillsText.SOURCES, style = MaterialTheme.typography.bodySmall)
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "text/markdown", "text/plain", "*/*")) }) { Text("Import file") }
-                    OutlinedButton(onClick = { urlDialog = !urlDialog }) { Text("Import from link") }
-                    OutlinedButton(onClick = { editor = EditorState("", "", "", null) }) { Text("New skill") }
+                    FilledTonalButton(onClick = { picker.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "text/markdown", "text/plain", "*/*")) }) { Text("Import file") }
+                    FilledTonalButton(onClick = { urlDialog = !urlDialog }) { Text("Import from link") }
+                    FilledTonalButton(onClick = { editor = EditorState("", "", "", null) }) { Text("New skill") }
                 }
                 if (urlDialog) LinkImport(
                     onCancel = { urlDialog = false },
@@ -238,39 +248,40 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                         r.fold({ scanFile(temp, d.subPath, d.source) }, { temp.delete(); message = "Download failed: ${it.message}" })
                     }
                 }
-                Text(SkillsText.SOURCES, style = MaterialTheme.typography.bodySmall)
-                Text(SkillsText.summary(skills), style = MaterialTheme.typography.labelLarge)
+                SkillScriptsSettingsSection(SettingsStores.get(context))
+                GitHubSyncSection()
+                var skillQuery by remember { mutableStateOf("") }
+                var skillsOnlyOn by remember { mutableStateOf(false) }
+                GroupHeading("Installed skills", detail = SkillsText.summary(skills))
                 if (skills.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { work("Enabling all…") { skills.forEach { store.setEnabled(it.name, true) }; null } },
                         enabled = skills.any { !it.enabled }) { Text("All on") }
                     TextButton(onClick = { work("Disabling all…") { skills.forEach { store.setEnabled(it.name, false) }; null } },
                         enabled = skills.any { it.enabled }) { Text("All off") }
                 }
-                SkillScriptsSettingsSection(SettingsStores.get(context))
-                GitHubSyncSection()
-                var skillQuery by remember { mutableStateOf("") }
-                var skillsOnlyOn by remember { mutableStateOf(false) }
-                if (skills.size > 5) OutlinedTextField(skillQuery, { skillQuery = it }, Modifier.fillMaxWidth(),
-                    label = { Text("Search skills") }, singleLine = true,
-                    trailingIcon = { if (skillQuery.isNotEmpty()) TextButton(onClick = { skillQuery = "" }) { Text("Clear") } })
-                if (skills.size > 5) Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.Checkbox(skillsOnlyOn, { skillsOnlyOn = it }); Text("Only enabled", style = MaterialTheme.typography.bodySmall)
+                if (skills.size > 5) SearchField(skillQuery, { skillQuery = it }, "Search skills", Modifier.fillMaxWidth())
+                if (skills.size > 5) Row(Modifier.toggleable(skillsOnlyOn, role = Role.Checkbox, onValueChange = { skillsOnlyOn = it }), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(skillsOnlyOn, null, Modifier.padding(12.dp)); Text("Only enabled", style = MaterialTheme.typography.bodyMedium)
                 }
-                skills.filter { (!skillsOnlyOn || it.enabled) && (skillQuery.isBlank() || it.name.contains(skillQuery.trim(), true) || it.description.contains(skillQuery.trim(), true)) }.forEach { s ->
-                    HorizontalDivider()
-                    ToggleRow(s.name, s.description.take(160) + if (s.description.length > 160) "…" else "", s.enabled) { on ->
-                        work("Saving…") { store.setEnabled(s.name, on); null }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(listOfNotNull(s.syncSource?.let { "GitHub source $it" } ?: s.source.ifBlank { null }, if (s.hasScripts) "has scripts" else null,
-                            if (s.warnings.isNotEmpty()) "${s.warnings.size} warning(s)" else null).joinToString(" · "),
-                            Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton(onClick = { selected = s.name }) { Text("Details") }
+                SegmentedGroup {
+                    skills.filter { (!skillsOnlyOn || it.enabled) && (skillQuery.isBlank() || it.name.contains(skillQuery.trim(), true) || it.description.contains(skillQuery.trim(), true)) }.forEach { s ->
+                        SettingBlock(null) {
+                            ToggleRow(s.name, s.description.take(160) + if (s.description.length > 160) "…" else "", s.enabled) { on ->
+                                work("Saving…") { store.setEnabled(s.name, on); null }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(listOfNotNull(s.syncSource?.let { "GitHub source $it" } ?: s.source.ifBlank { null }, if (s.hasScripts) "has scripts" else null,
+                                    if (s.warnings.isNotEmpty()) "${s.warnings.size} warning(s)" else null).joinToString(" · "),
+                                    Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { selected = s.name }) { Text("Details") }
+                            }
+                        }
                     }
                 }
                 TextButton(onClick = { work("Restoring…") { "Restored ${store.seedExamples(force = true)} example skill(s)." } }) { Text("Restore example skills") }
             }
         }
+    }
     }
 
     preview?.let { p ->
@@ -328,16 +339,16 @@ fun SkillsScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 private fun LinkImport(onCancel: () -> Unit, onDownload: (com.eggman.backstage.skills.SkillDownload) -> Unit) {
     var url by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    SegmentedGroup {
         Text("A link to a .zip or .skill file, or a GitHub repository or folder, e.g. github.com/owner/repo/tree/main/skills/name. " +
             "All skills in it are offered.", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(url, { url = it; error = null }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
+        BackstageTextField(url, { url = it; error = null }, Modifier.fillMaxWidth(), label = { Text("Link") }, singleLine = true)
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 try { onDownload(SkillSources.resolve(url)) } catch (e: SkillSources.BadSource) { error = e.message }
             }) { Text("Download") }
-            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            FilledTonalButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }
@@ -351,8 +362,7 @@ private fun SkillDetails(
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(s.name, style = MaterialTheme.typography.titleMedium)
+    Section(s.name) {
         ToggleRow("Enabled", "The agent may use this skill", s.enabled, onChange = onToggle)
         Text(s.description, style = MaterialTheme.typography.bodyMedium)
         val facts = listOfNotNull(
@@ -368,10 +378,10 @@ private fun SkillDetails(
         Text("Files", style = MaterialTheme.typography.labelLarge)
         s.files.forEach { Text(SkillsText.fileLine(it), style = MaterialTheme.typography.bodySmall) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onEdit) { Text("Edit") }
-            OutlinedButton(onClick = onExport) { Text("Export") }
-            OutlinedButton(onClick = onShare) { Text("Share") }
-            OutlinedButton(onClick = onDelete) { Text("Delete") }
+            FilledTonalButton(onClick = onEdit) { Text("Edit") }
+            FilledTonalButton(onClick = onExport) { Text("Export") }
+            FilledTonalButton(onClick = onShare) { Text("Share") }
+            FilledTonalButton(onClick = onDelete) { Text("Delete") }
         }
     }
 }
@@ -430,12 +440,12 @@ private fun GitHubSyncSection() {
             if (!working) action { SkillSync.updateConfig(context) { it.copy(enabled = enabled) }; "GitHub sync settings saved." }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(interval, { interval = it }, Modifier.weight(1f), label = { Text("Interval") }, singleLine = true,
+            BackstageTextField(interval, { interval = it }, Modifier.weight(1f), label = { Text("Interval") }, singleLine = true,
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal))
             SkillSyncUnitMenu(unit) { unit = it }
         }
         Text("15 minutes to 7 days", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !working, onClick = { action {
+        FilledTonalButton(enabled = !working, onClick = { action {
             val minutes = SkillSyncInputs.joinInterval(interval, unit)
             SkillSync.updateConfig(context) { it.copy(intervalMinutes = minutes) }
             "Sync interval saved."
@@ -445,45 +455,45 @@ private fun GitHubSyncSection() {
             nextSync > 0 -> "Next sync: around ${time(nextSync)} (when Android allows)."
             else -> "Next sync: waiting for Android to schedule."
         }, style = MaterialTheme.typography.bodySmall)
-        progress?.let { Text(it.description(), style = MaterialTheme.typography.bodySmall); LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        progress?.let { Text(it.description(), style = MaterialTheme.typography.bodySmall); BackstageProgress(Modifier.fillMaxWidth()) }
         message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         config.sources.forEach { source ->
-            HorizontalDivider()
-            Text(source.id, style = MaterialTheme.typography.titleSmall)
-            Text("${source.owner}/${source.repo} · ${source.ref.ifEmpty { "default branch" }} · ${source.paths.joinToString()}", style = MaterialTheme.typography.bodySmall)
-            val status = statuses[source.id]
-            Text(if (status == null) "Never synced" else {
-                "${time(status.lastRun)} · ${status.result} · " + (status.error ?: status.counts.let { "+${it.added} added, ${it.updated} updated, ${it.deleted} deleted, ${it.skipped} skipped" })
-            }, style = MaterialTheme.typography.bodySmall)
-            status?.takeIf { it.error == null }?.counts?.notes?.takeIf { it.isNotEmpty() }?.let { notes ->
-                Text("Skipped: " + notes.take(5).joinToString("; ") + if (notes.size > 5) "; and ${notes.size - 5} more" else "",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(enabled = !working && progress == null, onClick = { action { SkillSync.syncNow(context, source.id); "Sync finished; see the source status." } }) { Text("Sync now") }
-                TextButton(enabled = !working, onClick = { tokenSource = source.id; replacementToken = "" }) { Text("Token") }
-                TextButton(enabled = !working && progress == null, onClick = { remove = source }) { Text("Remove") }
-            }
-            if (tokenSource == source.id) {
-                OutlinedTextField(replacementToken, { replacementToken = it }, Modifier.fillMaxWidth(), label = { Text("GitHub token") }, singleLine = true,
-                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), supportingText = { Text("Paste a replacement token, or leave empty to remove it.") })
-                OutlinedButton(enabled = !working, onClick = {
-                    val secret = replacementToken
-                    action { SkillSync.updateConfig(context, mapOf(source.id to secret)) { current ->
-                        require(current.sources.any { it.id == source.id }) { "This source was removed." }; current }; "Source token saved." }
-                    replacementToken = ""; tokenSource = null
-                }) { Text("Save token") }
+            SettingBlock(source.id) {
+                Text("${source.owner}/${source.repo} · ${source.ref.ifEmpty { "default branch" }} · ${source.paths.joinToString()}", style = MaterialTheme.typography.bodySmall)
+                val status = statuses[source.id]
+                Text(if (status == null) "Never synced" else {
+                    "${time(status.lastRun)} · ${status.result} · " + (status.error ?: status.counts.let { "+${it.added} added, ${it.updated} updated, ${it.deleted} deleted, ${it.skipped} skipped" })
+                }, style = MaterialTheme.typography.bodySmall)
+                status?.takeIf { it.error == null }?.counts?.notes?.takeIf { it.isNotEmpty() }?.let { notes ->
+                    Text("Skipped: " + notes.take(5).joinToString("; ") + if (notes.size > 5) "; and ${notes.size - 5} more" else "",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(enabled = !working && progress == null, onClick = { action { SkillSync.syncNow(context, source.id); "Sync finished; see the source status." } }) { Text("Sync now") }
+                    TextButton(enabled = !working, onClick = { tokenSource = source.id; replacementToken = "" }) { Text("Token") }
+                    TextButton(enabled = !working && progress == null, onClick = { remove = source }) { Text("Remove") }
+                }
+                if (tokenSource == source.id) {
+                    BackstageTextField(replacementToken, { replacementToken = it }, Modifier.fillMaxWidth(), label = { Text("GitHub token") }, singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), supportingText = { Text("Paste a replacement token, or leave empty to remove it.") })
+                    FilledTonalButton(enabled = !working, onClick = {
+                        val secret = replacementToken
+                        action { SkillSync.updateConfig(context, mapOf(source.id to secret)) { current ->
+                            require(current.sources.any { it.id == source.id }) { "This source was removed." }; current }; "Source token saved." }
+                        replacementToken = ""; tokenSource = null
+                    }) { Text("Save token") }
+                }
             }
         }
-        if (!adding) OutlinedButton(enabled = !working, onClick = { adding = true }) { Text("Add source") }
+        if (!adding) FilledTonalButton(enabled = !working, onClick = { adding = true }) { Text("Add source") }
         else {
-            OutlinedTextField(repository, { repository = it }, Modifier.fillMaxWidth(), label = { Text("Repository") }, singleLine = true,
+            BackstageTextField(repository, { repository = it }, Modifier.fillMaxWidth(), label = { Text("Repository") }, singleLine = true,
                 supportingText = { Text("owner/repo or github.com/owner/repo/tree/ref/folder") })
-            OutlinedTextField(ref, { ref = it }, Modifier.fillMaxWidth(), label = { Text("Ref (optional)") }, singleLine = true,
+            BackstageTextField(ref, { ref = it }, Modifier.fillMaxWidth(), label = { Text("Ref (optional)") }, singleLine = true,
                 supportingText = { Text("Leave empty to use the URL's ref or the repository's default branch.") })
-            OutlinedTextField(folders, { folders = it }, Modifier.fillMaxWidth(), label = { Text("Folders (optional, one per line)") },
+            BackstageTextField(folders, { folders = it }, Modifier.fillMaxWidth(), label = { Text("Folders (optional, one per line)") },
                 supportingText = { Text("Leave empty to use the URL's folder or the whole repository.") })
-            OutlinedTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("GitHub token (optional)") }, singleLine = true,
+            BackstageTextField(token, { token = it }, Modifier.fillMaxWidth(), label = { Text("GitHub token (optional)") }, singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), supportingText = { Text("For private repositories or rate limits. Stored encrypted on this device.") })
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = !working, onClick = {
@@ -518,12 +528,10 @@ private fun GitHubSyncSection() {
 private fun SkillSyncUnitMenu(unit: String, onUnit: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     androidx.compose.foundation.layout.Box {
-        OutlinedButton(onClick = { expanded = true }) { Text(unit) }
-        androidx.compose.material3.DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            listOf("minutes", "hours", "days").forEach { value ->
-                androidx.compose.material3.DropdownMenuItem(text = { Text(value) }, onClick = { expanded = false; onUnit(value) })
-            }
-        }
+        FilledTonalButton(onClick = { expanded = true }) { Text(unit) }
+        BackstageMenu(expanded, { expanded = false }, listOf(listOf("minutes", "hours", "days").map { value ->
+            MenuEntry(value, selected = value == unit) { onUnit(value) }
+        }))
     }
 }
 
@@ -533,21 +541,20 @@ private fun SkillEditor(state: EditorState, onCancel: () -> Unit, onSave: (Strin
     var description by remember(state) { mutableStateOf(state.description) }
     var instructions by remember(state) { mutableStateOf(state.instructions) }
     var errors by remember(state) { mutableStateOf<List<String>>(emptyList()) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(if (state.editing == null) "New skill" else "Edit ${state.editing}", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
+    Section(if (state.editing == null) "New skill" else "Edit ${state.editing}") {
+        BackstageTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true,
             supportingText = { Text("Lowercase letters, digits and hyphens, e.g. weekly-report") })
         if (name.isNotBlank() && !com.eggman.backstage.skills.SkillRules.validName(name.trim())) {
             val suggestion = com.eggman.backstage.skills.SkillRules.suggestName(name)
             if (suggestion.isNotEmpty()) TextButton(onClick = { name = suggestion }) { Text("Use \"$suggestion\"") }
         }
-        OutlinedTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Description") },
+        BackstageTextField(description, { description = it }, Modifier.fillMaxWidth(), label = { Text("Description") },
             supportingText = { Text("What it does and when to use it (the agent decides from this). ${description.length}/1024") }, minLines = 2)
-        OutlinedTextField(instructions, { instructions = it }, Modifier.fillMaxWidth(), label = { Text("Instructions (Markdown)") }, minLines = 8)
+        BackstageTextField(instructions, { instructions = it }, Modifier.fillMaxWidth(), label = { Text("Instructions (Markdown)") }, minLines = 8)
         errors.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { errors = onSave(name, description, instructions) }) { Text("Save") }
-            OutlinedButton(onClick = onCancel) { Text("Cancel") }
+            FilledTonalButton(onClick = onCancel) { Text("Cancel") }
         }
     }
 }

@@ -1,13 +1,16 @@
 package com.eggman.backstage.ui.minichat
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -25,65 +27,44 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.eggman.backstage.agent.api.Source
-import com.eggman.backstage.ui.AgentViewModel
-import com.eggman.backstage.ui.chat.ChatInputRow
-import com.eggman.backstage.ui.chat.ChatTargetRow
-import com.eggman.backstage.ui.chat.EntryRow
-import com.eggman.backstage.ui.chat.QuestionBar
 import com.eggman.backstage.agent.api.TaskStatus
-import com.eggman.backstage.agent.api.TaskSnapshot
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.host.DesktopHostExtras
 import com.eggman.backstage.notify.SessionNotification
 import com.eggman.backstage.shell.ShellLifecycle
-import com.eggman.backstage.ui.chat.Transcript
+import com.eggman.backstage.ui.AgentViewModel
+import com.eggman.backstage.ui.chat.ChatInputRow
+import com.eggman.backstage.ui.chat.ChatTargetRow
+import com.eggman.backstage.ui.chat.QuestionBar
+import com.eggman.backstage.ui.chat.transcriptItems
 import com.eggman.backstage.ui.theme.BackstageTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import androidx.lifecycle.lifecycleScope
 
 /**
  * The chat panel of the desktop popup (the MINI window's chat button): a compact bottom sheet over whatever the phone
@@ -311,7 +292,8 @@ private fun MiniChatPanel(
     val transcript by vm.transcript.collectAsState()
     val shownNotice by vm.lastSent.collectAsState()
     val view = LocalView.current
-    val current = agent.current
+    val thread by vm.threadId.collectAsState()
+    val current = com.eggman.backstage.ui.chat.ChatTasks.shown(agent, thread)
     val question = current?.question?.takeIf { current.status == TaskStatus.WAITING_FOR_USER }
     val listState = rememberLazyListState()
     LaunchedEffect(transcript.entries.size) { if (transcript.entries.isNotEmpty()) listState.scrollToItem(transcript.entries.size - 1) }
@@ -333,14 +315,14 @@ private fun MiniChatPanel(
                     val location = IntArray(2).also(view::getLocationOnScreen)
                     onTop(location[1] + coords.positionInWindow().y.toInt())
                 }
-                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                 .pointerInput(Unit) { detectTapGestures { } }
                 .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 20.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(MiniChatModel.TITLE, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(MiniChatModel.TITLE, style = MaterialTheme.typography.titleMedium)
                     Text(
                         MiniChatModel.status(agent),
                         style = MaterialTheme.typography.bodySmall,
@@ -351,27 +333,27 @@ private fun MiniChatPanel(
                 }
                 headerExtras?.invoke()
                 com.eggman.backstage.ui.chat.ThreadButtons(vm)
-                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, contentDescription = "Close chat") }
+                com.eggman.backstage.ui.components.ActionButton(Icons.Rounded.Close, "Close chat", onClose)
             }
             val showThreads by vm.showThreads.collectAsState()
             if (showThreads) {
                 com.eggman.backstage.ui.chat.ThreadList(vm, Modifier.heightIn(max = 320.dp))
             } else if (transcript.entries.isNotEmpty()) {
                 LazyColumn(
-                    Modifier.fillMaxWidth().heightIn(max = 200.dp).padding(horizontal = 14.dp),
+                    Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(horizontal = 12.dp),
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    items(transcript.entries, key = { it.id }) { EntryRow(it) }
+                    transcriptItems(transcript.entries, question?.text)
                 }
             }
+            com.eggman.backstage.ui.chat.OtherTaskBar(vm, agent)
             if (question != null) QuestionBar(question.text, question.confirm, question.choices,
                 onAnswer = { vm.answer(it, current.id, question.text) })
             extras?.invoke()
             ChatTargetRow(vm)
             ChatInputRow(vm, agent, onMic = onMic, onStopAgent = vm::stopAgent)
             shownNotice?.let {
-                Text(it, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(it, Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

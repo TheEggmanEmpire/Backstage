@@ -23,15 +23,15 @@ data class ProbeSnapshot(
     val shizuku: ShizukuState = ShizukuState.NOT_INSTALLED,
     /** Backstage is the default digital assistant (long-press power / assist gesture opens it). */
     val defaultAssistant: Boolean = false,
-    /** Device-action access already granted / usable on this device (contacts, SMS, calls, location, settings, DND). */
+    /** Device-action access already granted / usable on this device (contacts, photos, SMS, calls, location, settings, DND). */
     val deviceAccess: Set<DeviceAccess.Kind> = emptySet(),
     val deviceAccessSupported: Set<DeviceAccess.Kind> = DeviceAccess.Kind.entries.toSet(),
 )
 
-/** The last six mirror [DeviceAccess.Kind] by name (one optional item each). */
+/** From [CONTACTS] on they mirror [DeviceAccess.Kind] by name (one optional item each). */
 enum class ItemId {
     PROVIDER, PRIVILEGED, ACCESSIBILITY, NOTIFICATIONS, OVERLAY, MICROPHONE, CALENDAR, EXACT_ALARMS, BATTERY, ASSISTANT,
-    CONTACTS, SMS, PHONE, LOCATION, SYSTEM_SETTINGS, DND;
+    CONTACTS, DELETE_CONTACTS, PHOTOS, SMS, PHONE, LOCATION, SYSTEM_SETTINGS, DND;
 
     val deviceAccess: DeviceAccess.Kind? get() = DeviceAccess.Kind.entries.firstOrNull { it.name == name }
 }

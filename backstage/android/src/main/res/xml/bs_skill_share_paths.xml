@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Only the folders Backstage writes shared files to: skill zips (SkillsScreen), exported chats (ChatExport). -->
+<!-- Only the folders Backstage writes shared files to: skill zips (SkillsScreen), exported chats (ChatExport), files of a chat (file_share). -->
 <paths>
     <cache-path name="skills" path="skill-share/" />
     <cache-path name="chats" path="chat-share/" />
+    <files-path name="files" path="agent-files/" />
 </paths>

@@ -412,7 +412,10 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
     override fun ownPackages(): Set<String> = ownPackages
 
     private val remote = com.eggman.backstage.mcp.RemoteMcpTools()
-    override suspend fun remoteTools(): List<com.eggman.backstage.tools.Tool> = remote.tools(settings.remoteMcpServers)
+    /** Linux servers first: their list never waits, so a slow remote server cannot keep them away. */
+    override suspend fun remoteTools(): List<com.eggman.backstage.tools.Tool> =
+        com.eggman.backstage.mcp.StdioMcpTools.shared.tools(if (settings.linuxTools) settings.localMcpServers else emptyList()) +
+            remote.tools(settings.remoteMcpServers)
 
     override fun deviceName(): String = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}"
 }

@@ -6,7 +6,6 @@
     <string name="bs_agent_label">Backstage</string>
     <string name="bs_tile_label">Backstage voice</string>
     <string name="bs_plugin_label">Backstage task</string>
-    <string name="bs_share_label">Ask Backstage</string>
     <string name="bs_process_text_label">Ask Backstage</string>
     <string name="bs_widget_listen_label">Backstage: speak</string>
     <string name="bs_widget_listen_desc">Tap to give Backstage a voice command</string>

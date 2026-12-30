@@ -9,6 +9,8 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.view.MotionEvent
 import android.view.View
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import com.eggman.backstage.agent.AgentScreens
 import com.eggman.backstage.host.DesktopHosts
 import com.eggman.backstage.host.HiddenScreen
@@ -144,7 +146,8 @@ class HiddenScreenView(
         canvas.drawColor(Color.BLACK)
         val bitmap = frame
         if (bitmap == null) {
-            canvas.drawText(EMPTY, width / 2f, height / 2f, textPaint)
+            val lines = if (textPaint.measureText(EMPTY.joinToString(" ")) <= width) listOf(EMPTY.joinToString(" ")) else EMPTY
+            lines.forEachIndexed { i, line -> canvas.drawText(line, width / 2f, height / 2f + i * textPaint.fontSpacing, textPaint) }
             return
         }
         picture = PlayerFit.fit(width, height, displayWidth, displayHeight)
@@ -182,6 +185,7 @@ class HiddenScreenView(
         val AGENT_BLUE = Color.rgb(47, 128, 255)
         private const val ACTIVE_MS = 50L
         private const val IDLE_MS = 120L
-        private const val EMPTY = "Waiting for a picture"
+        /** One line, or two in a narrow picture. */
+        private val EMPTY = listOf("Waiting for", "a picture")
     }
 }

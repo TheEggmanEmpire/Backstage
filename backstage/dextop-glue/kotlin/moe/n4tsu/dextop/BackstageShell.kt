@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import com.eggman.backstage.entry.EntryRouter
 import com.eggman.backstage.host.DesktopHost
 import com.eggman.backstage.ui.AgentScreenActivity
+import com.eggman.backstage.shell.ShellMenu
 import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.ui.settings.SettingsCatalog
 import com.eggman.backstage.ui.settings.SettingsStores
@@ -31,6 +32,9 @@ internal object BackstageShell {
     private const val ACTION_DOWN = 0
     private const val ACTION_MOVE = 1
     private const val ACTION_UP = 2
+    /** The settings categories that may be opened by name; the same list as in lib/backstage_menu.dart. */
+    private val SECTIONS = setOf("display", "auto", "mouse", "keyboard", "apps", "interaction", "status", "device", "about")
+    private const val MAX_TITLE = 80
 
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "Backstage-shell").apply { isDaemon = true } }
@@ -97,6 +101,11 @@ internal object BackstageShell {
                     }
                     "openAgent" -> result.success(openAgent(activity,
                         call.argument<String>("screen"), call.argument<String>("group"), call.argument<Boolean>("tools") == true))
+                    "menuEntries" -> {
+                        val entries = menuEntries(call.argument<List<*>>("entries"))
+                        if (entries.isNotEmpty()) ShellMenu.setDextop(activity.applicationContext, entries)
+                        result.success(entries.isNotEmpty())
+                    }
                     "settingsGroups" -> result.success(SettingsCatalog.groups(activity))
                     "searchSettings" -> result.success(SettingsCatalog.search(activity, call.argument<String>("query").orEmpty()))
                     "onboardingDone" -> result.success(SettingsStores.get(activity).onboardingDone)
@@ -119,6 +128,13 @@ internal object BackstageShell {
         }
     }
 
+    private fun menuEntries(list: List<*>?): List<ShellMenu.Entry> = list.orEmpty().mapNotNull { row ->
+        val entry = row as? Map<*, *> ?: return@mapNotNull null
+        val id = (entry["id"] as? String)?.takeIf { it in SECTIONS } ?: return@mapNotNull null
+        val title = (entry["title"] as? String)?.trim()?.take(MAX_TITLE)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        ShellMenu.Entry(id, title)
+    }.distinctBy { it.id }
+
     private fun detach(@Suppress("UNUSED_PARAMETER") activity: Activity, engine: FlutterEngine) {
         val session = sessions.remove(engine) ?: return
         session.activity.application.unregisterActivityLifecycleCallbacks(session.lifecycle)
@@ -138,12 +154,15 @@ internal object BackstageShell {
         val page = ShellPage.parse(intent.getStringExtra(ShellPage.EXTRA)) ?: return
         val session = sessions.values.firstOrNull { it.activity === activity && (it.phoneUi || BackstageDesktopBridge.externalDesktop()) } ?: return
         intent.removeExtra(ShellPage.EXTRA)
+        val section = intent.getStringExtra(ShellPage.EXTRA_SECTION)?.takeIf { page == ShellPage.SETTINGS && it in SECTIONS }
+        intent.removeExtra(ShellPage.EXTRA_SECTION)
         // The activity is exported: only this app may start the desktop with it.
         if (page == ShellPage.START_DEXTOP && intent.getStringExtra(EntryRouter.EXTRA_TRUST) != EntryRouter.trustToken) return
-        session.pendingPage = page.wireName
-        session.channel.invokeMethod("selectPage", page.wireName, object : MethodChannel.Result {
+        val target = if (section == null) page.wireName else "${page.wireName}/$section"
+        session.pendingPage = target
+        session.channel.invokeMethod("selectPage", target, object : MethodChannel.Result {
             override fun success(result: Any?) {
-                if (result == true && session.pendingPage == page.wireName) session.pendingPage = null
+                if (result == true && session.pendingPage == target) session.pendingPage = null
             }
             override fun error(code: String, message: String?, details: Any?) = Unit
             override fun notImplemented() = Unit

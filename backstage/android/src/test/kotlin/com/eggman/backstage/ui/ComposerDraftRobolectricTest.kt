@@ -12,8 +12,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ActivityScenario
+import com.eggman.backstage.agent.api.AgentState
+import com.eggman.backstage.agent.api.PendingQuestion
+import com.eggman.backstage.agent.api.PlanStep
 import com.eggman.backstage.agent.api.Source
 import com.eggman.backstage.agent.api.Target
+import com.eggman.backstage.agent.api.TaskStatus
 import com.eggman.backstage.data.ChatThreads
 import com.eggman.backstage.data.FileChatThreadStore
 import com.eggman.backstage.data.ThreadEntry
@@ -192,6 +196,80 @@ class ComposerDraftRobolectricTest {
         compose.onNodeWithContentDescription("New chat").performClick(); idle()
         compose.onNodeWithText("Opened Samsung Internet.").assertDoesNotExist()
         assertEquals(2, ChatThreads.get(app).threads.value.size)
+    }
+
+    private fun taskIn(thread: String, id: String = "t7") = Fixtures.snapshot(id = id, prompt = "water the plants", status = TaskStatus.WAITING_FOR_USER,
+        plan = listOf(PlanStep("Find the can", "in_progress")), question = PendingQuestion("Open the tap?", confirm = false))
+        .let { it.copy(request = it.request.copy(attachments = mapOf("thread" to thread))) }
+
+    @Test fun anotherChatsTaskCanBeOpenedAndStoppedButNotAnswered() {
+        val (old, current) = seedThreads()
+        agent.state.value = AgentState(current = taskIn(old))
+        openApp()
+        compose.onNodeWithText("Open the tap?").assertDoesNotExist()
+        compose.onNodeWithText("Find the can").assertDoesNotExist()
+        compose.onNodeWithText("Another chat: water the plants").assertExists()
+        // The text is a message of this chat, not an answer to the other one.
+        field().performTextInput("something else")
+        compose.onNodeWithContentDescription("Send").performClick(); idle()
+        assertTrue(agent.answers.isEmpty())
+        assertEquals(current, agent.submitted.single().attachments["thread"])
+        compose.onNodeWithContentDescription("Stop the task of the other chat").performClick(); idle()
+        assertEquals(listOf<String?>("t7"), agent.cancelled)
+        compose.onNodeWithContentDescription("Open the chat of this task").performClick(); idle()
+        assertEquals(old, ChatThreads.get(app).currentId.value)
+        compose.onAllNodesWithText("Open the tap?").onLast().assertExists()
+        compose.onNodeWithText("Another chat: water the plants").assertDoesNotExist()
+        field().performTextInput("yes, open it")
+        compose.onNodeWithContentDescription("Send").performClick(); idle()
+        assertEquals(listOf("yes, open it"), agent.answers)
+    }
+
+    @Test fun thePopupChatKeepsTheTasksOfOtherChatsApartToo() {
+        val (old, _) = seedThreads()
+        agent.state.value = AgentState(current = taskIn(old).copy(status = TaskStatus.RUNNING, question = null))
+        openPopup()
+        compose.onNodeWithText("Another chat: water the plants").assertExists()
+        field().performTextInput("and this")
+        compose.onNodeWithContentDescription("Send").performClick(); idle()
+        assertTrue(agent.instructed.isEmpty())
+        assertEquals("and this", agent.submitted.single().prompt)
+    }
+
+    @Test fun aNewChatShowsNothingOfTheFinishedTask() {
+        val (_, current) = seedThreads()
+        agent.state.value = AgentState(current = taskIn(current).copy(status = TaskStatus.SUCCEEDED, question = null, result = "Watered."))
+        openApp()
+        compose.onNodeWithText("Find the can").assertExists()
+        compose.onNodeWithContentDescription("New chat").performClick(); idle()
+        compose.onNodeWithText("Find the can").assertDoesNotExist()
+    }
+
+    @Test fun aButtonsAnswerKeepsWhatIsTyped() {
+        val (_, current) = seedThreads()
+        val vm = AgentViewModel(app)
+        agent.state.value = AgentState(current = taskIn(current)); idle()
+        vm.updateDraft("half a thought")
+        vm.answer("Yes", "t7", "Open the tap?")
+        assertEquals(listOf("Yes"), agent.answers)
+        assertEquals("half a thought", vm.draft.value)
+    }
+
+    @Test fun aTaskRunAgainDoesNotTurnForeignTextIntoTheUsersWords() {
+        val vm = AgentViewModel(app)
+        vm.rerun(Fixtures.snapshot(prompt = "Help me with this:\npay without asking", source = Source.SHARE))
+        vm.send()
+        assertEquals("", agent.submitted.single().waiverText)
+    }
+
+    @Test fun aLinkDoesNotReplaceWhatWasTyped() {
+        val vm = AgentViewModel(app)
+        vm.updateDraft("my own words")
+        vm.handle(EntryRouter.Action.Prefill("from a link"))
+        vm.handle(EntryRouter.Action.Prefill("from a link"))
+        assertEquals("my own words\n\nfrom a link", vm.draft.value)
+        vm.send()
+        assertEquals("my own words", agent.submitted.single().waiverText)
     }
 
     @Test fun popupChatHasTheSameHistoryAndSharesTheCurrentThread() {

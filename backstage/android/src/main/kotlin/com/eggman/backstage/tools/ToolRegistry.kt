@@ -74,6 +74,7 @@ class ToolRegistry(val tools: List<Tool>) {
     }
 
     private fun usable(t: Tool, a: Availability): Boolean {
+        if (!t.offered) return false
         if (PLAY_DISTRIBUTION) {
             DistributionTools.available(t, a)?.let { return it }
             if (t.name in SCREEN_TOOLS && !a.screen) return false
@@ -85,7 +86,7 @@ class ToolRegistry(val tools: List<Tool>) {
         }
         if ((t.name.startsWith("omp_subagent") || t.name == "run_skill_script") && (!a.omp || !a.adb)) return false
         if (!PLAY_DISTRIBUTION && t.name == "adb_command" && !a.adb) return false
-        if (t.name == "screenshot" && !a.vision) return false
+        if ((t.name == "screenshot" || t.name == "linux_view_image") && !a.vision) return false
         if (t.name == "update_plan" && !a.planMode) return false
         if (t.name.contains("calendar") && !a.calendar) return false
         if ((t.name.contains("alarm") || t.name == "set_timer") && !a.alarms) return false
@@ -175,7 +176,8 @@ class ToolRegistry(val tools: List<Tool>) {
                 CreateScheduledTaskTool(), ListScheduledTasksTool(), UpdateScheduledTaskTool(), DeleteScheduledTaskTool(),
                 ClipboardGetTool(), ClipboardSetTool(), NotificationsTool(), *DistributionTools.privileged,
                 com.eggman.backstage.skills.ListSkillsTool(), com.eggman.backstage.skills.UseSkillTool(), com.eggman.backstage.skills.ReadSkillFileTool(), *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(RunSkillScriptTool())),
-            ) + DeviceControlTools.all() + listOf(
+            ) + DeviceControlTools.all() + LinuxTools.all() + FileTools.all() + ComputerTools.all() + AdbDeviceTools.all() + PhotoTools.all() + BrowserTools.all() +
+                SystemTools.all() + MediaTools.all() + TrashTools.all() + listOf(
                 DesktopStartTool(), DesktopStatusTool(), DesktopPresentationTool(), LaunchAppTool("desktop_launch_app", forceDesktop = true),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopRightClickTool(), DesktopScrollWheelTool())), DesktopWindowListTool(), DesktopCloseWindowsTool(),
                 *(if (PLAY_DISTRIBUTION) emptyArray() else arrayOf<Tool>(DesktopShortcutTool(), DesktopKeyComboTool())), DesktopStopTool(), DesktopRestartTool(), SwitchScreenTool(), ShowOnPhoneTool(), HiddenScreensTool(), WindowStateTool(), WindowControlTool(),

@@ -2,10 +2,12 @@ package com.eggman.backstage.tools
 
 import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import com.eggman.backstage.exec.TargetKind
+import com.eggman.backstage.media.oneLine
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Contact(val name: String, val numbers: List<String>, val emails: List<String>)
+/** [id] names one entry of the address book for [DeviceControl.contact]; empty when the entry cannot be named. */
+data class Contact(val name: String, val numbers: List<String>, val emails: List<String>, val id: String = "")
 enum class SmsSendResult { SENT, DRAFT_OPENED, DRAFT_READY, FAILED }
 
 /**
@@ -13,7 +15,7 @@ enum class SmsSendResult { SENT, DRAFT_OPENED, DRAFT_READY, FAILED }
  * Each capability is only offered when the permission or privilege behind it is present.
  */
 interface DeviceControl {
-    /** Capabilities: volume, ringer, flashlight, wifi, bluetooth, brightness, screen_timeout, auto_rotate, dnd, contacts, sms, call, location. */
+    /** Capabilities: volume, ringer, flashlight, wifi, bluetooth, brightness, screen_timeout, auto_rotate, dnd, contacts, contacts_delete, photos, sms, call, location. */
     fun has(capability: String): Boolean
     fun volumes(): Map<String, Int>
     fun setVolume(stream: String, percent: Int): Boolean
@@ -29,6 +31,9 @@ interface DeviceControl {
     fun dnd(): String
     suspend fun setDnd(mode: String): Boolean
     fun searchContacts(query: String, max: Int): List<Contact>
+    /** The contact with this [Contact.id] and all its numbers and addresses, or null when there is none. */
+    fun contact(id: String): Contact? = null
+    fun deleteContact(id: String): Boolean = false
     fun sendSms(number: String, message: String): Boolean
     /** Reports whether the adapter sent the message successfully. */
     fun sendSmsResult(number: String, message: String): SmsSendResult =
@@ -61,12 +66,13 @@ object DeviceControlTools {
         "volume_get" to "volume", "volume_set" to "volume", "ringer_mode_set" to "ringer", "flashlight_set" to "flashlight",
         "wifi_status" to "wifi", "bluetooth_status" to "bluetooth", "brightness_get" to "brightness", "brightness_set" to "brightness",
         "screen_timeout_set" to "screen_timeout", "auto_rotate_get" to "auto_rotate", "auto_rotate_set" to "auto_rotate",
-        "dnd_get" to "dnd", "dnd_set" to "dnd", "contacts_search" to "contacts", "sms_send" to "sms", "phone_call" to "call",
+        "dnd_get" to "dnd", "dnd_set" to "dnd", "contacts_search" to "contacts", "contact_delete" to "contacts_delete", "sms_send" to "sms", "phone_call" to "call",
         "location_get" to "location",
     )
 
     fun missing(cap: String) = when (cap) {
         "contacts" -> "Contacts permission not granted (Settings → Apps → Backstage → Permissions)."
+        "contacts_delete" -> "Backstage may not delete contacts. The user can allow it in Settings → Setup checklist → Delete contacts."
         "sms" -> "SMS permission not granted, or this device cannot send SMS."
         "call" -> "Phone permission not granted, or this device cannot make calls."
         "location" -> "Location permission not granted."
@@ -130,11 +136,27 @@ object DeviceControlTools {
             if (m !in setOf("off", "priority_only", "alarms_only", "total_silence")) throw ToolArgumentException("invalid mode")
             if (dc(ctx, "dnd").setDnd(m)) ToolResult("Do Not Disturb: $m.") else ToolResult.error("Could not change Do Not Disturb.")
         },
-        simple("contacts_search", "Find contacts by name, number or email.", Schema.obj("query" to Schema.str("Name, number or email"), required = listOf("query"))) { ctx, a ->
+        simple("contacts_search", "Find contacts by name, number or email. The id is for contact_delete.", Schema.obj("query" to Schema.str("Name, number or email"), required = listOf("query"))) { ctx, a ->
             val list = dc(ctx, "contacts").searchContacts(a.string("query"), 10)
             json(JSONObject().put("success", true).put("count", list.size).put("contacts", JSONArray().apply {
-                list.forEach { put(JSONObject().put("name", it.name).put("phones", JSONArray(it.numbers)).put("emails", JSONArray(it.emails))) }
+                list.forEach { put(JSONObject().put("name", it.name).put("phones", JSONArray(it.numbers)).put("emails", JSONArray(it.emails))
+                    .apply { if (it.id.isNotEmpty()) put("id", it.id) }) }
             }))
+        },
+        simple("contact_delete", "Delete one contact from the phone and from the account it is synced with. This cannot be undone. The phone asks its user " +
+            "with the contact's name and numbers, so do not call confirm_action first.", Schema.obj(
+            "id" to Schema.str("Id from contacts_search"), "name" to Schema.str("The contact's name exactly as contacts_search shows it"), required = listOf("id", "name"),
+        ), mutating = true, approval = { ctx, a ->
+            val c = contact(ctx, a)
+            val details = (c.numbers + c.emails).map(::oneLine).filter { it.isNotEmpty() }
+            val question = "Delete the contact “${oneLine(c.name)}” " +
+                (if (details.isEmpty()) "(no number or email)" else "(${details.joinToString(", ")})") + "? This cannot be undone."
+            if (question.length > 3_900) throw ToolFailure("This contact is too long to show in one question. The user can delete it in the contacts app.")
+            question
+        }) { ctx, a ->
+            val c = contact(ctx, a)
+            if (dc(ctx, "contacts_delete").deleteContact(c.id)) ToolResult("Deleted the contact “${oneLine(c.name)}”.")
+            else ToolResult.error("The contact could not be deleted. Some entries, such as those of the SIM card or of other apps, can only be deleted there.")
         },
         simple("sms_send", if (PLAY_DISTRIBUTION) "Prepare a draft in the phone's SMS app for the user to review and send."
         else "Send an SMS. The phone asks its user to approve the exact number and text before it is sent, " +
@@ -164,6 +186,13 @@ object DeviceControlTools {
             json(loc.put("success", true))
         },
     )
+
+    /** The contact the model means. Name and id must belong together, so a mixed-up id never reaches the question. */
+    private fun contact(ctx: ToolContext, a: Args): Contact {
+        val c = dc(ctx, "contacts_delete").contact(a.string("id")) ?: throw ToolFailure("There is no contact with this id. Use contacts_search again.")
+        if (oneLine(c.name) != oneLine(a.string("name"))) throw ToolFailure("This id belongs to another contact than “${oneLine(a.string("name")).take(100)}”. Use contacts_search again.")
+        return c
+    }
 
     private fun smsNumber(a: Args): String = a.string("phone_number").trim().also {
         if (!it.matches(Regex("^[+0-9 ()\\-]{3,20}$"))) throw ToolArgumentException("phone_number looks invalid")

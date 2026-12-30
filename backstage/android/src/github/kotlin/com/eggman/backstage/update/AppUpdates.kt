@@ -12,6 +12,13 @@ import com.eggman.backstage.ui.AgentScreenActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -49,6 +56,11 @@ object AppUpdates {
     internal fun repository(context: Context): UpdateRepository = instance ?: synchronized(this) {
         instance ?: UpdateRepository(context.applicationContext).also { instance = it }
     }
+
+    /** Whether the last check found a newer version; it never starts a check itself. */
+    fun available(context: Context): Flow<Boolean> =
+        if (!enabled(context)) flowOf(false)
+        else flow { emitAll(repository(context).state.map { it.newer }) }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     fun start(context: Context) {
         if (!enabled(context)) return

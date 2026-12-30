@@ -2,18 +2,20 @@ package com.eggman.backstage.ui.routines
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FormatListNumbered
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,7 +42,13 @@ import com.eggman.backstage.routines.RoutineResult
 import com.eggman.backstage.routines.RoutineRunRequest
 import com.eggman.backstage.routines.RoutineTools
 import com.eggman.backstage.routines.RoutineValues
-import com.eggman.backstage.ui.BackstageCard
+import com.eggman.backstage.ui.Section
+import com.eggman.backstage.ui.components.ActionButton
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.Emphasis
+import com.eggman.backstage.ui.components.ListRow
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.MoreButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -63,7 +71,6 @@ internal object RoutineUi {
     }
 }
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun RoutinesSection() {
     val context = LocalContext.current
@@ -73,27 +80,24 @@ fun RoutinesSection() {
     var selected by remember { mutableStateOf<Pair<Routine, Dialog>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val routines = remember(version) { store.list() }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Routines", style = MaterialTheme.typography.titleLarge)
-        if (routines.isEmpty()) Text("Ask the agent to save a task’s device steps as a routine.")
+    Section("Routines") {
+        if (routines.isEmpty()) Text("Ask the agent to save a task’s device steps as a routine.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         RoutineRunStatus()
         message?.let { Text(it) }
         routines.forEach { routine ->
             val blocked = RoutinePlayer.blockedTarget(routine.target, BuildConfig.PLAY_DISTRIBUTION)
-            BackstageCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(routine.name, style = MaterialTheme.typography.titleMedium)
-                    Text("${routine.target.label} · ${routine.steps.size} steps", style = MaterialTheme.typography.bodySmall)
-                    if (blocked != null) Text(blocked)
-                    FlowRow {
-                        TextButton(onClick = { selected = routine to Dialog.STEPS }) { Text("Steps") }
-                        TextButton(onClick = { selected = routine to Dialog.EDIT }) { Text("Edit") }
-                        TextButton(onClick = { selected = routine to Dialog.DELETE }) { Text("Delete") }
-                        TextButton(enabled = blocked == null, onClick = {
-                            message = RoutineShortcuts.pin(context, routine)
-                        }) { Text("Pin") }
-                        FilledTonalButton(enabled = blocked == null, onClick = { selected = routine to Dialog.RUN }) { Text("Run") }
-                    }
+            ListRow(routine.name, detail = "${routine.target.label} · ${routine.steps.size} steps", problem = blocked, onClickLabel = "Steps",
+                onClick = { selected = routine to Dialog.STEPS }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionButton(Icons.Rounded.PlayArrow, "Run ${routine.name}", { selected = routine to Dialog.RUN }, emphasis = Emphasis.TONAL, enabled = blocked == null)
+                    MoreButton("More for ${routine.name}", listOf(
+                        listOf(
+                            MenuEntry("Steps", Icons.Outlined.FormatListNumbered) { selected = routine to Dialog.STEPS },
+                            MenuEntry("Edit", Icons.Outlined.Edit) { selected = routine to Dialog.EDIT },
+                            MenuEntry("Pin", Icons.Outlined.PushPin, enabled = blocked == null) { message = RoutineShortcuts.pin(context, routine) },
+                        ),
+                        listOf(MenuEntry("Delete", Icons.Outlined.Delete, destructive = true) { selected = routine to Dialog.DELETE }),
+                    ))
                 }
             }
         }
@@ -162,9 +166,9 @@ private fun EditRoutine(
         title = { Text("Edit routine") },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
+                BackstageTextField(name, { name = it }, label = { Text("Name") }, singleLine = true)
                 blanks.forEachIndexed { i, blank ->
-                    OutlinedTextField(blank.default, { value ->
+                    BackstageTextField(blank.default, { value ->
                         blanks = blanks.toMutableList().apply { this[i] = blank.copy(default = value) }
                     }, label = { Text("{${blank.name}} default") })
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -199,7 +203,7 @@ internal fun RunRoutineDialog(routine: Routine, dismiss: () -> Unit, onStarted: 
                 Text("${routine.target.label} · ${routine.steps.size} steps")
                 blocked?.let { Text(it) }
                 routine.blanks.forEach { blank ->
-                    OutlinedTextField(values[blank.name].orEmpty(), { values = values + (blank.name to it) },
+                    BackstageTextField(values[blank.name].orEmpty(), { values = values + (blank.name to it) },
                         label = { Text(blank.name) }, modifier = Modifier.fillMaxWidth())
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

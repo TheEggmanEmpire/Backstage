@@ -417,6 +417,7 @@ object SubAgentPrompt {
         - screen=own for independent app tasks that can run in parallel. Each subagent gets a separate per-app screen.
           Give them different apps. If a per-app screen is unavailable, choose shared when the task needs a screen.
         - screen=shared when the helper needs your current app state. Shared-screen subagents take turns with you.
+        - All agents share this chat's files and Linux workspace: give parallel helpers different folders or files.
         - The default model comes from Settings. Supply model and optionally provider to use another configured model.
         - wait_subagents collects results (it also returns their messages); message_subagent sends one more instruction;
           list_subagents shows who does what; stop_subagent ends one. At most ${SubAgentManager.MAX_RUNNING} run at once.
@@ -437,6 +438,7 @@ object SubAgentPrompt {
         } else {
             append("You have no access to the device screen; use the other tools. ")
         }
+        append("The chat's files and Linux workspace are shared with the main agent and other subagents: work in a subfolder of your own and name the files that matter in your result. ")
         append("Use message_parent only for something the main agent needs before you are done. ")
         append("End with finish and a complete, self-contained result: the main agent sees only that summary.")
     }

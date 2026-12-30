@@ -18,6 +18,7 @@ import com.eggman.backstage.llm.StopReason
 import com.eggman.backstage.llm.ToolChoice
 import com.eggman.backstage.llm.Usage
 import com.eggman.backstage.tools.AgentHooks
+import com.eggman.backstage.tools.Args
 import com.eggman.backstage.tools.SensitiveActionGuard
 import com.eggman.backstage.tools.ToolContext
 import com.eggman.backstage.tools.ToolRegistry
@@ -430,7 +431,7 @@ class AgentLoop(
             // the user is asked right here, worded from the tool and the element (no confirm_action round
             // trip through the model); a refusal ends the task as before.
             val question = config.guard.approvalQuestion(step, call.name, el?.label?.takeIf { it.isNotBlank() } ?: el?.description,
-                args.optBoolean("submit"), hint, args.optString("text").takeIf { it.isNotEmpty() },
+                Args(args).bool("submit", false), hint, args.optString("text").takeIf { it.isNotEmpty() },
                 exec?.lastScreen?.foregroundPackage)
             if (question != null && !hooks.confirm(question)) {
                 return ToolResult.error("Not done: the user did not approve “$question”. Do not retry it unless the user asks again.")
@@ -543,7 +544,7 @@ class AgentLoop(
         suspend fun finalObservation(): ToolResult? {
             val exec = executorPeek(call) ?: return null
             // Secret steps intentionally return no screen; a sequence must preserve that boundary.
-            if (parsed.any { (name, args) -> name == "type_text" && (args.optBoolean("secret") || args.opt("text") is JSONObject) }) {
+            if (parsed.any { (name, args) -> name == "type_text" && (Args(args).bool("secret", false) || args.opt("text") is JSONObject) }) {
                 com.eggman.backstage.tools.Observe.invalidate(exec)
                 return null
             }

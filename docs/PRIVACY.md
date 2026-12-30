@@ -1,6 +1,6 @@
 # Backstage privacy policy
 
-Last updated: 26 December 2026. Applies to Backstage.
+Last updated: 30 December 2026. Applies to Backstage.
 Publisher: TheEggmanEmpire. Source and contact: [project repository](https://github.com/TheEggmanEmpire/Backstage).
 Do not post private information in a public GitHub issue.
 
@@ -52,6 +52,25 @@ on your device or local network, depending on where that endpoint runs.
 - **Device tools:** with applicable permissions and user-enabled tools, tasks can access location, contacts,
   calendar events, installed-app information and device status. Relevant results can enter AI context or be
   returned to an authorized MCP client. Grant only permissions needed for your tasks.
+- **Photos and shared files:** with photo access (GitHub build), tasks can list, view, copy and, after your approval and
+  Android's own confirmation, delete photos and videos. Finding photos by place reads the location stored in the
+  picture on the device. In the Play build, tasks only see photos you pick. Files you share with Backstage are copied
+  into the chat's private folder and removed with the chat. A picture or file content the agent opens goes to your
+  selected AI endpoint.
+- **Recordings:** transcription runs on the device with a downloaded speech model. The text can then enter AI context.
+- **Linux and folders:** commands and files of the agent's Linux work stay on the device unless a command sends them
+  somewhere. Linux sees only the phone folders you pick, or the whole shared storage if you allowed that. The Trash
+  for deleted files is in app-private storage or beside the protected folder; entries are removed after 30 days.
+- **Your computers:** if you add one, its address, user name and password or key are stored on the device and used only
+  to connect to it over SSH. The output of commands and files read there can enter AI context. A settings export
+  contains these credentials in readable form.
+- **Other Android devices:** the agent searches the local network for devices with ADB debugging only when a task uses
+  this. Commands, files and screenshots go directly between the devices; output and screenshots can enter AI context.
+  The key other devices trust is kept in the phone's Linux.
+- **Agent browser:** pages the agent opens are loaded directly from their sites, which receive your IP address and set
+  cookies in the agent's own browser. Addresses in your local network are refused unless you name them; because Android
+  does not report every redirect and connection, this lowers the risk that a hostile website reaches your network but
+  does not rule it out. You can clear the browser's cookies, website storage and cache in Settings.
 - **Notification rules:** with notification access, Backstage reads incoming notifications on the device to match
   them against your rules. Only a notification that matches is passed to a task: its app, title, sender and text,
   with recognized one-time codes masked, then go to the selected AI endpoint. A reply is sent through the
@@ -69,7 +88,8 @@ on your device or local network, depending on where that endpoint runs.
   Remote hosts can receive your IP address and ordinary request metadata.
 - **MCP and automation:** the optional local HTTP MCP server uses a bearer token and binds to loopback by
   default. Enabling LAN access allows token holders on the network to call enabled tools and receive their
-  results. Configured remote MCP servers receive the tool arguments you authorize and return results that
+  results. MCP servers you run in the phone's Linux are programs with the access of that
+  Linux. Configured remote MCP servers receive the tool arguments you authorize and return results that
   may enter AI context. Local broadcasts and automation integrations can also exchange task data. Disable
   unused connections and keep tokens private.
 - **Desktop integrations:** Dextop's Cast and other optional integrations communicate with the chosen devices

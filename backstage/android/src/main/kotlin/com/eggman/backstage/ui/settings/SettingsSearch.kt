@@ -15,6 +15,8 @@ internal enum class SettingsGroup(val title: String, val subtitle: String, val a
     SCREEN("Screen & screenshots", "Control what the model sees and how the agent's actions are shown."),
     ACCESSIBILITY("Accessibility & modules", "Manage accessibility access and optional weather, search and calendar tools."),
     VOICE("Voice", "Speak tasks, hear replies and set up on-device wake-word recognition."),
+    LINUX("Linux, files & browser", "Let the agent use Linux, protect folders, and manage its browser."),
+    COMPUTERS("Computers & devices", "Let the agent use your computers over SSH and your other Android devices over ADB."),
     BUBBLE("Bubble", "Choose the floating chat button and how task results appear."),
     CONNECTIONS("Connections (MCP)", "Connect external clients to Backstage and give the agent remote tools."),
     AUTOMATION("Automation", "Connect Tasker, MacroDroid and Android broadcasts."),
@@ -174,6 +176,18 @@ internal object SettingsSearch {
         omp("Enable Termux pairing", "Allow Termux to fetch runtime and provider keys; Copy setup line or Rotate pairing.", "terminal shell setup secret credential password")
         omp("Shell access (uid 2000)", "Allow Termux pairing token holders to request shell-user commands.", "terminal adb command permission security")
         omp("Termux shell approvals", "Ask each time or Auto for Termux shell commands.", "approve permission safety dangerous command terminal")
+        fun linux(t: String, d: String, k: String) = entry(SettingsGroup.LINUX, t, d, k)
+        linux("Linux tools", "Let the agent run commands and edit files in the phone's Linux.", "linux shell terminal debian command bash")
+        linux("Run Linux commands without asking", "Ask each time or Auto for the agent's Linux commands.", "auto approve permission shell")
+        linux("Linux for the agent", "Which installed Linux the agent works in.", "container distribution")
+        linux("Phone commands in Linux", "Use the agent's phone functions from Linux scripts.", "phone cli script bridge")
+        linux("Folders and rules", "Phone folders Linux can use: full access, no deleting or read only.", "mount folder storage protect delete write")
+        linux("Trash", "Files deleted in protected folders can be restored.", "restore deleted undelete recycle")
+        linux("Agent browser", "Scripts, cookies and downloads of the agent's own browser.", "javascript cookies download webview clear")
+        entry(SettingsGroup.COMPUTERS, "Your computers", "Add a Mac, Linux or Windows computer the agent can use over SSH.", "ssh remote server host key password")
+        entry(SettingsGroup.COMPUTERS, "Other Android devices", "Let the agent use your other phones, tablets and TVs over ADB.", "adb wireless debugging pair pairing code install apk tablet tv auto approve")
+        entry(SettingsGroup.COMPUTERS, "Run commands on computers without asking", "Ask each time or Auto for commands on your computers.", "ssh auto approve permission")
+        entry(SettingsGroup.CONNECTIONS, "MCP servers in Linux", "Run MCP servers as programs inside the phone's Linux.", "stdio local npx uvx python node")
         entry(SettingsGroup.UPDATES, "App updates", "Installed and latest versions, last check, Check now and Update.", "upgrade release download install apk github version checksum notification")
         about("Backup", "Save or restore all Backstage settings and user skills as a .zip file.", "export import restore save archive zip")
         about("Export settings", "Write a backup containing readable API keys and tokens.", "backup save export zip archive")

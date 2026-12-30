@@ -1,16 +1,13 @@
 package com.eggman.backstage.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -22,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.llm.FreeModels
+import com.eggman.backstage.ui.ToggleRow
 
 /** "1M", "256K", "131K": a context window as the model menu shows it. */
 internal fun ctxLabel(tokens: Long): String = when {
@@ -55,13 +53,7 @@ internal fun FreeModelsBox(store: BackstageSettingsStore) {
         }
         onDispose { stop() }
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Free models", style = MaterialTheme.typography.labelLarge)
-            Text(if (on) "On: no account or key needed." else "Off: free models are not offered.", style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(on, { on = it; store.freeModelsEnabled = it })
-    }
+    ToggleRow("Free models", if (on) "On: no account or key needed." else "Off: free models are not offered.", on) { on = it; store.freeModelsEnabled = it }
     Text("These providers may log prompts and use them for training. Don't send sensitive data.",
         color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
     if (!on) return

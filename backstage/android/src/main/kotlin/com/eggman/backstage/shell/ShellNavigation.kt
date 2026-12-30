@@ -9,6 +9,8 @@ enum class ShellPage(val wireName: String) {
     LINUX("linux"), SETTINGS("settings");
     companion object {
         const val EXTRA = "com.eggman.backstage.extra.SHELL_PAGE"
+        /** With [SETTINGS]: the id of the Dextop settings category to show ([ShellMenu.Entry.id]). */
+        const val EXTRA_SECTION = "com.eggman.backstage.extra.SHELL_SECTION"
         fun parse(value: String?): ShellPage? = entries.firstOrNull { it.wireName == value }
     }
 }

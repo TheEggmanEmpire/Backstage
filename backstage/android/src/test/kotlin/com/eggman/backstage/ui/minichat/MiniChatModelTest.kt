@@ -56,6 +56,11 @@ class MiniChatModelTest {
         assertEquals("Question: Which calendar?", MiniChatModel.status(AgentState(current = waiting)))
     }
 
+    @Test fun aFinishedTaskLeavesNoStatusInTheTitle() {
+        for (status in listOf(TaskStatus.FAILED, TaskStatus.SUCCEEDED, TaskStatus.CANCELLED))
+            assertEquals(MiniChatModel.IDLE_STATUS, MiniChatModel.status(AgentState(current = snapshot(status = status, result = "No network"))))
+    }
+
     @Test fun recentConversationJoinsHistoryAndTheLiveTaskNewestLast() {
         val old = snapshot(id = "h1", prompt = "Check mail", status = TaskStatus.SUCCEEDED, result = "3 new mails")
         val failed = snapshot(id = "h2", prompt = "Book a table", status = TaskStatus.FAILED, result = "No network")

@@ -1,6 +1,5 @@
 package com.eggman.backstage.ui.report
 
-import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
 import android.content.ActivityNotFoundException
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +12,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +38,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.eggman.backstage.BuildConfig.PLAY_DISTRIBUTION
+import com.eggman.backstage.ui.components.BackstageMenu
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.MenuEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -67,11 +71,11 @@ fun ReportableAiResponse(response: String, taskId: String?, content: @Composable
                 onLongClick(label = "AI response options") { menu = true; true }
                 customActions = listOf(CustomAccessibilityAction("Report response") { drafting = true; true })
             })
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Copy") }, onClick = { menu = false; com.eggman.backstage.ui.chat.ChatExport.copy(context, response) })
-            DropdownMenuItem(text = { Text(if (PLAY_DISTRIBUTION) "Report this AI response" else "Report response") }, onClick = { menu = false; error = null; drafting = true })
-            DropdownMenuItem(text = { Text("Saved reports") }, onClick = { menu = false; history = true })
-        }
+        BackstageMenu(menu, { menu = false }, listOf(listOf(
+            MenuEntry("Copy", Icons.Outlined.ContentCopy) { com.eggman.backstage.ui.chat.ChatExport.copy(context, response) },
+            MenuEntry(if (PLAY_DISTRIBUTION) "Report this AI response" else "Report response", Icons.Outlined.Flag) { error = null; drafting = true },
+            MenuEntry("Saved reports", Icons.Outlined.History) { history = true },
+        )))
     }
     if (drafting) ReportDraftDialog(response, busy, error,
         onDismiss = { if (!busy) drafting = false },
@@ -118,7 +122,7 @@ private fun ReportDraftDialog(
                         Text(item.label, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
-                OutlinedTextField(value = note, onValueChange = { if (it.length <= AiContentReport.MAX_NOTE_CHARS) note = it },
+                BackstageTextField(value = note, onValueChange = { if (it.length <= AiContentReport.MAX_NOTE_CHARS) note = it },
                     label = { Text("Optional note") }, supportingText = { Text("${note.length}/${AiContentReport.MAX_NOTE_CHARS}") },
                     enabled = !busy, maxLines = 4, modifier = Modifier.fillMaxWidth())
                 Text("Review for private information before sharing. The report includes only this response, category, note, time and task reference.",
@@ -222,9 +226,9 @@ private fun ReportDestinationsDialog(
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { Text("Report destinations") }, text = {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Optional email addresses, saved only on this device. Use an address published by the maintainer or your provider. No email is sent automatically; no provider API key is used.")
-            OutlinedTextField(maintainer, { maintainer = it }, enabled = !busy, label = { Text("Maintainer email (optional)") },
+            BackstageTextField(maintainer, { maintainer = it }, enabled = !busy, label = { Text("Maintainer email (optional)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(provider, { provider = it }, enabled = !busy, label = { Text("Provider reporting email (optional)") },
+            BackstageTextField(provider, { provider = it }, enabled = !busy, label = { Text("Provider reporting email (optional)") },
                 singleLine = true, modifier = Modifier.fillMaxWidth())
             if (!valid) Text("Enter one email address per field, or leave it blank.", color = MaterialTheme.colorScheme.error)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

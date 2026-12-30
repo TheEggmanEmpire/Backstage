@@ -57,7 +57,7 @@ fun PlayPermissionChecklist(modifier: Modifier = Modifier) {
 
     fun act(id: ItemId) {
         when (id) {
-            ItemId.PROVIDER, ItemId.PRIVILEGED, ItemId.ACCESSIBILITY, ItemId.SMS -> Unit
+            ItemId.PROVIDER, ItemId.PRIVILEGED, ItemId.ACCESSIBILITY, ItemId.SMS, ItemId.DELETE_CONTACTS, ItemId.PHOTOS -> Unit
             ItemId.NOTIFICATIONS -> permissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             ItemId.OVERLAY -> context.startActivity(Overlay.permissionIntent(context))
             ItemId.MICROPHONE -> permissions.launch(arrayOf(Manifest.permission.RECORD_AUDIO))

@@ -38,6 +38,8 @@ class AndroidDeviceControl(
             "brightness", "auto_rotate", "screen_timeout" -> canWriteSettings()
             "flashlight" -> pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
             "contacts" -> granted(Manifest.permission.READ_CONTACTS)
+            "contacts_delete" -> granted(Manifest.permission.READ_CONTACTS) && granted(Manifest.permission.WRITE_CONTACTS)
+            "photos" -> com.eggman.backstage.media.AndroidPhotoLibrary(context).allowed
             "sms" -> SmsTransport.available(context)
             "call" -> granted(Manifest.permission.CALL_PHONE) && pm.hasSystemFeature(PackageManager.FEATURE_TELEPHONY_CALLING)
             "location" -> granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -135,23 +137,38 @@ class AndroidDeviceControl(
         return Privileged.exec("cmd", "notification", "set_dnd", arg).ok
     }
 
-    override fun searchContacts(query: String, max: Int): List<Contact> {
+    override fun searchContacts(query: String, max: Int): List<Contact> =
+        contacts(Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(query)), max)
+
+    override fun contact(id: String): Contact? = lookupUri(id)?.let { contacts(it, 1).firstOrNull() }
+
+    /** Null for a text that is no [Contact.id]. The lookup key finds the entry even when a sync has given it another number. */
+    private fun lookupUri(id: String): Uri? {
+        val number = id.substringBefore('/').toLongOrNull()?.takeIf { it > 0 } ?: return null
+        val key = id.substringAfter('/', "").takeIf { it.isNotEmpty() && '/' !in it } ?: return null
+        return ContactsContract.Contacts.getLookupUri(number, key)
+    }
+
+    override fun deleteContact(id: String): Boolean = lookupUri(id)?.let { uri ->
+        runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
+    } == true
+
+    private fun contacts(uri: Uri, max: Int): List<Contact> {
         val cr = context.contentResolver
-        val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_FILTER_URI, Uri.encode(query))
-        val ids = ArrayList<Pair<Long, String>>()
-        cr.query(uri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { c ->
-            while (c.moveToNext() && ids.size < max) ids += c.getLong(0) to c.getString(1).orEmpty()
+        val found = ArrayList<Triple<Long, String, String>>()
+        cr.query(uri, arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY, ContactsContract.Contacts.LOOKUP_KEY), null, null, null)?.use { c ->
+            while (c.moveToNext() && found.size < max) found += Triple(c.getLong(0), c.getString(1).orEmpty(), c.getString(2).orEmpty())
         }
-        return ids.map { (id, name) ->
+        return found.map { (id, name, key) ->
             val phones = cr.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
                 "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?", arrayOf(id.toString()), null)?.use { c ->
-                buildList { while (c.moveToNext()) add(c.getString(0)) }
+                buildList { while (c.moveToNext()) add(c.getString(0).orEmpty()) }
             }.orEmpty()
             val emails = cr.query(ContactsContract.CommonDataKinds.Email.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Email.ADDRESS),
                 "${ContactsContract.CommonDataKinds.Email.CONTACT_ID} = ?", arrayOf(id.toString()), null)?.use { c ->
-                buildList { while (c.moveToNext()) add(c.getString(0)) }
+                buildList { while (c.moveToNext()) add(c.getString(0).orEmpty()) }
             }.orEmpty()
-            Contact(name, phones.distinct(), emails.distinct())
+            Contact(name, phones.distinct(), emails.distinct(), if (key.isEmpty()) "" else "$id/$key")
         }
     }
 

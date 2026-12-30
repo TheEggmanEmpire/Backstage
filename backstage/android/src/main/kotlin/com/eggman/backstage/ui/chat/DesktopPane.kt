@@ -2,7 +2,6 @@ package com.eggman.backstage.ui.chat
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -10,23 +9,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.StopCircle
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +40,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -66,6 +58,11 @@ import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.ui.AgentViewModel
 import com.eggman.backstage.ui.Choice
 import com.eggman.backstage.ui.ChoiceMenu
+import com.eggman.backstage.ui.components.ActionButton
+import com.eggman.backstage.ui.components.Emphasis
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.MoreButton
+import com.eggman.backstage.ui.components.SplitActionButton
 import com.eggman.backstage.ui.desktop.DesktopSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,6 +83,9 @@ object DesktopPaneRules {
     const val START = "Start"
     const val START_BACKGROUND = "Backstage (background, for the agent)"
     const val START_DEXTOP = "Dextop (normal, full screen)"
+    const val START_MENU = "Ways to start the desktop"
+    const val FULL = "Full screen"
+    const val POP_OUT = "Pop out"
     const val STOP = "Stop the desktop"
     const val BACKGROUND = "Play in background"
     const val OPTIONS = "Launcher, workspaces and orientation"
@@ -171,10 +171,10 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier, scre
         onDispose { host.removeListener(listener) }
     }
     if (geometry != null && host.externalDesktop()) {
-        Row(modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Using Samsung DeX on the external monitor", Modifier.weight(1f).padding(vertical = 12.dp),
-                style = MaterialTheme.typography.labelLarge)
-            if (pages) TextButton(onClick = { DesktopSettings.open(context) }) { Text("Options") }
+        StageCard(modifier) {
+            StageHeader(Icons.Outlined.DesktopWindows, "Using Samsung DeX on the external monitor", null) {
+                if (pages) FilledTonalButton(onClick = { DesktopSettings.open(context) }) { Text("Options") }
+            }
         }
         return
     }
@@ -280,47 +280,43 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier, scre
                 emptyList())
         }
     }
-    Column(modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${DesktopPaneRules.TITLE} · ${DesktopPaneRules.status(presentation)}", Modifier.weight(1f),
-                style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val small = Modifier.size(40.dp)
-            if (presentation == Presentation.NONE) StartButton(starting, pages, ::start) {
+    val stopped = presentation == Presentation.NONE
+    StageCard(modifier) {
+        StageHeader(Icons.Outlined.DesktopWindows, DesktopPaneRules.TITLE, DesktopPaneRules.status(presentation).replaceFirstChar(Char::uppercase)) {
+            val options = if (pages) MenuEntry(DesktopPaneRules.OPTIONS, Icons.Outlined.Tune) { DesktopSettings.open(context) } else null
+            if (stopped) StartButton(starting, ::start, options) {
                 ShellLifecycle.expectFullScreen()
                 DesktopSettings.open(context, ShellPage.START_DEXTOP)
+            } else {
+                val away = presentation != Presentation.IN_APP && playsHere
+                if (away) ActionButton(Icons.Rounded.PlayArrow, DesktopPaneRules.SHOW_HERE, { userMovedIt = false; present(Presentation.IN_APP) }, STAGE_BUTTON, Emphasis.TONAL)
+                else ActionButton(Icons.Rounded.Fullscreen, DesktopPaneRules.FULL, { present(Presentation.FULL) }, STAGE_BUTTON, Emphasis.TONAL)
+                ActionButton(Icons.Rounded.Stop, DesktopPaneRules.STOP, { host.stopDesktop() }, STAGE_BUTTON, Emphasis.DANGER)
+                MoreButton("More for the desktop", listOf(
+                    listOfNotNull(
+                        MenuEntry(DesktopPaneRules.FULL, Icons.Rounded.Fullscreen) { present(Presentation.FULL) }.takeIf { away },
+                        MenuEntry(DesktopPaneRules.POP_OUT, Icons.Outlined.PictureInPictureAlt) { moveAway(Presentation.MINI) },
+                        MenuEntry(DesktopPaneRules.BACKGROUND, Icons.Outlined.VisibilityOff) { moveAway(Presentation.HIDDEN) }.takeIf { presentation != Presentation.HIDDEN },
+                        MenuEntry(DesktopPaneRules.REFRESH, Icons.Rounded.Refresh) { refreshPicture() }.takeIf { presentation == Presentation.IN_APP },
+                    ),
+                    listOfNotNull(options),
+                ), STAGE_BUTTON)
             }
-            else {
-                if (presentation != Presentation.IN_APP && playsHere) {
-                    IconButton(onClick = { userMovedIt = false; present(Presentation.IN_APP) }, small) { Icon(Icons.Default.PlayArrow, DesktopPaneRules.SHOW_HERE) }
-                }
-                IconButton(onClick = { present(Presentation.FULL) }, small) { Icon(Icons.Default.Fullscreen, "Full screen") }
-                IconButton(onClick = { moveAway(Presentation.MINI) }, small) { Icon(Icons.Default.PictureInPictureAlt, "Pop out") }
-                IconButton(onClick = { host.stopDesktop() }, small) { Icon(Icons.Default.StopCircle, DesktopPaneRules.STOP) }
-            }
-            val entries = buildList<Pair<String, () -> Unit>> {
-                if (presentation == Presentation.IN_APP) add(DesktopPaneRules.REFRESH to { refreshPicture() })
-                if (presentation != Presentation.NONE && presentation != Presentation.HIDDEN) add(DesktopPaneRules.BACKGROUND to { moveAway(Presentation.HIDDEN) })
-                if (pages) add(DesktopPaneRules.OPTIONS to { DesktopSettings.open(context); Unit })
-            }
-            if (entries.isNotEmpty()) MoreMenu(entries, small)
-            if (playsHere || presentation == Presentation.NONE) IconButton(onClick = { collapsed = !collapsed; vm.settings.agentDesktopCollapsed = collapsed }, small) {
-                Icon(if (collapsed) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                    if (collapsed) DesktopPaneRules.EXPAND else DesktopPaneRules.COLLAPSE)
-            }
+            if (playsHere || stopped) CollapseButton(collapsed, DesktopPaneRules.EXPAND, DesktopPaneRules.COLLAPSE) { collapsed = it; vm.settings.agentDesktopCollapsed = it }
         }
-        if (collapsed) return@Column
+        if (collapsed) return@StageCard
         // Without a picture there is only the resolution of the next start: the space belongs to the conversation.
         if (DesktopPaneRules.content(presentation) == DesktopPaneRules.Content.START) {
-            if (keyboard == 0) ResolutionMenu(host as? DesktopHostExtras, lifecycle.isAtLeast(Lifecycle.State.STARTED), pages) { choosing = it }
-            return@Column
+            if (keyboard == 0 && !screensFirst) ResolutionMenu(host as? DesktopHostExtras, lifecycle.isAtLeast(Lifecycle.State.STARTED), pages) { choosing = it }
+            return@StageCard
         }
-        if (!playsHere) return@Column
-        if (maxHeight <= 0.dp) return@Column
+        if (!playsHere) return@StageCard
+        if (maxHeight <= 0.dp) return@StageCard
         val g = geometry
         val aspect = if (g != null && g.width > 0 && g.height > 0) g.width.toFloat() / g.height else 16f / 9f
         Box(
             Modifier.fillMaxWidth().heightIn(max = maxHeight).aspectRatio(aspect, matchHeightConstraintsFirst = true)
-                .clip(RoundedCornerShape(12.dp)).background(Color.Black),
+                .clip(RoundedCornerShape(STAGE_PICTURE_RADIUS)).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
             when (DesktopPaneRules.content(presentation)) {
@@ -333,30 +329,15 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier, scre
     }
 }
 
+/** Start runs the desktop in the background for the agent; its menu has the full-screen desktop too. */
 @Composable
-private fun StartButton(starting: Boolean, dextop: Boolean, onStart: () -> Unit, onStartDextop: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        FilledTonalButton(enabled = !starting, onClick = { if (dextop) open = true else onStart() }) {
-            Text(if (starting) "Starting…" else DesktopPaneRules.START)
-            if (dextop && !starting) Icon(Icons.Default.ArrowDropDown, null)
-        }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text(DesktopPaneRules.START_BACKGROUND) }, onClick = { open = false; onStart() })
-            DropdownMenuItem(text = { Text(DesktopPaneRules.START_DEXTOP) }, onClick = { open = false; onStartDextop() })
-        }
-    }
-}
-
-@Composable
-private fun MoreMenu(entries: List<Pair<String, () -> Unit>>, modifier: Modifier) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }, modifier) { Icon(Icons.Default.MoreVert, "More for the desktop") }
-        DropdownMenu(open, { open = false }) {
-            entries.forEach { (label, action) -> DropdownMenuItem(text = { Text(label) }, onClick = { open = false; action() }) }
-        }
-    }
+private fun StartButton(starting: Boolean, onStart: () -> Unit, options: MenuEntry?, onStartDextop: () -> Unit) {
+    if (options == null) FilledTonalButton(enabled = !starting, onClick = onStart) { Text(if (starting) "Starting…" else DesktopPaneRules.START) }
+    else SplitActionButton(if (starting) "Starting…" else DesktopPaneRules.START, Icons.Rounded.PlayArrow, onStart, DesktopPaneRules.START_MENU, listOf(
+        MenuEntry(DesktopPaneRules.START_BACKGROUND, Icons.Outlined.VisibilityOff, onClick = onStart),
+        MenuEntry(DesktopPaneRules.START_DEXTOP, Icons.Rounded.Fullscreen, onClick = onStartDextop),
+        options,
+    ), enabled = !starting)
 }
 
 /** The resolution the next desktop starts with. Read again when the screen shows or the phone folds. */

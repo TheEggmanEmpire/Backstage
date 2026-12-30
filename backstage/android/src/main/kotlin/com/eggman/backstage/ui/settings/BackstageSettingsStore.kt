@@ -14,6 +14,8 @@ import com.eggman.backstage.data.Settings
  * disagree about a value.
  */
 interface BackstageSettingsStore {
+    /** The settings themselves, for sections that need no testable stand-in; null in previews and tests without them. */
+    val core: com.eggman.backstage.data.Settings? get() = null
     // ---- provider (bring your own key) -------------------------------------------------------
     var providerId: String
     fun providerConfigured(): Boolean
@@ -271,6 +273,7 @@ class CoreSettingsStore(private val s: Settings) : BackstageSettingsStore {
 
     override var planMode: Boolean get() = s.planMode; set(v) { s.planMode = v }
     override var confirmActions: Boolean get() = s.confirmSensitive; set(v) { s.confirmSensitive = v }
+    override val core: com.eggman.backstage.data.Settings get() = s
     override var adbAutoApprove: Boolean get() = s.adbAutoApprove; set(v) { s.adbAutoApprove = v }
     override var vision: Boolean get() = s.vision; set(v) { s.vision = v }
     override var maxSteps: Int get() = s.maxSteps; set(v) { s.maxSteps = v }

@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,7 +22,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
@@ -30,12 +29,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.privileged.PrivilegeProviders
+import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.io.File
-import java.util.concurrent.TimeUnit
 
 /** One privilege manager the desktop can use: download page, installed packages and its icon in its repository. */
 data class PrivilegeManager(val label: String, val download: String, val packages: List<String>, val iconUrl: String) {
@@ -58,7 +57,7 @@ fun PrivilegeManagerButtons(modifier: Modifier = Modifier) {
         PrivilegeManager.ALL.forEach { manager ->
             var icon by remember(manager) { mutableStateOf<ImageBitmap?>(null) }
             LaunchedEffect(manager) { icon = withContext(Dispatchers.IO) { PrivilegeManagerIcons.load(context, manager) } }
-            OutlinedButton(onClick = { PrivilegeManagerIcons.open(context, manager.download) }, modifier = Modifier.weight(1f)) {
+            FilledTonalButton(onClick = { PrivilegeManagerIcons.open(context, manager.download) }, modifier = Modifier.weight(1f)) {
                 icon?.let {
                     Image(it, contentDescription = null, modifier = Modifier.size(24.dp).clip(RoundedCornerShape(6.dp)))
                     Spacer(Modifier.width(8.dp))

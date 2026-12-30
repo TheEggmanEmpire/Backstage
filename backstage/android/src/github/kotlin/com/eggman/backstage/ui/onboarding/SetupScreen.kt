@@ -156,7 +156,7 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
             ItemId.BATTERY -> runCatching { context.startActivity(AndroidPermissionProbe.batterySettings(context)) }
             ItemId.ASSISTANT -> runCatching { context.startActivity(AndroidPermissionProbe.assistantSettings()) }
                 .recoverCatching { context.startActivity(AndroidPermissionProbe.defaultAppsSettings()) }
-            ItemId.CONTACTS, ItemId.SMS, ItemId.PHONE, ItemId.LOCATION, ItemId.SYSTEM_SETTINGS, ItemId.DND -> id.deviceAccess?.let { k ->
+            ItemId.CONTACTS, ItemId.DELETE_CONTACTS, ItemId.PHOTOS, ItemId.SMS, ItemId.PHONE, ItemId.LOCATION, ItemId.SYSTEM_SETTINGS, ItemId.DND -> id.deviceAccess?.let { k ->
                 if (k.permissions.isNotEmpty()) permissions.launch(k.permissions.toTypedArray())
                 else com.eggman.backstage.tools.DeviceAccess.settingsIntent(context, k)?.let { runCatching { context.startActivity(it) } }
             }

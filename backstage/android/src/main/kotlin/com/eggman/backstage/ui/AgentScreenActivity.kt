@@ -11,26 +11,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.agent.api.Source
 import com.eggman.backstage.entry.AgentAccess
 import com.eggman.backstage.entry.EntryRouter
@@ -38,6 +35,8 @@ import com.eggman.backstage.entry.EntryRouter.Screen
 import com.eggman.backstage.entry.SurfaceScope
 import com.eggman.backstage.notify.TaskNotifier
 import com.eggman.backstage.overlay.Overlay
+import com.eggman.backstage.shell.ShellMenu
+import com.eggman.backstage.shell.ShellPage
 import com.eggman.backstage.ui.chat.ChatScreen
 import com.eggman.backstage.ui.desktop.DesktopScreen
 import com.eggman.backstage.ui.history.HistoryScreen
@@ -118,6 +117,8 @@ class AgentScreenActivity : ComponentActivity() {
                 sendText = extras[Intent.EXTRA_TEXT] as? String,
                 sendSubject = extras[Intent.EXTRA_SUBJECT] as? String,
                 processText = extras[Intent.EXTRA_PROCESS_TEXT] as? String,
+                streams = com.eggman.backstage.files.SharedFiles.streams(intent),
+                ownPackage = packageName,
                 voiceExtra = (extras[EntryRouter.EXTRA_VOICE] as? Boolean ?: false),
                 screenExtra = extras[EntryRouter.EXTRA_SCREEN] as? String,
                 // Only our own components (which carry the per-process token) may arm the microphone or open screens:
@@ -128,7 +129,7 @@ class AgentScreenActivity : ComponentActivity() {
         )
         val source = when (intent.action) {
             Intent.ACTION_ASSIST, Intent.ACTION_VOICE_COMMAND -> Source.ASSIST
-            Intent.ACTION_SEND, Intent.ACTION_PROCESS_TEXT -> Source.SHARE
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE, Intent.ACTION_PROCESS_TEXT -> Source.SHARE
             else -> if ((extras[EntryRouter.EXTRA_VOICE] as? Boolean ?: false)) Source.TILE else null
         }
         if ((action == EntryRouter.Action.Voice || action == EntryRouter.Action.VoiceDraft) && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -162,11 +163,15 @@ private val settingsScreens = setOf(Screen.SETTINGS, Screen.SKILLS, Screen.LICEN
 /** Kept so prototype code that references `ui.MainActivity` keeps compiling (the core's notification). */
 typealias MainActivity = AgentScreenActivity
 
-/** Opens a page of the Flutter side in the same task, no transition. The page's name survives cold starts and reordered warm activities. */
-internal fun openPage(activity: android.app.Activity, page: ShellPage) {
+/**
+ * Opens a page of the Flutter side in the same task, no transition. The page's name survives cold starts and reordered
+ * warm activities. [section]: the category of Dextop's settings to show, with [ShellPage.SETTINGS].
+ */
+internal fun openPage(activity: android.app.Activity, page: ShellPage, section: String? = null) {
     val intent = (com.eggman.backstage.notify.SessionNotification.pagesIntent(activity) ?: return)
         .setFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         .putExtra(ShellPage.EXTRA, page.wireName)
+        .apply { if (section != null) putExtra(ShellPage.EXTRA_SECTION, section) }
         .putExtra(EntryRouter.EXTRA_TRUST, EntryRouter.trustToken)
     runCatching {
         activity.startActivity(intent)
@@ -192,10 +197,11 @@ private fun AppRoot(vm: AgentViewModel) {
             onPauseOrDispose {}
         }
     }
-    val scope = rememberCoroutineScope()
-    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val menuState = rememberMenuState()
+    val paneOpen = LocalConfiguration.current.screenWidthDp >= ShellMenu.PANE_MIN_WIDTH && menuState.isOpen(ShellMenu.KEY_PANE_OPEN)
     var setupFromSettings by rememberSaveable { mutableStateOf(false) }
-    val backToSettings = { activity?.let { openPage(it, ShellPage.SETTINGS) } ?: Unit }
+    // Beside the open menu there is no list of settings to go back to: the menu is that list.
+    val backToSettings = { if (paneOpen) vm.screen.value = Screen.CHAT else activity?.let { openPage(it, ShellPage.SETTINGS) } ?: Unit }
     val back: () -> Unit = {
         when (screen) {
             // The start screen: the app stays as it is behind the phone's home screen.
@@ -207,15 +213,16 @@ private fun AppRoot(vm: AgentViewModel) {
         }
     }
     BackHandler(onBack = back)
-    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
-    val menu: @Composable () -> Unit = { AgentMenuButton { scope.launch { drawer.open() } } }
-    AgentMenu(drawer, screen, onSelect = { target ->
-        scope.launch { drawer.close() }
+    AgentMenu(MenuTarget.of(screen, settingsGroup), enabled = screen != Screen.SETUP, state = menuState, onSelect = { target ->
         when (target) {
-            is MenuTarget.Agent -> vm.screen.value = target.screen
-            is MenuTarget.Page -> activity?.let { openPage(it, target.page) }
+            is MenuTarget.Agent -> {
+                target.group?.let { vm.settingsGroup.value = it; vm.revealMcpTools.value = false }
+                vm.screen.value = target.screen
+            }
+            is MenuTarget.Page -> activity?.let { openPage(it, target.page, target.section) }
         }
-    }) {
+    }) { menu ->
+        val narrow = LocalConfiguration.current.screenWidthDp < ShellMenu.PANE_MIN_WIDTH
         Scaffold(Modifier.fillMaxSize(), snackbarHost = { SnackbarHost(host) }) { padding ->
             // The navigation bar's space counts towards the keyboard, which covers it: no empty strip above the keyboard.
             Column(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
@@ -223,14 +230,13 @@ private fun AppRoot(vm: AgentViewModel) {
                 when (screen) {
                     Screen.CHAT -> ChatScreen(vm, onOpenSetup = { vm.screen.value = Screen.SETUP }, modifier = m, menu = menu)
                     Screen.HISTORY -> HistoryScreen(vm, m, menu)
-                    Screen.DESKTOP -> DesktopScreen(m)
-                    Screen.SCHEDULES -> {
-                        PageHeader("Automate", menu = menu)
-                        ScheduleScreen(m)
-                    }
+                    Screen.DESKTOP -> DesktopScreen(m, menu)
+                    Screen.SCHEDULES -> ScheduleScreen(m, menu)
+                    // A narrow window shows settings below the list they were opened from.
                     Screen.SETTINGS -> SettingsScreen(vm.settings, settingsGroup, onBack = back,
                         onOpenSetup = { setupFromSettings = true; vm.screen.value = Screen.SETUP },
-                        onOpenSkills = { vm.screen.value = Screen.SKILLS }, revealMcpTools = revealMcpTools, modifier = m)
+                        onOpenSkills = { vm.screen.value = Screen.SKILLS }, revealMcpTools = revealMcpTools, modifier = m,
+                        menu = menu, showBack = narrow)
                     Screen.SETUP -> SetupScreen(
                         onOpenSettings = { vm.settingsGroup.value = SettingsGroup.MODEL; vm.screen.value = Screen.SETTINGS },
                         onDone = {

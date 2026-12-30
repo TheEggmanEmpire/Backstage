@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.6.0
+
+- **Linux for the agent:** it runs commands, scripts and background jobs in the phone's Linux and reads, writes and edits files there. Every chat has its own workspace folder. Scripts can call the agent's phone functions with the command `phone`.
+- **Phone folders:** each folder shared with Linux has a rule: full access, no deleting, or read only. What is deleted or replaced in "no deleting" folders goes to a Trash and can be restored for 30 days. Folders picked in Android's folder picker are protected against every Linux program, other storage only against the agent's own commands and file tools.
+- **Your computers:** commands and files on Mac, Linux and Windows computers over SSH, with a host key you confirm.
+- **Other Android devices:** pair phones, tablets and TVs over wireless ADB, then run commands, install apps, copy files and view their screens.
+- **Agent browser:** opens pages, fills forms, runs scripts, downloads files and takes full-page pictures. You can take over a page to sign in.
+- **Files in a chat:** share any files from other apps to a chat. Pictures are shown to models that support them.
+- **Photos:** find photos by date, album or place, view, export and delete them. The Play build uses Android's photo picker.
+- **Android system:** app, permission, network, battery and storage details, and single changes to them after your approval.
+- **Also new for the agent:** on-device transcription of recordings, audio playback, scheduled notifications, deleting contacts, and MCP servers that run in the phone's Linux.
+- **Menu:** in wide windows it stays open on every page. Backstage settings and Dextop settings are two groups with their pages inside.
+- **Tasks and chats:** every task belongs to its own chat with its own files, Linux folder and browser page. A bar shows when the agent works in another chat, with buttons to open that chat or stop the task.
+- **New look:** chat, screen controls, settings, history and automation use the same Material 3 Expressive design as the rest of the app.
+- Settings has the new pages **Linux, files & browser** and **Computers & devices**. Commands, scripts and transfers ask for approval unless you turn on Auto for them.
+- Fixed: the title of a new chat showed the result of the last task, such as "Failed".
+- Fixed: omp sessions started by Backstage were told to use a command that does not exist there.
+- New permissions, GitHub build: photos and videos, photo location and changing contacts, each requested only when you turn it on. Both builds: media playback in the background.
+
 ## 1.5.0
 
 - **One start screen:** Home and Agent are one page. The live desktop and the per-app screens are at the top, the conversation below.

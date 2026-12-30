@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Permissions only the GitHub build asks for: Google Play limits broad access to photos, so the Play build uses
+     Android's photo picker, which needs none. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Photo tools: each one is offered only after the user grants access, to all items or to selected ones. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <!-- photos_near: the place a photo was taken at. -->
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <!-- contact_delete -->
+    <uses-permission android:name="android.permission.WRITE_CONTACTS" />
+</manifest>

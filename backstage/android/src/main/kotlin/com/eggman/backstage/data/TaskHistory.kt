@@ -77,7 +77,8 @@ object TaskRecordCodec {
         .put("source", r.source.name)
         .put("target", r.target.name)
         .putOpt("planMode", r.planMode)
-        .put("attachments", JSONObject(r.attachments as Map<*, *>))
+        // Pictures stay in the chat's files; the history only says that there were some.
+        .put("attachments", JSONObject(r.attachments.mapValues { (_, v) -> if (v.startsWith("data:")) "[picture]" else v } as Map<*, *>))
         .put("interactive", r.interactive)
         .putOpt("timeoutMs", r.timeoutMs)
 

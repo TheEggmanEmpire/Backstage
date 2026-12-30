@@ -1,12 +1,7 @@
-@file:OptIn(ExperimentalLayoutApi::class)
-
 package com.eggman.backstage.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +18,8 @@ import com.eggman.backstage.host.AppPopupSize
 import com.eggman.backstage.host.AppScreenSize
 import com.eggman.backstage.host.DeviceScreens
 import com.eggman.backstage.ui.NumberSetting
+import com.eggman.backstage.ui.components.ChoiceGroup
+import com.eggman.backstage.ui.components.SettingBlock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -40,23 +37,16 @@ internal fun AppScreenSettings(store: BackstageSettingsStore) {
             AppScreenSize.MIDDLE_SCREEN, AppScreenSize.OUTER_SCREEN)
     }
     SettingsSection("Per-app screens", "Apps that run on a screen of their own. A new size applies to the next app you or the agent opens.") {
-        Text("Per-app screen size", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            sizes.forEach { choice ->
-                FilterChip(selected = size == choice, onClick = { size = choice; store.appScreenSize = choice }, label = { Text(choice.label) })
-            }
+        SettingBlock("Per-app screen size") {
+            ChoiceGroup(sizes.map { it to it.label }, size, { size = it; store.appScreenSize = it })
+            if (size == AppScreenSize.CUSTOM) {
+                NumberSetting("Width in dp (240–1920)", store.appScreenWidthDp, Modifier.fillMaxWidth()) { store.appScreenWidthDp = it }
+                NumberSetting("Height in dp (240–1920)", store.appScreenHeightDp, Modifier.fillMaxWidth()) { store.appScreenHeightDp = it }
+            } else if (size in own) own.getValue(size).let { Text("Lays apps out like this phone's ${size.label.lowercase()} (${it.width} × ${it.height})", style = MaterialTheme.typography.bodySmall) }
+            else if (size.widthDp > 0) Text("${size.widthDp} × ${size.heightDp} dp", style = MaterialTheme.typography.bodySmall)
         }
-        if (size == AppScreenSize.CUSTOM) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NumberSetting("Width in dp (240–1920)", store.appScreenWidthDp, Modifier.weight(1f)) { store.appScreenWidthDp = it }
-            NumberSetting("Height in dp (240–1920)", store.appScreenHeightDp, Modifier.weight(1f)) { store.appScreenHeightDp = it }
-        } else if (size in own) own.getValue(size).let { Text("Lays apps out like this phone's ${size.label.lowercase()} (${it.width} × ${it.height})", style = MaterialTheme.typography.bodySmall) }
-        else if (size.widthDp > 0) Text("${size.widthDp} × ${size.heightDp} dp", style = MaterialTheme.typography.bodySmall)
-        Text("Pop-out size", style = MaterialTheme.typography.labelLarge)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppPopupSize.entries.forEach { choice ->
-                FilterChip(selected = popup == choice, onClick = { popup = choice; store.appPopupSize = choice }, label = { Text(choice.label) })
-            }
+        SettingBlock("Pop-out size", "Resize a popped-out screen by dragging one of its top corners, or with two fingers.") {
+            ChoiceGroup(AppPopupSize.entries.map { it to it.label }, popup, { popup = it; store.appPopupSize = it })
         }
-        Text("Resize a popped-out screen by dragging one of its top corners, or with two fingers.", style = MaterialTheme.typography.bodySmall)
     }
 }

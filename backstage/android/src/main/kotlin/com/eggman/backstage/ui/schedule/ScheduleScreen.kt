@@ -6,22 +6,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.AlarmOff
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -36,16 +30,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.eggman.backstage.agent.api.Target
 import com.eggman.backstage.schedule.Repeat
 import com.eggman.backstage.schedule.ScheduleMath
 import com.eggman.backstage.schedule.ScheduledTask
 import com.eggman.backstage.schedule.Schedules
-import com.eggman.backstage.ui.BackstageCard
 import com.eggman.backstage.ui.NumberSetting
+import com.eggman.backstage.ui.PageBody
+import com.eggman.backstage.ui.PageHeader
+import com.eggman.backstage.ui.components.BackstageSwitch
+import com.eggman.backstage.ui.components.BackstageTextField
+import com.eggman.backstage.ui.components.ChoiceGroup
+import com.eggman.backstage.ui.components.GroupHeading
+import com.eggman.backstage.ui.components.ListRow
+import com.eggman.backstage.ui.components.MenuEntry
+import com.eggman.backstage.ui.components.MoreButton
+import com.eggman.backstage.ui.components.MultiChoiceGroup
+import com.eggman.backstage.ui.components.SegmentedGroup
 import com.eggman.backstage.ui.onboarding.AndroidPermissionProbe
+import com.eggman.backstage.ui.settings.targetLabel
 import java.text.DateFormat
 import java.time.DayOfWeek
 import java.time.Instant
@@ -56,7 +62,7 @@ import java.time.format.TextStyle
 import java.util.Date
 
 @Composable
-fun ScheduleScreen(modifier: Modifier = Modifier) {
+fun ScheduleScreen(modifier: Modifier = Modifier, menu: (@Composable () -> Unit)? = null) {
     val context = LocalContext.current
     val engine = remember { Schedules.engine(context) }
     var version by remember { mutableIntStateOf(0) }
@@ -64,30 +70,27 @@ fun ScheduleScreen(modifier: Modifier = Modifier) {
     var editing by remember { mutableStateOf<ScheduledTask?>(null) }
     val exact = remember(version) { Schedules.canScheduleExact(context) }
 
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        QuickActionsSection()
-        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Scheduled tasks", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            FilledTonalButton(onClick = {
-                editing = ScheduledTask(id = engine.newId(), prompt = "", minuteOfDay = 8 * 60,
-                    onceAtMs = System.currentTimeMillis() + 60 * 60 * 1000L)
-            }) { Icon(Icons.Default.Add, null); Text("New") }
-        }
-        if (!exact) BackstageCard(Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Exact alarms are off: Android may start scheduled tasks a few minutes late.",
-                    style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = { context.startActivity(AndroidPermissionProbe.exactAlarmSettings(context)) }) { Text("Allow") }
+    Column(modifier.fillMaxSize()) {
+        PageHeader("Automate", menu = menu)
+        PageBody(Modifier.weight(1f)) {
+            QuickActionsSection()
+            GroupHeading("Scheduled tasks", action = {
+                NewButton {
+                    editing = ScheduledTask(id = engine.newId(), prompt = "", minuteOfDay = 8 * 60,
+                        onceAtMs = System.currentTimeMillis() + 60 * 60 * 1000L)
+                }
+            })
+            SegmentedGroup {
+                if (!exact) ListRow("Exact alarms are off", detail = "Android may start scheduled tasks a few minutes late.", icon = Icons.Outlined.AlarmOff) {
+                    TextButton(onClick = { context.startActivity(AndroidPermissionProbe.exactAlarmSettings(context)) }) { Text("Allow") }
+                }
+                if (tasks.isEmpty()) Text("Run the agent on a timetable, e.g. \"Every weekday at 8:00 summarise my unread email\".",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                tasks.forEach { t -> ScheduleRow(context, t, onEdit = { editing = t }, onChanged = { version++ }) }
             }
+            com.eggman.backstage.ui.rules.AutomationSections()
+            com.eggman.backstage.ui.routines.RoutinesSection()
         }
-        if (tasks.isEmpty()) Text("Run the agent on a timetable, e.g. \"Every weekday at 8:00 summarise my unread email\".",
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        tasks.forEach { t -> ScheduleRow(context, t, onEdit = { editing = t }, onChanged = { version++ }) }
-        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        com.eggman.backstage.ui.rules.AutomationSections()
-        androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        com.eggman.backstage.ui.routines.RoutinesSection()
     }
     editing?.let { t ->
         ScheduleEditor(t, onDismiss = { editing = null }, onSave = { saved ->
@@ -118,39 +121,31 @@ private fun ScheduleRow(context: Context, t: ScheduledTask, onEdit: () -> Unit, 
             value = System.currentTimeMillis()
         }
     }
-    BackstageCard(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(t.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
-                    Text(ScheduleMath.describe(t, zone, LocalConfiguration.current.locales[0]) + " · " + t.target.name.lowercase(), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val next = t.nextAtMs?.let {
+        "Next: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) +
+            " (" + ScheduleMath.countdown(it, now) + ")"
+    }
+    val last = t.lastStatus?.let { "Last: ${it.lowercase()}" + (t.lastResult?.let { r -> " — ${r.take(120)}" } ?: "") }
+    ListRow(t.label, onClick = onEdit, onClickLabel = "Edit", problem = rowError, detailLines = 6,
+        detail = listOfNotNull(ScheduleMath.describe(t, zone, LocalConfiguration.current.locales[0]) + " · " + t.target.name.lowercase(), next, last).joinToString("\n")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BackstageSwitch(t.enabled, {
+                rowError = try {
+                    engine.setEnabled(t.id, it)
+                    null
+                } catch (e: com.eggman.backstage.schedule.ScheduleEngine.ConflictException) {
+                    e.message
                 }
-                Switch(t.enabled, {
-                    rowError = try {
-                        engine.setEnabled(t.id, it)
-                        null
-                    } catch (e: com.eggman.backstage.schedule.ScheduleEngine.ConflictException) {
-                        e.message
-                    }
-                    onChanged()
-                })
-            }
-            val next = t.nextAtMs?.let {
-                "Next: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(it)) +
-                    " (" + ScheduleMath.countdown(it, now) + ")"
-            }
-            val last = t.lastStatus?.let { "Last: ${it.lowercase()}" + (t.lastResult?.let { r -> " — ${r.take(120)}" } ?: "") }
-            listOfNotNull(next, last).forEach { Text(it, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            rowError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            Row {
-                IconButton(onClick = {
+                onChanged()
+            }, Modifier.semantics { contentDescription = "${t.label} on" })
+            MoreButton("More for ${t.label}", listOf(
+                listOf(MenuEntry("Run now", Icons.Rounded.PlayArrow) {
                     val msg = Schedules.runNow(context, t.id, manual = true)
                     android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
                     onChanged()
-                }) { Icon(Icons.Default.PlayArrow, "Run now") }
-                IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Default.Delete, "Delete") }
-            }
+                }, MenuEntry("Edit", Icons.Outlined.Edit, onClick = onEdit)),
+                listOf(MenuEntry("Delete", Icons.Outlined.Delete, destructive = true) { confirmDelete = true }),
+            ))
         }
     }
     if (confirmDelete) AlertDialog(
@@ -216,24 +211,20 @@ private fun ScheduleEditor(initial: ScheduledTask, onDismiss: () -> Unit, onSave
         title = { Text(if (initial.prompt.isEmpty()) "New scheduled task" else "Edit scheduled task") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("What should the agent do?") }, minLines = 2)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Target.entries.forEach { t -> FilterChip(target == t, { target = t }, { Text(t.name.lowercase().replaceFirstChar { it.uppercase() }) }) }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    RepeatKind.entries.forEach { k -> FilterChip(kind == k, { kind = k }, { Text(k.label) }) }
-                }
+                BackstageTextField(prompt, { prompt = it }, Modifier.fillMaxWidth(), label = { Text("What should the agent do?") }, minLines = 2)
+                ChoiceGroup(Target.entries.map { it to targetLabel(it) }, target, { target = it })
+                ChoiceGroup(RepeatKind.entries.map { it to it.label }, kind, { kind = it })
                 when (kind) {
-                    RepeatKind.ONCE -> Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(0 to "Today", 1 to "Tomorrow").forEach { (o, l) -> FilterChip(dayOffset == o, { dayOffset = o }, { Text(l) }) }
-                        if (dayOffset > 1) FilterChip(true, {}, { Text(LocalDate.now(zone).plusDays(dayOffset.toLong()).toString()) })
+                    RepeatKind.ONCE -> {
+                        val offsets = listOf(0 to "Today", 1 to "Tomorrow") +
+                            if (dayOffset > 1) listOf(dayOffset to LocalDate.now(zone).plusDays(dayOffset.toLong()).toString()) else emptyList()
+                        ChoiceGroup(offsets, dayOffset, { dayOffset = it })
                         TextButton(onClick = { dayOffset++ }) { Text("+1 day") }
                     }
-                    RepeatKind.WEEKLY -> Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        DayOfWeek.entries.forEach { d ->
-                            FilterChip(d in days, { days = if (d in days) days - d else days + d },
-                                { Text(d.getDisplayName(TextStyle.NARROW, LocalConfiguration.current.locales[0])) })
-                        }
+                    RepeatKind.WEEKLY -> {
+                        val locale = LocalConfiguration.current.locales[0]
+                        MultiChoiceGroup(DayOfWeek.entries.map { it to it.getDisplayName(TextStyle.SHORT, locale) }, days, { days = it },
+                            describe = { it.getDisplayName(TextStyle.FULL, locale) })
                     }
                     RepeatKind.INTERVAL -> NumberSetting("Every N minutes (≥ ${ScheduleMath.MIN_INTERVAL_MINUTES})", intervalMin, Modifier.fillMaxWidth()) {
                         intervalMin = it
@@ -241,7 +232,7 @@ private fun ScheduleEditor(initial: ScheduledTask, onDismiss: () -> Unit, onSave
                     RepeatKind.DAILY -> Unit
                     RepeatKind.CRON -> {
                         val parsed = buildCron()
-                        OutlinedTextField(cronText, { cronText = it }, Modifier.fillMaxWidth(), singleLine = true,
+                        BackstageTextField(cronText, { cronText = it }, Modifier.fillMaxWidth(), singleLine = true,
                             label = { Text("Cron (minute hour day month weekday)") }, isError = parsed.isFailure,
                             supportingText = {
                                 Text(parsed.exceptionOrNull()?.message ?: "e.g. 30 7 * * 1-5 (weekdays 07:30), */30 * * * *, 0 */2 * * *")
