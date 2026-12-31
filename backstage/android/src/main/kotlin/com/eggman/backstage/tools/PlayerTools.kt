@@ -51,24 +51,28 @@ class MediaPlayTool(
     }
 }
 
-class MediaControlTool(private val player: () -> OwnPlayer?, private val others: () -> OtherPlayers?) : Tool {
+/** [player] is null in a build without [MediaPlayTool]: then only the players of other apps are controlled. */
+class MediaControlTool(private val player: (() -> OwnPlayer?)?, private val others: () -> OtherPlayers?) : Tool {
     override val name = "media_control"
-    override val description = "Control playback: the sound media_play started, or the music and video players of other apps."
+    override val description = if (player == null) "Control the music and video players of other apps."
+    else "Control playback: the sound media_play started, or the music and video players of other apps."
     override val schema = Schema.obj(
-        "action" to Schema.enum("What to do", "pause", "resume", "stop", "seek", "next", "previous", "status"),
-        "seconds" to Schema.num("For seek: position from the start"),
-        "player" to Schema.enum("own: what media_play plays; other: another app. Default: own when it has something loaded, else other", "own", "other"),
-        "app" to Schema.str("For other: name of the app, when several play"),
+        *listOfNotNull(
+            "action" to Schema.enum("What to do", "pause", "resume", "stop", "seek", "next", "previous", "status"),
+            "seconds" to Schema.num("For seek: position from the start"),
+            if (player == null) null else "player" to Schema.enum("own: what media_play plays; other: another app. Default: own when it has something loaded, else other", "own", "other"),
+            "app" to Schema.str((if (player == null) "Name" else "For other: name") + " of the app, when several play"),
+        ).toTypedArray(),
         required = listOf("action"),
     )
     override val targets = emptySet<TargetKind>()
     override val mutating = true
-    override val offered: Boolean get() = runCatching { player() != null }.getOrDefault(false)
+    override val offered: Boolean get() = runCatching { (player ?: others)() != null }.getOrDefault(false)
 
     override suspend fun run(ctx: ToolContext, args: Args): ToolResult {
-        val own = player()
+        val own = player?.invoke()
         val other = others()
-        if (own == null || other == null) return ToolResult.error("Playback is not available here.")
+        if (other == null || (own == null && player != null)) return ToolResult.error("Playback is not available here.")
         val name = args.string("action").lowercase(Locale.ROOT)
         if (name == "status") return status(own, other)
         val action = MediaAction.entries.firstOrNull { it.name.equals(name, true) } ?: throw ToolArgumentException("unknown action '${name.take(40)}'")
@@ -76,6 +80,7 @@ class MediaControlTool(private val player: () -> OwnPlayer?, private val others:
         if (action == MediaAction.SEEK && (seconds == null || !(seconds >= 0 && seconds < 1_000_000))) throw ToolArgumentException("seek needs seconds, 0 or more")
         val position = ((seconds ?: 0.0) * 1000).toLong()
         val app = args.optString("app")?.trim()
+        if (own == null) return other(other, action, position, app)
         val useOwn = when (args.optString("player")?.lowercase(Locale.ROOT)) {
             "own" -> true
             "other" -> false
@@ -120,9 +125,9 @@ class MediaControlTool(private val player: () -> OwnPlayer?, private val others:
         else ToolResult.error("That did not work. Open players: ${list.joinToString { it.app.orEmpty() }}.")
     }
 
-    private suspend fun status(own: OwnPlayer, other: OtherPlayers): ToolResult {
+    private suspend fun status(own: OwnPlayer?, other: OtherPlayers): ToolResult {
         val lines = ArrayList<String>()
-        own.now()?.let { lines += "own: ${line(it)}" }
+        own?.now()?.let { lines += "own: ${line(it)}" }
         val list = other.list()
         list?.forEach { lines += "${it.app}: ${line(it)}" }
         if (list == null) lines += "Players of other apps are not visible without notification access."

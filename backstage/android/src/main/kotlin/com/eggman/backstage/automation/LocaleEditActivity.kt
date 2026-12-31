@@ -5,7 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,13 +34,14 @@ import com.eggman.backstage.ui.settings.AutomationDocs
 import com.eggman.backstage.ui.settings.SettingsStores
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
+import com.eggman.backstage.ui.theme.fillScreen
 
 /** Locale/Tasker/MacroDroid "edit setting" screen: configures one Backstage task action. */
 class LocaleEditActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        fillScreen()
         val secret = SettingsStores.get(this).pluginSigningSecret
         // Only a bundle this phone signed is shown again; anything else starts empty (a foreign app must not be able to
         // hand the user a prepared prompt to sign, such as a bare "%x" that would later run any text).

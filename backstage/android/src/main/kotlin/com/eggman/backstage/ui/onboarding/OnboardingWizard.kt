@@ -56,7 +56,7 @@ import com.eggman.backstage.ui.PrimaryButton
 import com.eggman.backstage.ui.components.BackstageProgress
 import com.eggman.backstage.ui.components.BackstageTextField
 import com.eggman.backstage.ui.components.ChoiceGroup
-import com.eggman.backstage.ui.components.PrivilegeManagerButtons
+import com.eggman.backstage.ui.components.PrivilegeManagerButton
 import com.eggman.backstage.ui.settings.BackstageSettingsStore
 import com.eggman.backstage.ui.settings.ChatGptAccount
 import com.eggman.backstage.ui.settings.ProviderSection
@@ -208,12 +208,12 @@ internal fun OnboardingWizard(
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text(when (privilegeState) {
-                            ShizukuState.NOT_RUNNING -> stringResource(R.string.onboarding_open_stellar)
-                            ShizukuState.PERMISSION_NEEDED -> stringResource(R.string.onboarding_allow_stellar)
+                            ShizukuState.NOT_RUNNING -> stringResource(R.string.onboarding_open_manager)
+                            ShizukuState.PERMISSION_NEEDED -> stringResource(R.string.onboarding_allow_manager)
                             else -> stringResource(R.string.onboarding_provider_connected)
                         })
                     }
-                    PrivilegeManagerButtons()
+                    PrivilegeManagerButton()
                     Text(stringResource(R.string.onboarding_privilege_hint), style = MaterialTheme.typography.bodySmall)
                 }
             }

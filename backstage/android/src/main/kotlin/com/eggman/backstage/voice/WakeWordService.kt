@@ -239,7 +239,7 @@ class WakeWordService : Service() {
             is WakeLoop.Status.Retrying -> updateNotification("Microphone busy, retrying in ${st.delayMs / 1000} s")
             is WakeLoop.Status.GaveUp -> {
                 updateNotification("Microphone unavailable: ${st.cause}")
-                WakeWord.notifyRearm(this, "Wake word stopped", "The microphone was busy. Tap Retry to listen again.")
+                WakeWordAlerts.show(this, "Wake word stopped", "The microphone was busy. Tap Retry to listen again.")
             }
         }
     }

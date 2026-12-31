@@ -21,15 +21,14 @@ internal object DesktopStartGuard {
 
     fun message(prerequisite: PlayDesktopPrerequisite?): Blocker? = when (prerequisite) {
         null -> null
-        PlayDesktopPrerequisite.MANAGER_MISSING -> Blocker("Stellar or Shizuku Plus needed",
-            "The desktop needs Stellar or Shizuku Plus. Install one, start it and allow Backstage.",
-            listOf(Action("Get Stellar") { open(it, com.eggman.backstage.privileged.PrivilegeProviders.STELLAR_DOWNLOAD) },
-                Action("Get Shizuku Plus") { open(it, com.eggman.backstage.privileged.PrivilegeProviders.SHIZUKU_PLUS_DOWNLOAD) }))
-        PlayDesktopPrerequisite.MANAGER_STOPPED -> Blocker("Stellar or Shizuku Plus is not running",
-            "Start Stellar or Shizuku Plus, then tap Start again.",
+        PlayDesktopPrerequisite.MANAGER_MISSING -> Blocker("Shizuku Next needed",
+            "The desktop needs Shizuku Next. Install it, start it and allow Backstage.",
+            listOf(Action("Get Shizuku Next") { open(it, com.eggman.backstage.privileged.PrivilegeProviders.SHIZUKU_NEXT_DOWNLOAD) }))
+        PlayDesktopPrerequisite.MANAGER_STOPPED -> Blocker("Shizuku is not running",
+            "Start Shizuku Next, or the compatible app you use, then tap Start again.",
             listOf(Action("Open it") { c -> ShizukuSetup.openShizuku(c)?.let { start(c, it) } }))
         PlayDesktopPrerequisite.MANAGER_PERMISSION -> Blocker("Permission needed",
-            "Allow Backstage in Stellar or Shizuku Plus, then tap Start again.",
+            "Allow Backstage in Shizuku, then tap Start again.",
             listOf(Action("Allow") { ShizukuSetup.requestPermission() }))
     }
 

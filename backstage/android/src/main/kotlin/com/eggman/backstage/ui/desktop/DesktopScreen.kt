@@ -93,8 +93,8 @@ fun DesktopScreen(modifier: Modifier = Modifier, menu: (@Composable () -> Unit)?
         Section("Session", if (status.active) "Running · ${DesktopStatus.label(status.presentation)}" +
             (status.geometry?.let { " · ${it.width}×${it.height} @${it.densityDpi}dpi" } ?: "") else "Not running") {
             if (!status.privileged) Text(
-                if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
-                else "No privileged access yet: start Stellar (with Shizuku compatibility), Shizuku, or set up the wireless-debugging fallback in ${DesktopSettings.LABEL}.",
+                if (PLAY_DISTRIBUTION) "Connect Shizuku Next to start the desktop."
+                else "No privileged access yet: start Shizuku Next, or set up the wireless-debugging fallback in ${DesktopSettings.LABEL}.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )

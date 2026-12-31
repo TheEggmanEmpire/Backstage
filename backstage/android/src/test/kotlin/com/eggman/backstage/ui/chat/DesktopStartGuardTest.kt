@@ -9,8 +9,8 @@ import org.junit.Test
 class DesktopStartGuardTest {
     @Test fun noPrerequisiteMissingStartsWithoutDialog() = assertNull(DesktopStartGuard.message(null))
 
-    @Test fun missingManagerLinksStellarAndShizukuPlus() =
-        assertEquals(listOf("Get Stellar", "Get Shizuku Plus"),
+    @Test fun missingManagerLinksShizukuNext() =
+        assertEquals(listOf("Get Shizuku Next"),
             DesktopStartGuard.message(PlayDesktopPrerequisite.MANAGER_MISSING)!!.actions.map { it.label })
 
     @Test fun everyPrerequisiteHasAFixAction() = PlayDesktopPrerequisite.entries.forEach {

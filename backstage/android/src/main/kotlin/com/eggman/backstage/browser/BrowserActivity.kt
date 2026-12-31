@@ -7,7 +7,6 @@ import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +29,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.eggman.backstage.shell.ShellLifecycle
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
+import com.eggman.backstage.ui.theme.fillScreen
 import kotlinx.coroutines.delay
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.UUID
@@ -41,7 +41,7 @@ class BrowserActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
     private lateinit var frame: FrameLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        fillScreen()
         super.onCreate(savedInstanceState)
         frame = FrameLayout(this)
         val page = waiting[intent.getStringExtra(EXTRA_PAGE)]

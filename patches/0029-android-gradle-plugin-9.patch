@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 11:58:44 +0900
+Subject: [PATCH] android-gradle-plugin-9
+
+---
+ android/app/build.gradle.kts                     | 4 ++--
+ android/gradle/wrapper/gradle-wrapper.properties | 2 +-
+ android/settings.gradle.kts                      | 2 +-
+ 3 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index ab32ab2771f79ad4aec521c5e45f2be1e4c20a82..111288ef531f2cd91f7222a45708ca6f987754c1 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -234,7 +234,7 @@ val copyLinuxShortcutTemplate by tasks.registering(Copy::class) {
+     }
+     into(linuxShortcutAssets)
+ }
+-android.sourceSets.getByName("main").assets.srcDir(linuxShortcutAssets)
++android.sourceSets.getByName("main").assets.srcDir(linuxShortcutAssets.get().asFile)
+ tasks.named("preBuild") { dependsOn(copyLinuxShortcutTemplate) }
+ 
+ // Share the tested launcher with the Android service instead of maintaining a
+@@ -271,5 +271,5 @@ val copyMacosLauncher by tasks.registering(Sync::class) {
+         }
+     }
+ }
+-android.sourceSets.getByName("main").resources.srcDir(macosResources)
++android.sourceSets.getByName("main").resources.srcDir(macosResources.get().asFile)
+ tasks.named("preBuild") { dependsOn(copyMacosLauncher) }
+diff --git a/android/gradle/wrapper/gradle-wrapper.properties b/android/gradle/wrapper/gradle-wrapper.properties
+index e4ef43fb98df49e4a065ae4c2777f54463bf65b7..bdc0141f5311ceb7356fffbb6dd02fd92a0b9960 100644
+--- a/android/gradle/wrapper/gradle-wrapper.properties
++++ b/android/gradle/wrapper/gradle-wrapper.properties
+@@ -2,4 +2,4 @@ distributionBase=GRADLE_USER_HOME
+ distributionPath=wrapper/dists
+ zipStoreBase=GRADLE_USER_HOME
+ zipStorePath=wrapper/dists
+-distributionUrl=https\://services.gradle.org/distributions/gradle-8.14-all.zip
++distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip
+diff --git a/android/settings.gradle.kts b/android/settings.gradle.kts
+index 56664e33e8b2b08d21263b614698e84bd74d7c35..ba7c64b77db788e8781e856ce1e8e4696926319f 100644
+--- a/android/settings.gradle.kts
++++ b/android/settings.gradle.kts
+@@ -19,7 +19,7 @@ pluginManagement {
+ 
+ plugins {
+     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
+-    id("com.android.application") version "8.11.1" apply false
++    id("com.android.application") version "9.1.0" apply false
+     id("org.jetbrains.kotlin.android") version "2.2.20" apply false
+     id("org.jetbrains.kotlin.plugin.compose") version "2.2.20" apply false
+ }

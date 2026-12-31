@@ -1,6 +1,6 @@
 <resources>
     <string name="play_onboarding_companion_step">Entrada na área de trabalho e ferramentas do agente (opcional)</string>
-    <string name="play_companion_description">A área de trabalho é iniciada com o Stellar ou o Shizuku Plus. Adicione o Backstage-play-agent para usar teclado e mouse físicos, a disposição das janelas, a navegação do sistema e ferramentas do agente como controle da tela e comandos de shell.</string>
+    <string name="play_companion_description">A área de trabalho é iniciada com o Shizuku Next. Adicione o Backstage-play-agent para usar teclado e mouse físicos, a disposição das janelas, a navegação do sistema e ferramentas do agente como controle da tela e comandos de shell.</string>
     <string name="play_onboarding_companion_title">Backstage-play-agent</string>
     <string name="play_companion_resolving_download">Buscando o download do agente…</string>
     <string name="play_companion_not_installed">Não instalado</string>

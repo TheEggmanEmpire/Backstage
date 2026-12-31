@@ -1,6 +1,6 @@
 <resources>
     <string name="play_onboarding_companion_step">데스크톱 입력 및 에이전트 도구(선택 사항)</string>
-    <string name="play_companion_description">데스크톱은 Stellar 또는 Shizuku Plus로 시작합니다. 물리 키보드 및 마우스 입력, 창 배치, 시스템 탐색, 화면 제어 및 셸 명령과 같은 에이전트 도구를 사용하려면 Backstage-play-agent를 추가하세요.</string>
+    <string name="play_companion_description">데스크톱은 Shizuku Next로 시작합니다. 물리 키보드 및 마우스 입력, 창 배치, 시스템 탐색, 화면 제어 및 셸 명령과 같은 에이전트 도구를 사용하려면 Backstage-play-agent를 추가하세요.</string>
     <string name="play_onboarding_companion_title">Backstage-play-agent</string>
     <string name="play_companion_resolving_download">에이전트 다운로드를 찾는 중…</string>
     <string name="play_companion_not_installed">설치되지 않음</string>

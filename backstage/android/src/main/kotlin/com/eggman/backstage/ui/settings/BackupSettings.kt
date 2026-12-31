@@ -108,8 +108,8 @@ internal fun BackupSetupSettings(onOpenSetup: () -> Unit) {
             dismissButton = { TextButton(onClick = { confirmImport = false }) { Text("Cancel") } },
         )
     }
-    SettingsSection("Setup", "The desktop needs Stellar or Shizuku Plus.") {
+    SettingsSection("Setup", "The desktop needs Shizuku Next.") {
         ListRow("Setup checklist", icon = Icons.Outlined.Checklist, onClick = onOpenSetup)
-        com.eggman.backstage.ui.components.PrivilegeManagerButtons()
+        com.eggman.backstage.ui.components.PrivilegeManagerButton()
     }
 }

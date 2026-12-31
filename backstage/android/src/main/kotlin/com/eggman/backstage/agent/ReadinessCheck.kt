@@ -51,7 +51,7 @@ object ReadinessCheck {
             if (!i.screenOn) add(SCREEN_OFF)
             else if (!i.unlocked) add(DEVICE_LOCKED)
             if (i.hostPresent && !i.privilegedAvailable && !i.desktopActive) {
-                add(if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
+                add(if (PLAY_DISTRIBUTION) "Connect Shizuku Next to start the desktop."
                     else "Background desktop unavailable: connect Dextop's wireless debugging (or Shizuku) so tasks can run on the desktop. Phone-screen control still works.")
             }
             if (i.hostPresent && i.desktopActive && !i.directDisplay) {

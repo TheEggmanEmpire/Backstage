@@ -24,7 +24,7 @@
     <string name="companion_less">Less</string>
     <string name="companion_shizuku">2. Grant Shizuku</string>
     <string name="companion_shizuku_grant">Grant Shizuku permission</string>
-    <string name="companion_shizuku_missing">Install Stellar or Shizuku Plus.</string>
+    <string name="companion_shizuku_missing">Install Shizuku Next.</string>
     <string name="companion_shizuku_stopped">Start Shizuku or enable Stellar compatibility.</string>
     <string name="companion_shizuku_needed">Permission required</string>
     <string name="companion_shizuku_granted">✓ Permission granted</string>

@@ -69,7 +69,7 @@ fun SetupScreen(onOpenSettings: () -> Unit, onDone: () -> Unit, modifier: Modifi
             if (report?.accessibilityDone == true) {
                 runCatching { com.eggman.backstage.init.Backstage.environment.settings.privilegedSetupDone = true }
             }
-            report?.summary() ?: "Start Stellar or Shizuku Plus and allow Backstage, then try again."
+            report?.summary() ?: "Start Shizuku Next and allow Backstage, then try again."
         })
     }
 }
@@ -117,7 +117,7 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
         settingUp = true
         scope.launch {
             val report = withContext(Dispatchers.IO) { PrivilegedSetup.applyAll(context) }
-            message = report?.summary() ?: "No privileged access yet: start Stellar (with Shizuku compatibility) or Shizuku Plus first."
+            message = report?.summary() ?: "No privileged access yet: start Shizuku Next first."
             if (report?.accessibilityDone == true) runCatching { com.eggman.backstage.init.Backstage.environment.settings.privilegedSetupDone = true }
             settingUp = false
             tick++
@@ -167,13 +167,12 @@ private fun SetupChecklist(onOpenSettings: () -> Unit, onDone: () -> Unit, modif
         Text("Set up Backstage", style = MaterialTheme.typography.headlineMedium)
         Text("Backstage works on the Dextop desktop in the background (or on your phone screen). Grant what you need; everything optional can be added later.",
             style = MaterialTheme.typography.bodyMedium)
-        Text("Privilege provider: install Stellar or Shizuku Plus. " +
-            "For Stellar, enable its Shizuku compatibility layer and allow Backstage.", style = MaterialTheme.typography.bodySmall)
-        com.eggman.backstage.ui.components.PrivilegeManagerButtons()
+        Text("Install Shizuku Next, start it and allow Backstage.", style = MaterialTheme.typography.bodySmall)
+        com.eggman.backstage.ui.components.PrivilegeManagerButton()
         LinearProgressIndicator(progress = { if (total == 0) 1f else done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
         if (probe.privileged) {
             FilledTonalButton(onClick = { withConsent { setUpEverything() } }, enabled = !settingUp, modifier = Modifier.fillMaxWidth()) {
-                Text(if (settingUp) "Setting up…" else "Set up everything with ${if (probe.shizuku == ShizukuState.READY) "Stellar / Shizuku" else "the privileged runtime"}")
+                Text(if (settingUp) "Setting up…" else "Set up everything with ${if (probe.shizuku == ShizukuState.READY) "Shizuku" else "the privileged runtime"}")
             }
         }
         if (probe.privileged && items.any { !it.done && it.privilegedGrantable }) {

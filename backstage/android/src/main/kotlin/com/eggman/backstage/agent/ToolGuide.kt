@@ -29,7 +29,8 @@ object ToolGuide {
                 "When the user must sign in or solve a CAPTCHA, use browser_show. When the user wants to SEE a page, use open_url instead.")
             if (has("photos_list", "photos_pick")) add("- Photos: " + (if (has("photos_list")) "photos_list and photos_albums find photos and videos by date, album or name, photos_near by place, photo_view shows you one; photo_export copies one into the chat's files. " else "") +
                 "photos_pick lets the user choose the pictures. Never delete more than was asked for: photo_delete asks the user.")
-            if (has("audio_transcribe")) add("- Audio: audio_transcribe turns a recording from the chat's files into text on the phone. media_play and media_control handle playback.")
+            if (has("audio_transcribe")) add("- Audio: audio_transcribe turns a recording from the chat's files into text on the phone." +
+                (if (has("media_play")) " media_play and media_control handle playback." else if (has("media_control")) " media_control operates the players of other apps." else ""))
             if (has("notification_schedule")) add("- Reminders: notification_schedule shows a notification at a time (\"remind me at 6\")." +
                 (if (has("set_alarm")) " set_alarm is for waking up." else "") + if (has("create_scheduled_task")) " create_scheduled_task is for work you should do later." else "")
             if (has("system_info")) add("- Android's state: system_info answers questions about apps, versions, permissions, network, battery, storage and processes as data, without a question. system_change makes one change (permissions, app ops, enabling apps, radios, settings) after the user's approval.")

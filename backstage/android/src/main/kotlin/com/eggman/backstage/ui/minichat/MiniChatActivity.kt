@@ -7,9 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,6 +60,7 @@ import com.eggman.backstage.ui.chat.ChatTargetRow
 import com.eggman.backstage.ui.chat.QuestionBar
 import com.eggman.backstage.ui.chat.transcriptItems
 import com.eggman.backstage.ui.theme.BackstageTheme
+import com.eggman.backstage.ui.theme.fillScreen
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -120,10 +119,7 @@ class MiniChatActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT),
-        )
+        fillScreen()
         super.onCreate(savedInstanceState)
         fromBubble = intent?.getStringExtra(EXTRA_ORIGIN) == ORIGIN_BUBBLE
         val peek = savedInstanceState == null && intent?.getBooleanExtra(EXTRA_PEEK, false) == true

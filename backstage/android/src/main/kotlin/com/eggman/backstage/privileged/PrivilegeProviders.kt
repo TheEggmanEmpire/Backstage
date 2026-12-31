@@ -12,8 +12,9 @@ object PrivilegeProviders {
     const val SHIZUKU = "shizuku"
     const val STELLAR_PACKAGE = "roro.stellar.manager"
     const val SHIZUKU_PLUS_PACKAGE = "af.shizuku.plus.api"
-    const val STELLAR_DOWNLOAD = "https://github.com/roro2239/Stellar/releases"
-    const val SHIZUKU_PLUS_DOWNLOAD = "https://github.com/thejaustin/ShizukuPlus/releases"
+    /** The recommended manager. It has the package name and API of Shizuku, so [shizukuPackages] covers it. */
+    const val SHIZUKU_NEXT = "Shizuku Next"
+    const val SHIZUKU_NEXT_DOWNLOAD = "https://github.com/rushiranpise/Shizuku-Next"
     const val STELLAR_REQUEST_BINDER = "roro.stellar.intent.action.REQUEST_BINDER"
     val shizukuPackages = listOf(SHIZUKU_PLUS_PACKAGE, "moe.shizuku.privileged.api", "moe.shizuku.manager")
     val packages = listOf(STELLAR_PACKAGE) + shizukuPackages

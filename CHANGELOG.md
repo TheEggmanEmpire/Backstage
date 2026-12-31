@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.7.0
+
+- **Shizuku Next:** setup offers one button, with name and icon, that leads to Shizuku Next. Installed Stellar and Shizuku versions keep working.
+- **Play build:** no background audio playback by the agent, and no media playback permission. Pausing, skipping and seeking in other apps' players stays.
+- Edge-to-edge display on Android 13 and 14 as on later versions.
+- Smaller app through optimized resource shrinking.
+- Fixed: setting up Debian or Ubuntu failed on Adreno 6xx to 8xx phones because the GPU driver download is gone. Setup continues with VirGL.
+- Fixed: setting up Steam failed because the ARM64 Proton download is gone. Steam can install "Proton Experimental (ARM64)" itself, and starting a Windows game without it says so.
+- Fixed: commands in Linux distributions with uutils coreutils, such as Ubuntu 26.04, returned no output.
+
 ## 1.6.0
 
 - **Linux for the agent:** it runs commands, scripts and background jobs in the phone's Linux and reads, writes and edits files there. Every chat has its own workspace folder. Scripts can call the agent's phone functions with the command `phone`.

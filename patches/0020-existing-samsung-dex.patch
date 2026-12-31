@@ -25,7 +25,7 @@ index c6c8e608db785cc75bcd5bc51b445102d5238454..f446f85218c5776a093038830a59c581
      @Volatile @JvmStatic var onEngine: ((Activity, FlutterEngine) -> Unit)? = null
      @Volatile @JvmStatic var onEngineCleanup: ((Activity, FlutterEngine) -> Unit)? = null
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index 24b50f2533de6a59a9fa01415e65b8a72a57ef77..cef6baac49b42076a175416b71e7597135a561bf 100644
+index e5fd1434a5a10a60af6e97d49de196d7a70e57d4..ab7d543676fb2df197312b674c869887859e9afd 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 @@ -254,7 +254,8 @@ open class MainActivity : FlutterActivity() {
@@ -75,7 +75,7 @@ index 24b50f2533de6a59a9fa01415e65b8a72a57ef77..cef6baac49b42076a175416b71e75971
              "stopping" to MirrorService.isStopping(),
              "autoConnected" to AndroidAutoMirrorActivity.isAutoConnected(),
              "autoActive" to (
-@@ -1147,6 +1153,14 @@ open class MainActivity : FlutterActivity() {
+@@ -1140,6 +1146,14 @@ open class MainActivity : FlutterActivity() {
      }
  
      private fun startDisplay(arguments: Map<*, *>?, result: MethodChannel.Result) {
@@ -90,7 +90,7 @@ index 24b50f2533de6a59a9fa01415e65b8a72a57ef77..cef6baac49b42076a175416b71e75971
          // Auto-only Dextop owns its own virtual display. Keep the phone-side
          // companion start disabled for now; otherwise both sessions race on
          // the shared overlay specification and can attach to the wrong HOME.
-@@ -1344,7 +1358,8 @@ open class MainActivity : FlutterActivity() {
+@@ -1337,7 +1351,8 @@ open class MainActivity : FlutterActivity() {
              result.error("app", NativeStrings.text("nativeNoAppSelected"), null)
              return
          }
@@ -100,7 +100,7 @@ index 24b50f2533de6a59a9fa01415e65b8a72a57ef77..cef6baac49b42076a175416b71e75971
              result.error("display", NativeStrings.text("nativePleaseStartDextopFirst"), null)
              return
          }
-@@ -1353,7 +1368,9 @@ open class MainActivity : FlutterActivity() {
+@@ -1346,7 +1361,9 @@ open class MainActivity : FlutterActivity() {
              ?.let { android.graphics.Rect(it[0], it[1], it[2], it[3]) }
          val position = arguments["position"] as? String
          fun attempt(remaining: Int) {

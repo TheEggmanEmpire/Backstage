@@ -22,7 +22,7 @@ class PlayBoundaryTest {
         assertTrue(readiness.providerConfigured)
         assertFalse(readiness.accessibilityEnabled)
         assertTrue(status in readiness.problems)
-        assertTrue("Connect Stellar or Shizuku Plus to start the desktop." in readiness.problems)
+        assertTrue("Connect Shizuku Next to start the desktop." in readiness.problems)
         assertEquals(listOf(status), ReadinessCheck.setupProblems(ReadinessCheck.compute(inputs.copy(privilegedAvailable = true))))
         assertNull(ReadinessCheck.unattendedProblem(TargetDecision(null, false, "No screen"), inputs))
 

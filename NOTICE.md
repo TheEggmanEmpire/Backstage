@@ -57,9 +57,11 @@ its [`README.md`](upstream/dextop/third_party/README.md)) and, for code Backstag
 ### Prebuilt third-party binaries
 
 Some native code is redistributed unchanged as prebuilt binaries that upstream Dextop did not build from the sources
-in its tree. Their corresponding source exists only on third-party servers, so every Backstage release mirrors it
-as release assets (listed in [`licenses/third-party-sources.tsv`](licenses/third-party-sources.tsv), downloaded and
-checked by `scripts/fetch-third-party-sources.sh`, attached with `SOURCES-SHA256SUMS`):
+in its tree. Their corresponding source is published by third parties, not with the Backstage releases;
+[`licenses/third-party-sources.tsv`](licenses/third-party-sources.tsv) names each archive, its address and its SHA-256.
+The GitHub account Droid-Deck, which published DroidDeck and DD-Turnip, does not exist any more. DroidDeck commit
+`26ca374c` is available from the fork <https://github.com/The412Banner/DroidDeck>. For DroidDeck commit `8aa1fdaf` and the
+two DD-Turnip source archives no public address is known; the table keeps their original address to identify them.
 
 | Binary | Corresponding source |
 |---|---|
@@ -71,7 +73,7 @@ checked by `scripts/fetch-third-party-sources.sh`, attached with `SOURCES-SHA256
 | `libsndfile.so`, `libltdl.so` (LGPL-2.1-or-later) | prebuilt files of DroidDeck `8aa1fdaf`; **the exact libsndfile and libtool/libltdl source versions are not identified** by upstream Dextop (`third_party/deck-audio/NOTICE.md`) or DroidDeck. Until upstream names them or they are rebuilt from known sources, the DroidDeck tree is the best available source reference, and Backstage cannot fully meet LGPL-2.1 §6 for these two files. |
 | `libdextop_blsession.so`, DroidDeck session scripts and preload, PRoot patches, adrenotools | DroidDeck commit `26ca374c47641fb8db8d1711c188ddb36a4a7877` (`DroidDeck-26ca374….tar.gz`) and the copies in `upstream/dextop/third_party/` |
 
-DroidDeck session scripts (GPL-3.0, <https://github.com/Droid-Deck/DroidDeck>): upstream Dextop packages them
+DroidDeck session scripts (GPL-3.0, <https://github.com/The412Banner/DroidDeck>): upstream Dextop packages them
 as APK resources but its `.gitignore` keeps part of them out of git. `scripts/prepare-work-tree.sh` restores
 them at build time with upstream's own `tool/sync_droiddeck_linuxfs.sh` from DroidDeck at the commit upstream
 pins in `android/app/src/main/resources/moe/n4tsu/dextop/linux/droiddeck/source.env`; that DroidDeck commit

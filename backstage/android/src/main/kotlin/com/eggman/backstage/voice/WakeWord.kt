@@ -1,13 +1,10 @@
 package com.eggman.backstage.voice
 
 import android.Manifest
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import com.eggman.backstage.entry.SurfaceScope
-import com.eggman.backstage.notify.Notifications
-import com.eggman.backstage.notify.NotifyChannels
 import com.eggman.backstage.ui.settings.SettingsStores
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -94,38 +91,5 @@ object WakeWord {
         val app = context.applicationContext
         app.stopService(Intent(app, WakeWordService::class.java))
         refresh(app)
-    }
-
-    /**
-     * After boot the microphone service may not be started from the background, so we post a
-     * one-tap notification; its action counts as a user interaction.
-   */
-    fun onBoot(context: Context) {
-        val app = context.applicationContext
-        if (!SettingsStores.get(app).wakeWordEnabled || !modelInstalled(app)) return
-        notifyRearm(app, "Wake word paused after restart",
-            "Tap Resume to listen for \"${SettingsStores.get(app).wakePhrase}\" again.", action = "Resume")
-    }
-
-    /** A visible (not minimised) notification whose button restarts listening through [WakeWordResumeActivity]. */
-    fun notifyRearm(context: Context, title: String, text: String, action: String = "Retry") {
-        val app = context.applicationContext
-        val resume = PendingIntent.getActivity(
-            app, 7, Intent(app, WakeWordResumeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        app.getSystemService(android.app.NotificationManager::class.java)?.notify(
-            Notifications.ID_WAKE_WORD_ALERT,
-            android.app.Notification.Builder(app, NotifyChannels.WAKE_WORD_ALERTS)
-                .setSmallIcon(com.eggman.backstage.R.drawable.bs_ic_agent)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setAutoCancel(true)
-                .setContentIntent(resume)
-                .addAction(android.app.Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(app, com.eggman.backstage.R.drawable.bs_ic_agent), action, resume,
-                ).build())
-                .build(),
-        )
     }
 }

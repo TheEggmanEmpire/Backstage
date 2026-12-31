@@ -79,7 +79,7 @@ index a3c8bd81b2d17d73308b24bc27d1debde9f481b0..e1c78e852f1bb2c80c8c4b7b885615e8
  
      fun metrics(inputMode: String, fps: Double): Map<String, Any> {
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index 0b6066c50ba8c2faf56d8358a21b4c79e5972c7b..24b50f2533de6a59a9fa01415e65b8a72a57ef77 100644
+index 134a52afbe7da0f94a2469ff5d192a031ea0491b..e5fd1434a5a10a60af6e97d49de196d7a70e57d4 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 @@ -757,7 +757,10 @@ open class MainActivity : FlutterActivity() {
@@ -103,7 +103,7 @@ index 0b6066c50ba8c2faf56d8358a21b4c79e5972c7b..24b50f2533de6a59a9fa01415e65b8a7
              contentResolver,
              Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
          ).orEmpty().split(':').any { raw ->
-@@ -1227,10 +1230,6 @@ open class MainActivity : FlutterActivity() {
+@@ -1220,10 +1223,6 @@ open class MainActivity : FlutterActivity() {
                  PhoneRotationController.restoreRecorded(this, PrivilegedAccess(logTag), journal)
              }.onFailure { Log.e(logTag, "discard recovery rotation restoration failed", it) }
              journal.restoreSystemSettings()
@@ -114,7 +114,7 @@ index 0b6066c50ba8c2faf56d8358a21b4c79e5972c7b..24b50f2533de6a59a9fa01415e65b8a7
              runCatching {
                  PrivilegedAccess(logTag).execute(
                      "cmd", "statusbar", "send-disable-flag", "none"
-@@ -1254,7 +1253,7 @@ open class MainActivity : FlutterActivity() {
+@@ -1247,7 +1246,7 @@ open class MainActivity : FlutterActivity() {
  
      private fun repairState(): Map<String, Any> {
          val component = ComponentName(this, MirrorService::class.java)
@@ -1064,7 +1064,7 @@ index c2ce4218548095ac9d6f20c7a4dc692111fa9920..fbbce658bdcc9dfbeb59de63a61e2f23
    Future<void> toggleDisplay() async {
      if (loading || stopping) return;
 diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
-index f7085d8a754e30f9b0b6a3def742afeeb101b4fd..c33dbd521a2d66781bdc471e55f75c89f41d9347 100644
+index e61a663996c8e17eed70273d61d9bf475684a2fd..029e192e626f6c58a0f213997a0e7d0326b2f4ae 100644
 --- a/lib/play_desktop_start.dart
 +++ b/lib/play_desktop_start.dart
 @@ -22,8 +22,9 @@ class PlayDesktopStart {
@@ -1090,7 +1090,7 @@ index f7085d8a754e30f9b0b6a3def742afeeb101b4fd..c33dbd521a2d66781bdc471e55f75c89
              .timeout(const Duration(seconds: 3));
          if (status == null) {
            throw PlatformException(
-@@ -134,29 +137,14 @@ class PlayDesktopStart {
+@@ -114,29 +117,14 @@ class PlayDesktopStart {
          )) {
            await NativeBridge().requestShizuku();
          }
@@ -1157,7 +1157,7 @@ index 60632c4f344e37a7a0a1f3f0c53c93c42f61344e..41fc9c1699032d78e9eb7d3d899a6c4b
        ),
        const SizedBox(height: 12),
 diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
-index 5bd410e89fbb398d6f0c35f816d4f112f00b9616..4a89b54590ca605440e8832ffcf687c6ad13de65 100644
+index 200a498d8f53b39a1f98ab07cbc4345adaabae98..6e3643a2c6b092a605b65c279e2ce09d83237984 100644
 --- a/test/play_desktop_start_test.dart
 +++ b/test/play_desktop_start_test.dart
 @@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
@@ -1204,8 +1204,8 @@ index 5bd410e89fbb398d6f0c35f816d4f112f00b9616..4a89b54590ca605440e8832ffcf687c6
                ),
              ),
            ),
-@@ -75,21 +74,19 @@ void main() {
-     expect(calls.last.arguments, {'manager': 'stellar'});
+@@ -71,21 +70,19 @@ void main() {
+     expect(calls.last.method, 'openDesktopManagerDownload');
    });
  
 -  testWidgets('accessibility setup records consent before opening settings', (
@@ -1239,7 +1239,7 @@ index 5bd410e89fbb398d6f0c35f816d4f112f00b9616..4a89b54590ca605440e8832ffcf687c6
  
    testWidgets('native launch failure replaces progress with its message', (
      tester,
-@@ -98,6 +95,7 @@ void main() {
+@@ -94,6 +91,7 @@ void main() {
      nativeStart = () => pending.future;
      await tapStart(tester);
      expect(find.text('Starting desktop…'), findsOneWidget);

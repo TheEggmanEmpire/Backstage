@@ -10,7 +10,6 @@ import android.view.Display
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -65,6 +64,7 @@ import com.eggman.backstage.ui.components.Emphasis
 import com.eggman.backstage.ui.components.SearchField
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
+import com.eggman.backstage.ui.theme.fillScreen
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -80,7 +80,7 @@ class AppScreenActivity : ComponentActivity(), ShellLifecycle.OverThePhone {
     private var opened by mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        fillScreen()
         super.onCreate(savedInstanceState)
         owner = intent.getStringExtra(EXTRA_OWNER)
         setContent {

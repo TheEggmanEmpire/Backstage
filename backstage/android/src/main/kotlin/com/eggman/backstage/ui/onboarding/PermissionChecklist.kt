@@ -109,27 +109,27 @@ object PermissionChecklist {
     }
 
     /**
-     * Stellar first, then Shizuku: the provider drives the background desktop, switches on the accessibility service and grants the
+     * The privilege manager drives the background desktop, switches on the accessibility service and grants the
      * rest of this list in one go. Dextop's built-in wireless debugging is only the fallback.
    */
     private fun shizukuItem(p: ProbeSnapshot): ChecklistItem {
         val ready = p.shizuku == ShizukuState.READY
         val action = when (p.shizuku) {
-            ShizukuState.NOT_INSTALLED -> "Get Stellar"
+            ShizukuState.NOT_INSTALLED -> "Get Shizuku Next"
             ShizukuState.NOT_RUNNING -> "Open manager"
             ShizukuState.PERMISSION_NEEDED -> "Allow"
             ShizukuState.READY -> null
         }
         val hint = when {
             ready -> null
-            p.privileged -> "Using Dextop's wireless debugging (fallback). Stellar is recommended; enable its Shizuku compatibility layer."
-            p.shizuku == ShizukuState.NOT_RUNNING -> "Start Stellar (wireless debugging or root), enable its Shizuku compatibility layer, then come back. Shizuku is an alternative."
-            p.shizuku == ShizukuState.PERMISSION_NEEDED -> "Stellar / Shizuku is running: allow Backstage in the dialog."
-            p.hostAvailable -> "No Stellar or Shizuku? Dextop's built-in wireless debugging works as a fallback (Desktop tab → Desktop settings → privilege setup)."
+            p.privileged -> "Using Dextop's wireless debugging (fallback). Shizuku Next is recommended."
+            p.shizuku == ShizukuState.NOT_RUNNING -> "Start Shizuku Next (wireless debugging or root), then come back. In Stellar, also enable its Shizuku compatibility layer."
+            p.shizuku == ShizukuState.PERMISSION_NEEDED -> "Shizuku is running: allow Backstage in the dialog."
+            p.hostAvailable -> "No Shizuku? Dextop's built-in wireless debugging works as a fallback (Desktop tab → Desktop settings → privilege setup)."
             else -> "Without it the agent works on the phone screen only."
         }
         return ChecklistItem(
-            ItemId.PRIVILEGED, "Stellar / Shizuku",
+            ItemId.PRIVILEGED, "Shizuku",
             "Lets Backstage run the desktop in the background, switch on its accessibility service and grant the rest of this list for you.",
             // Done only when the external connection is ready: the wireless-debugging fallback is no reason to hide "Allow".
             ready, Importance.RECOMMENDED, action, hint,

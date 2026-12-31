@@ -1,0 +1,186 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: TheEggmanEmpire <backstage@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 11:58:44 +0900
+Subject: [PATCH] linux-setup-without-lost-downloads
+
+---
+ .../kotlin/moe/n4tsu/dextop/NativeStrings.kt  |  6 +--
+ .../moe/n4tsu/dextop/linux/LinuxCatalog.kt    |  6 ++-
+ .../app/src/main/res/values-en/strings.xml    |  4 +-
+ .../n4tsu/dextop/linux/dextop-proton-arm64    | 40 ++++++++++++++-----
+ .../n4tsu/dextop/linux/LinuxSetupPlanTest.kt  |  3 ++
+ tool/tests/test_linux_proton_arm64.py         | 14 +++++++
+ 6 files changed, 56 insertions(+), 17 deletions(-)
+
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/NativeStrings.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/NativeStrings.kt
+index 6a8c732b1c5208ce9bf53472fdace416de71fbad..d6e31f8710aebb524895652372ab4a8252d86baf 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/NativeStrings.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/NativeStrings.kt
+@@ -384,7 +384,7 @@ internal object NativeStrings {
+             "nativeNothingOsDesktop" to "Nothing OS Desktop",
+             "nativeOk" to "OK",
+             "nativeOpenCoverAndroid" to "Open Android on cover display",
+-            "nativeOpenDextopWithYourSavedAppPlacement" to "Open Dextop with your saved app placement",
++            "nativeOpenDextopWithYourSavedAppPlacement" to "Open Backstage with your saved app placement",
+             "nativeOriginosFuntouchOsDesktop" to "OriginOS / Funtouch OS Desktop",
+             "nativePauseDextopAndReturnYourAndroidTo" to "Pause Dextop and return Android to normal operation.",
+             "nativePerformanceHudFormat" to "%1\$.1f FPS  |  %2\$d MB\nBattery: %3\$d%%  |  %4\$s\nCPU: %6\$s  |  Input: %5\$s",
+@@ -547,8 +547,8 @@ internal object NativeStrings {
+             "nativeShizukuBinderUnavailable" to "The Shizuku connection is unavailable",
+             "nativeShizukuPermissionCheckTimedOut" to "Shizuku permission check timed out",
+             "nativeShizukuUnavailable" to "Shizuku is unavailable",
+-            "nativeShortcutStartDisplay" to "Start Dextop",
+-            "nativeShortcutStartDisplayLong" to "Start or stop the Dextop virtual display",
++            "nativeShortcutStartDisplay" to "Start desktop",
++            "nativeShortcutStartDisplayLong" to "Start or stop the Backstage desktop",
+             "nativeStartBackButtons" to "Start back buttons",
+             "nativeStartCoverDextop" to "Create Dextop session on cover display",
+             "nativeSteamModeClose" to "Close",
+diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCatalog.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCatalog.kt
+index 80525ef0dc06f98d43dd0be0c47b03abb6c3d292..64d1a423e08959b7fbbb6359381854f1802c425d 100644
+--- a/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCatalog.kt
++++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/linux/LinuxCatalog.kt
+@@ -562,7 +562,11 @@ internal object LinuxCatalog {
+             libxcb-present0 libxcb-xfixes0 libxcb-sync1 libxcb-randr0 libxcb-shm0 libxcb-keysyms1
+         work=/tmp/dextop-gpu-package
+         rm -rf "${'$'}work" && mkdir -p "${'$'}work" && cd "${'$'}work"
+-        wget -q -O package.zip ${gpu.url}
++        if ! wget -q -O package.zip ${gpu.url}; then
++            echo "The GPU driver could not be downloaded; using VirGL"
++            cd / && rm -rf "${'$'}work"
++            exit 0
++        fi
+         echo "${gpu.sha256}  package.zip" | sha256sum -c -
+         unzip -q package.zip
+         rm -rf $GPU_PREFIX
+diff --git a/android/app/src/main/res/values-en/strings.xml b/android/app/src/main/res/values-en/strings.xml
+index cc607b0632dc7240fe640d60447dfbae3268ae80..33a6056fbb32427bf6f3eb336551daf2fd290439 100644
+--- a/android/app/src/main/res/values-en/strings.xml
++++ b/android/app/src/main/res/values-en/strings.xml
+@@ -17,6 +17,6 @@
+     <string name="embedded_pairing_service_not_found">Pairing service not found</string>
+     <string name="embedded_pairing_retry">Retry</string>
+     <string name="embedded_pairing_in_progress">Pairing in progress</string>
+-    <string name="dextop_shortcut_start_display">Start Dextop</string>
+-    <string name="dextop_shortcut_start_display_long">Start or stop the Dextop virtual display</string>
++    <string name="dextop_shortcut_start_display">Start desktop</string>
++    <string name="dextop_shortcut_start_display_long">Start or stop the Backstage desktop</string>
+ </resources>
+diff --git a/android/app/src/main/resources/moe/n4tsu/dextop/linux/dextop-proton-arm64 b/android/app/src/main/resources/moe/n4tsu/dextop/linux/dextop-proton-arm64
+index 45617e07a55818e84b1535291f2c40aa25977ff8..016c1cb53541566c8fedee18e59d74b5dc7f8002 100644
+--- a/android/app/src/main/resources/moe/n4tsu/dextop/linux/dextop-proton-arm64
++++ b/android/app/src/main/resources/moe/n4tsu/dextop/linux/dextop-proton-arm64
+@@ -14,6 +14,7 @@ import sys
+ import tarfile
+ import tempfile
+ import time
++import urllib.error
+ import urllib.request
+ 
+ BASE = Path('/usr/local/lib/dextop-gaming')
+@@ -22,6 +23,8 @@ TOOL = 'dextop-proton-arm64'
+ X86_TOOL = 'dextop-proton-fex'
+ SEED_URL = 'https://github.com/Droid-Deck/DroidDeck-Components/releases/download/steam-proton-arm64-25502785/proton-experimental-arm64-25502785.tar.zst'
+ SEED_SHA256 = 'd6c480a90d981801be0906a3f3418eb9bd9461c30e411140951cb0daf9d2a189'
++MISSING = ('ARM64 Proton could not be downloaded. In Steam, open Library, show Tools and install '
++           '"Proton Experimental (ARM64)".')
+ SOURCES = ('Proton Experimental (ARM64)', 'Proton 11.0 (ARM64)')
+ 
+ 
+@@ -43,6 +46,26 @@ def find_proton():
+     return None
+ 
+ 
++class DownloadError(RuntimeError):
++    pass
++
++
++def download(archive):
++    digest = hashlib.sha256()
++    try:
++        with urllib.request.urlopen(SEED_URL, timeout=90) as source, archive.open('wb') as target:
++            while True:
++                chunk = source.read(1024 * 1024)
++                if not chunk:
++                    break
++                digest.update(chunk)
++                target.write(chunk)
++    except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
++        raise DownloadError(MISSING + ' (' + str(error) + ')') from error
++    if digest.hexdigest() != SEED_SHA256:
++        raise RuntimeError('ARM64 Proton seed SHA-256 mismatch')
++
++
+ def install():
+     if find_proton():
+         return
+@@ -58,16 +81,7 @@ def install():
+         print('Dextop: downloading Valve Proton Experimental (ARM64), 398 MB', file=sys.stderr, flush=True)
+         with tempfile.TemporaryDirectory(prefix='install-', dir=state) as tmp:
+             archive = Path(tmp) / 'proton.tar.zst'
+-            digest = hashlib.sha256()
+-            with urllib.request.urlopen(SEED_URL, timeout=90) as source, archive.open('wb') as target:
+-                while True:
+-                    chunk = source.read(1024 * 1024)
+-                    if not chunk:
+-                        break
+-                    digest.update(chunk)
+-                    target.write(chunk)
+-            if digest.hexdigest() != SEED_SHA256:
+-                raise RuntimeError('ARM64 Proton seed SHA-256 mismatch')
++            download(archive)
+             # Extract only this depot and its manifest, never another Steam file.
+             unpacked = Path(tmp) / 'unpacked'
+             unpacked.mkdir()
+@@ -194,7 +208,11 @@ def main(args):
+         register()
+         return 0
+     if args == ['install']:
+-        install()
++        try:
++            install()
++        except DownloadError as error:
++            # Steam works without it and can install the same tool itself.
++            print('Dextop: ' + str(error), file=sys.stderr)
+         register()
+         return 0
+     verb = args.pop(0) if args else ''
+diff --git a/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxSetupPlanTest.kt b/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxSetupPlanTest.kt
+index 5e2ec042556dd6c07d97d6b7afe561483e4974af..ba990b2e9b1dbc626b1816e9b7cbbe7d17bf30db 100644
+--- a/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxSetupPlanTest.kt
++++ b/android/app/src/test/kotlin/moe/n4tsu/dextop/linux/LinuxSetupPlanTest.kt
+@@ -112,6 +112,9 @@ class LinuxSetupPlanTest {
+         val gpu = LinuxCatalog.GPU_PACKAGE
+         assertContains(script, "${gpu.sha256}  package.zip\" | sha256sum -c -")
+         assertTrue(script.indexOf("sha256sum -c") < script.indexOf("unzip -q"))
++        // Without the download setup continues with VirGL and leaves an installed driver alone.
++        assertContains(script, "if ! wget -q -O package.zip ${gpu.url}; then")
++        assertTrue(Regex("exit 0\\s+fi").find(script)!!.range.first < script.indexOf("rm -rf /opt/dextop-mesa"))
+         assertContains(script, LinuxCatalog.TURNIP_ICD)
+         assertFalse(script.contains("meson") || script.contains("ninja"))
+         // Debian's Mesa 25.0 Zink cannot present to Xvfb; backports' Mesa 26 can.
+diff --git a/tool/tests/test_linux_proton_arm64.py b/tool/tests/test_linux_proton_arm64.py
+index ac7607fffdf392018f30c5937ca7fd43f229283a..329e22d322aff2a490315fa971c3a1815773b5c2 100644
+--- a/tool/tests/test_linux_proton_arm64.py
++++ b/tool/tests/test_linux_proton_arm64.py
+@@ -70,6 +70,20 @@ class ArmProtonTest(unittest.TestCase):
+                 self.arm.register()
+                 self.assertEqual(config.read_bytes(), initial)
+ 
++    def test_setup_continues_without_the_proton_download_but_a_game_says_what_to_install(self):
++        with tempfile.TemporaryDirectory() as tmp:
++            registered = []
++            gone = self.arm.urllib.error.HTTPError(self.arm.SEED_URL, 404, 'Not Found', None, None)
++            with patch.object(self.arm, 'find_proton', return_value=None), \
++                 patch.object(self.arm.shutil, 'which', return_value='/usr/bin/zstd'), \
++                 patch.object(self.arm.Path, 'home', return_value=Path(tmp)), \
++                 patch.object(self.arm, 'register', side_effect=lambda: registered.append(True)), \
++                 patch.object(self.arm.urllib.request, 'urlopen', side_effect=gone):
++                self.assertEqual(self.arm.main(['install']), 0)
++                with self.assertRaisesRegex(RuntimeError, 'Proton Experimental'):
++                    self.arm.main(['run', 'game.exe'])
++            self.assertEqual(registered, [True])
++
+     def test_register_migrates_old_default_and_keeps_both_tools_reproducible(self):
+         with tempfile.TemporaryDirectory() as tmp:
+             self.arm.STEAM = Path(tmp)

@@ -1,6 +1,6 @@
 <resources>
     <string name="play_onboarding_companion_step">桌面输入和智能体工具（可选）</string>
-    <string name="play_companion_description">使用 Stellar 或 Shizuku Plus 启动桌面。安装 Backstage-play-agent 即可使用实体键盘和鼠标输入、窗口布局、系统导航，以及屏幕控制和 Shell 命令等智能体工具。</string>
+    <string name="play_companion_description">使用 Shizuku Next 启动桌面。安装 Backstage-play-agent 即可使用实体键盘和鼠标输入、窗口布局、系统导航，以及屏幕控制和 Shell 命令等智能体工具。</string>
     <string name="play_onboarding_companion_title">Backstage-play-agent</string>
     <string name="play_companion_resolving_download">正在查找智能体下载链接…</string>
     <string name="play_companion_not_installed">未安装</string>

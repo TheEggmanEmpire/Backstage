@@ -6,8 +6,8 @@ Subject: [PATCH] shizuku-plus-desktop-discovery
 Use the shared Shizuku package list for desktop discovery and diagnostics.
 ---
  .../kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt   | 14 ++++++--------
- .../main/kotlin/moe/n4tsu/dextop/MainActivity.kt   |  3 +--
- 2 files changed, 7 insertions(+), 10 deletions(-)
+ .../main/kotlin/moe/n4tsu/dextop/MainActivity.kt   | 14 +++-----------
+ 2 files changed, 9 insertions(+), 19 deletions(-)
 
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/DeviceDiagnostics.kt
 index 4821aa3de4192eba7c3f8704fe73cbccf9401c58..a3c8bd81b2d17d73308b24bc27d1debde9f481b0 100644
@@ -49,10 +49,42 @@ index 4821aa3de4192eba7c3f8704fe73cbccf9401c58..a3c8bd81b2d17d73308b24bc27d1debd
              "secureSettings" to secureSettings,
              "accessibility" to accessibilityCapable,
 diff --git a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-index cebea571cb7716f92c5b3622a18d9f8aeb2f0539..0b6066c50ba8c2faf56d8358a21b4c79e5972c7b 100644
+index cebea571cb7716f92c5b3622a18d9f8aeb2f0539..134a52afbe7da0f94a2469ff5d192a031ea0491b 100644
 --- a/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
 +++ b/android/app/src/main/kotlin/moe/n4tsu/dextop/MainActivity.kt
-@@ -1054,8 +1054,7 @@ open class MainActivity : FlutterActivity() {
+@@ -918,7 +918,7 @@ open class MainActivity : FlutterActivity() {
+                 (!useEmbedded && providers.size > 1 && providers.none { it.packageName == savedProvider }),
+             "privilegeProvider" to provider,
+             "privilegeProviderId" to (selected?.packageName ?: provider),
+-            "privilegeProviderName" to if (useEmbedded) "Dextop" else selected?.displayName ?: "Shizuku",
++            "privilegeProviderName" to if (useEmbedded) "Dextop" else selected?.displayName ?: com.eggman.backstage.privileged.PrivilegeProviders.SHIZUKU_NEXT,
+             "privilegeProviders" to providers.map {
+                 mapOf("id" to it.packageName, "name" to it.displayName, "kind" to it.kind)
+             },
+@@ -987,7 +987,6 @@ open class MainActivity : FlutterActivity() {
+ 
+     private fun openShizuku(result: MethodChannel.Result) {
+         val current = status()
+-        val provider = current["privilegeProvider"] as String
+         val providerId = current["privilegeProviderId"] as? String
+         val launch = providerId?.let(packageManager::getLaunchIntentForPackage)
+         if (launch != null) {
+@@ -996,13 +995,7 @@ open class MainActivity : FlutterActivity() {
+             return
+         }
+         runCatching {
+-            val url = if (provider == "stellar") {
+-                "https://github.com/roro2239/Stellar/releases"
+-            } else if (Build.VERSION.SDK_INT >= 36) {
+-                "https://github.com/RikkaApps/Shizuku/releases"
+-            } else {
+-                "https://play.google.com/store/apps/details?id=moe.shizuku.privileged.api"
+-            }
++            val url = com.eggman.backstage.privileged.PrivilegeProviders.SHIZUKU_NEXT_DOWNLOAD
+             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+         }.onSuccess {
+             result.success(null)
+@@ -1054,8 +1047,7 @@ open class MainActivity : FlutterActivity() {
                  packageName != this.packageName && (
                      packageName == STELLAR_PACKAGE ||
                          packageName == SHEVERY_PACKAGE ||

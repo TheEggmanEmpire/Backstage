@@ -231,7 +231,7 @@ index 0000000000000000000000000000000000000000..6f9a1247e984be09872d7252d07cd467
 +}
 diff --git a/android/app/src/play/kotlin/moe/n4tsu/dextop/privilege/DistributionPrivilegeBootstrap.kt b/android/app/src/play/kotlin/moe/n4tsu/dextop/privilege/DistributionPrivilegeBootstrap.kt
 new file mode 100644
-index 0000000000000000000000000000000000000000..f4c2e8d28c5a5b9fa4a1cf62c0d630303edafb98
+index 0000000000000000000000000000000000000000..bf13d8f2e37cfdef236cc8c822c552a36154385a
 --- /dev/null
 +++ b/android/app/src/play/kotlin/moe/n4tsu/dextop/privilege/DistributionPrivilegeBootstrap.kt
 @@ -0,0 +1,34 @@
@@ -241,12 +241,12 @@ index 0000000000000000000000000000000000000000..f4c2e8d28c5a5b9fa4a1cf62c0d63030
 +
 +/**
 + * The Google Play build has no built-in Wireless debugging pairing: privilege comes from an external
-+ * Shizuku-compatible provider (Stellar, Shizuku Plus). A privileged runtime that is already running is still used.
++ * Shizuku-compatible provider (Shizuku Next, Stellar). A privileged runtime that is already running is still used.
 + */
 +object DistributionPrivilegeBootstrap : EmbeddedPrivilegeContract {
 +    override val included: Boolean = false
 +
-+    private const val UNAVAILABLE = "Wireless debugging pairing is not part of this build; use Stellar or Shizuku Plus."
++    private const val UNAVAILABLE = "Wireless debugging pairing is not part of this build; use Shizuku Next."
 +
 +    fun hasStoredPairing(context: Context): Boolean = false
 +

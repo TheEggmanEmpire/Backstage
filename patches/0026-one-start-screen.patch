@@ -1894,7 +1894,7 @@ index bd5ff5c26e7c9911a69c2ddfee41c38cd757bdd2..21caf2247f8ac022f0ea18faa7f54d27
  part 'backstage_shell.dart';
  part 'play_desktop_start.dart';
 diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
-index 3d3ff2d8079ccc8b0963369ef0b6d46e1134d38a..40606fdd7a07c273430a7dcd023ef14f802ea297 100644
+index 0f78fc704a9a9a72c1162c52050e3442234379d0..4ae153ed49e5f6b911b4aa3560936123e4a3ff45 100644
 --- a/lib/play_desktop_start.dart
 +++ b/lib/play_desktop_start.dart
 @@ -8,18 +8,6 @@ class PlayDesktopStart {
@@ -2967,7 +2967,7 @@ index b53246cbc521920c9c1d4d014fd9edecee36ec99..e6a351f0ff0bb1107fa87160b40bbd81
      await Scrollable.ensureVisible(
        tester.element(find.text('Input and gestures').last),
 diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
-index 06bc4bc8ba87062954ab54e09752309fc79b9f35..0f81972c02b4cd87216f8f510f6300eb7ece2135 100644
+index 3b13aa583a7a7a615ebf4ff19df5548efa8ff49b..9f6090d3434a60d55f3d192e9fe671cb511ac779 100644
 --- a/test/play_desktop_start_test.dart
 +++ b/test/play_desktop_start_test.dart
 @@ -14,17 +14,18 @@ void main() {
@@ -3006,10 +3006,10 @@ index 06bc4bc8ba87062954ab54e09752309fc79b9f35..0f81972c02b4cd87216f8f510f6300eb
      expect(find.text('Desktop privilege manager missing'), findsOneWidget);
      expect(calls.map((call) => call.method), ['desktopStartPrerequisite']);
 +    expect(starts, 0);
-     await tester.tap(find.text('Get a privilege manager'));
+     await tester.tap(find.text('Get Shizuku Next'));
      await tester.pumpAndSettle();
-     expect(find.text('Get Shizuku Plus'), findsOneWidget);
-@@ -101,7 +103,6 @@ void main() {
+     expect(calls.last.method, 'openDesktopManagerDownload');
+@@ -97,7 +99,6 @@ void main() {
      await tapStart(tester);
      expect(find.text('Starting desktop…'), findsOneWidget);
      expect(calls.first.arguments, {'requiresOverlay': false});

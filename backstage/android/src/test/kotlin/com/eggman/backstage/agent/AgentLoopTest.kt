@@ -451,7 +451,7 @@ class ContextAndGuardsTest {
         assertTrue(bad.problems.any { it.contains("No API key") })
         assertTrue(bad.problems.any { it.contains(companionStatus ?: "Allow restricted settings") })
         assertTrue(bad.problems.any { it.contains("screen is off") })
-        val privilegeHint = if (play) "Connect Stellar or Shizuku Plus" else "wireless debugging"
+        val privilegeHint = if (play) "Connect Shizuku Next" else "wireless debugging"
         assertTrue(bad.problems.any { it.contains(privilegeHint) })
         val locked = ReadinessCheck.compute(ReadinessInputs(null, true, true, false, false, true, true, false, 34))
         assertTrue(locked.problems.single().contains("locked"))

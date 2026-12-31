@@ -115,8 +115,9 @@ class SettingsSurfacesRobolectricTest {
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("Connect desktop access").assertExists()
         compose.onNodeWithText("Next").assertIsNotEnabled()
-        compose.onNodeWithText("Get Stellar").assertExists()
-        compose.onNodeWithText("Get Shizuku Plus").assertExists()
+        compose.onNodeWithText("Shizuku Next").assertExists()
+        compose.onNodeWithText("Get Stellar").assertDoesNotExist()
+        compose.onNodeWithText("Get Shizuku Plus").assertDoesNotExist()
         compose.onNodeWithText("Continue anyway").assertDoesNotExist()
         assertFalse(store.onboardingDone)
     }

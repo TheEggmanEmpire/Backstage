@@ -276,7 +276,7 @@ internal fun DesktopPane(vm: AgentViewModel, modifier: Modifier = Modifier, scre
             starting = false
             if (result.getOrNull() == null) startProblem = DesktopStartGuard.Blocker("The desktop did not start",
                 result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
-                    ?: "The desktop did not finish starting within 10 seconds. Check Stellar or Shizuku Plus and try again.",
+                    ?: "The desktop did not finish starting within 10 seconds. Check Shizuku and try again.",
                 emptyList())
         }
     }

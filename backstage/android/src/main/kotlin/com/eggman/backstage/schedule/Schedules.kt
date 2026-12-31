@@ -215,7 +215,7 @@ class ScheduleBootReceiver : BroadcastReceiver() {
                     }
                 }
                 Schedules.reschedule(context)
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED) com.eggman.backstage.voice.WakeWord.onBoot(context)
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) com.eggman.backstage.voice.WakeWordAlerts.onBoot(context)
             } finally {
                 pending.finish()
             }

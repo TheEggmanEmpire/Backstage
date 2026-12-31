@@ -103,4 +103,16 @@ class PlayerToolsTest {
         assertTrue(run("media_control", """{"action":"pause","player":"other"}""").isError)
         assertTrue(run("media_control", """{"action":"explode"}""").isError)
     }
+
+    @Test fun withoutAnOwnPlayerOnlyOtherAppsAreControlled() {
+        others.players = listOf(NowPlaying("Line one", true, 0, 60_000, app = "Radio"))
+        val tool = MediaControlTool(null, { others })
+        assertFalse("media_play" in tool.description + tool.schema)
+        assertFalse(tool.schema.getJSONObject("properties").has("player"))
+        val only = ToolRegistry(listOf(tool))
+        fun control(args: String) = runBlocking { only.execute(TestToolContext(), "media_control", JSONObject(args)) }
+        assertFalse(control("""{"action":"pause"}""").isError)
+        assertEquals(listOf("act null PAUSE 0"), others.calls)
+        assertTrue(control("""{"action":"status"}""").text.contains("Radio: playing"))
+    }
 }

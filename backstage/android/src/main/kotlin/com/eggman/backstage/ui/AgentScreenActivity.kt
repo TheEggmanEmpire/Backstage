@@ -7,7 +7,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
@@ -47,6 +46,7 @@ import com.eggman.backstage.ui.settings.SettingsGroup
 import com.eggman.backstage.ui.settings.SettingsScreen
 import com.eggman.backstage.ui.theme.BackstageTheme
 import com.eggman.backstage.ui.theme.MatchSystemBars
+import com.eggman.backstage.ui.theme.fillScreen
 import com.eggman.backstage.voice.WakeWord
 import kotlinx.coroutines.launch
 
@@ -65,7 +65,7 @@ class AgentScreenActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        fillScreen()
         if (!vm.settings.onboardingDone) vm.screen.value = Screen.SETUP
         if (savedInstanceState == null) route(intent)
         // Android may kill the app while Install unknown apps Settings is in front. Restore the settings page (Compose

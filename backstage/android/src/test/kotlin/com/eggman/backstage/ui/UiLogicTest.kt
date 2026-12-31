@@ -221,24 +221,24 @@ class UiLogicTest {
         assertEquals(Importance.REQUIRED, items.getValue(ItemId.MICROPHONE).importance)
         assertEquals(Importance.REQUIRED, items.getValue(ItemId.OVERLAY).importance)
         val noHost = PermissionChecklist.build(probe(false).copy(hostAvailable = false)).first { it.id == ItemId.PRIVILEGED }
-        assertEquals("Get Stellar", noHost.actionLabel)
+        assertEquals("Get Shizuku Next", noHost.actionLabel)
         assertEquals(Importance.RECOMMENDED, noHost.importance)
     }
 
-    @Test fun onboardingRecommendsStellarWithShizukuAndEmbeddedAlternatives() {
+    @Test fun onboardingRecommendsShizukuNextWithTheEmbeddedFallback() {
         fun item(state: ShizukuState, privileged: Boolean = false) =
             PermissionChecklist.build(probe(false).copy(shizuku = state, privileged = privileged)).first { it.id == ItemId.PRIVILEGED }
         assertEquals(ItemId.PRIVILEGED, PermissionChecklist.build(probe(false))[1].id) // right after the provider
-        assertEquals("Stellar / Shizuku", item(ShizukuState.NOT_INSTALLED).title)
+        assertEquals("Shizuku", item(ShizukuState.NOT_INSTALLED).title)
         assertEquals("Open manager", item(ShizukuState.NOT_RUNNING).actionLabel)
         assertEquals("Allow", item(ShizukuState.PERMISSION_NEEDED).actionLabel)
         assertTrue(item(ShizukuState.READY).done)
-        // Dextop's wireless debugging works as the fallback, but the item stays open and Stellar is still offered.
+        // Dextop's wireless debugging works as the fallback, but the item stays open and Shizuku Next is still offered.
         val fallback = item(ShizukuState.NOT_INSTALLED, privileged = true)
         assertFalse(fallback.done)
-        assertEquals("Get Stellar", fallback.actionLabel)
+        assertEquals("Get Shizuku Next", fallback.actionLabel)
         assertTrue(fallback.hint!!.contains("fallback"))
-        assertTrue(fallback.hint!!.contains("compatibility"))
+        assertTrue(fallback.hint!!.contains("Shizuku Next is recommended"))
         // Shizuku running but not granted while the fallback serves: "Allow" is still offered.
         val ungranted = item(ShizukuState.PERMISSION_NEEDED, privileged = true)
         assertFalse(ungranted.done)

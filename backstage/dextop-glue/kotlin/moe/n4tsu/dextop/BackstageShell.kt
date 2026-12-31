@@ -115,7 +115,7 @@ internal object BackstageShell {
                         else when (call.method) {
                             "desktopStartPrerequisite" -> result.success(PlayDesktopStart.prerequisite(activity, call.argument<Boolean>("requiresOverlay") == true))
                             "openDesktopManager" -> result.success(PlayDesktopStart.openManager(activity))
-                            "openDesktopManagerDownload" -> result.success(PlayDesktopStart.openDownload(activity, call.argument<String>("manager")))
+                            "openDesktopManagerDownload" -> result.success(PlayDesktopStart.openDownload(activity))
                             else -> result.success(PlayDesktopStart.openOverlaySettings(activity))
                         }
                     }

@@ -111,8 +111,9 @@ class SettingsSurfacesRobolectricTest {
         playContent { PlaySetupScreen(onDone = {}) }
         compose.onNodeWithText("Next").performClick()
         compose.onNodeWithText("Next").assertIsNotEnabled()
-        compose.onNodeWithText("Get Stellar").assertExists()
-        compose.onNodeWithText("Get Shizuku Plus").assertExists()
+        compose.onNodeWithText("Shizuku Next").assertExists()
+        compose.onNodeWithText("Get Stellar").assertDoesNotExist()
+        compose.onNodeWithText("Get Shizuku Plus").assertDoesNotExist()
         compose.onNodeWithText("Skip for now").assertDoesNotExist()
     }
 

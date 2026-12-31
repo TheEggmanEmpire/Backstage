@@ -401,7 +401,7 @@ object BackstageDesktopBridge : DesktopHost, DesktopHostExtras, HiddenScreenHost
         if (MirrorService.isAutoOnlySessionActive()) return null
         if (!privileged()) {
             if (reportFailure != null) {
-                reportFailure("Stellar or Shizuku Plus disconnected before the desktop could start.")
+                reportFailure("Shizuku disconnected before the desktop could start.")
                 return null
             }
             awaitPrivilege(minOf(timeoutMs, 10_000L))

@@ -111,9 +111,9 @@ Android 13+, arm64.
 1. Allow installing apps from outside the Play Store
    ([Android: install unknown apps](https://developer.android.com/distribute/marketing-tools/alternative-distribution#unknown-sources)).
 2. Download the APK from the [latest release](https://github.com/TheEggmanEmpire/Backstage/releases/latest).
-3. Install and start [Stellar](https://github.com/roro2239/Stellar), or alternatively
-   [Shizuku Plus](https://github.com/thejaustin/ShizukuPlus).
-4. Open Backstage and grant it access in Stellar (or Shizuku Plus).
+3. Install and start [Shizuku Next](https://github.com/rushiranpise/Shizuku-Next). Uninstall any other Shizuku app
+   first: it has the same package name.
+4. Open Backstage and grant it access in Shizuku Next.
 5. Backstage starts with **Free models** (no account; Free Auto picks the best free model). For your own
    provider, open Settings → AI provider and set an OpenAI-compatible server (base URL and API key) or sign in
    with ChatGPT (paid plan).
@@ -125,7 +125,7 @@ Android 13+, arm64.
 | APK | What it is |
 |---|---|
 | `backstage-<version>-arm64-v8a-release.apk` | **All-in-one.** Desktop and the full agent in one app. Use this one unless you need the Play build. |
-| `backstage-play-<version>-arm64-v8a-release.apk` | **Play build.** The desktop starts with Stellar or Shizuku Plus. Full-screen and floating views use Android’s Display over other apps permission. The optional **Backstage-play-agent** companion (`backstage-play-agent-<version>-release.apk`) provides physical keyboard and mouse input, window layout, global navigation, and agent tools such as screen control, shell commands, app installs, skill scripts and OMP. Setup links to the companion download. The companion checks this repository's releases for updates. |
+| `backstage-play-<version>-arm64-v8a-release.apk` | **Play build.** The desktop starts with Shizuku Next. Full-screen and floating views use Android’s Display over other apps permission. The optional **Backstage-play-agent** companion (`backstage-play-agent-<version>-release.apk`) provides physical keyboard and mouse input, window layout, global navigation, and agent tools such as screen control, shell commands, app installs, skill scripts and OMP. Setup links to the companion download. The companion checks this repository's releases for updates. |
 
 ## Compatibility
 

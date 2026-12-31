@@ -637,7 +637,9 @@ def check_manifest(rep, aapt2, apk):
     services = {s.a("name"): s for s in app.find("service")}
     rep.check("android.permission.FOREGROUND_SERVICE" in uses, "FOREGROUND_SERVICE requested")
     types_used = set()
-    for name in sorted(FGS_SERVICES):
+    play = app_id.endswith(".play")
+    playback_service = "com.eggman.backstage.media.MediaPlaybackService"
+    for name in sorted(FGS_SERVICES - ({playback_service} if play else set())):
         s = services.get(name)
         rep.check(s is not None and as_int(s.a("foregroundServiceType"), 0) != 0,
                   f"foreground service {name} is declared with a foregroundServiceType",
@@ -662,6 +664,10 @@ def check_manifest(rep, aapt2, apk):
     for bit, (tname, perm) in FGS_TYPES.items():
         if perm and perm in uses and bit not in types_used:
             rep.flag(f"{perm} requested but no service declares foregroundServiceType {tname}")
+    if play:
+        playback = "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        rep.check(playback not in uses and playback_service not in services and 0x00000002 not in types_used,
+                  "no media playback service or permission")
 
     # -- accessibility service -----------------------------------------------------------------------------
     a11y = {}

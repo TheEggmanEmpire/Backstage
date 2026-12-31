@@ -1,5 +1,6 @@
 package com.eggman.backstage.tile
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
@@ -47,6 +48,8 @@ class AgentTileService : TileService() {
         tile.updateTile()
     }
 
+    // Android 13 only has the variant that takes an Intent; later versions get the PendingIntent.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
         val active = StatusText.isActive(AgentAccess.state().value.current)

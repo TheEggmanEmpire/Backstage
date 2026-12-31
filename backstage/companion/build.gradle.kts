@@ -39,7 +39,7 @@ android {
         versionName = backstageVersion
     }
     sourceSets["main"].apply {
-        java.srcDir(coreSources.map { it.destinationDir })
+        java.srcDir(layout.buildDirectory.dir("generated/accessibilityCore").get().asFile)
         java.srcDir("../companion-protocol/kotlin")
         aidl.srcDir("../companion-protocol/aidl")
         aidl.srcDir("../privileged-aidl")
@@ -92,7 +92,7 @@ val licenseAssets = tasks.register<Sync>("companionLicenseAssets") {
     from("../../upstream/dextop/third_party/talloc/COPYING") { rename { "talloc-COPYING.txt" } }
     into(layout.buildDirectory.dir("generated/licenseAssets"))
 }
-android.sourceSets["main"].assets.srcDir(licenseAssets.map { it.destinationDir })
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets").get().asFile)
 tasks.named("preBuild").configure { dependsOn(licenseAssets) }
 
 val robolectricAndroidAll: Configuration by configurations.creating { isCanBeConsumed = false; isTransitive = false }

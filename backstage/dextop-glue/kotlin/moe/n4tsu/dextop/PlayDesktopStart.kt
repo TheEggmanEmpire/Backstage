@@ -18,18 +18,13 @@ internal object PlayDesktopStart {
     }
 
     fun openManager(activity: Activity): Boolean {
-        val intent = ShizukuSetup.openShizuku(activity) ?: error("Could not open Stellar or Shizuku Plus.")
+        val intent = ShizukuSetup.openShizuku(activity) ?: error("Could not open Shizuku.")
         activity.startActivity(intent)
         return true
     }
 
-    fun openDownload(activity: Activity, manager: String?): Boolean {
-        val link = when (manager) {
-            "stellar" -> PrivilegeProviders.STELLAR_DOWNLOAD
-            "shizukuPlus" -> PrivilegeProviders.SHIZUKU_PLUS_DOWNLOAD
-            else -> error("Unknown desktop privilege manager.")
-        }
-        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+    fun openDownload(activity: Activity): Boolean {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PrivilegeProviders.SHIZUKU_NEXT_DOWNLOAD)))
         return true
     }
 

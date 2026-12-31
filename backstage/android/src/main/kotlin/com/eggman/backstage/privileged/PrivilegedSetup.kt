@@ -21,7 +21,7 @@ enum class ShizukuState { NOT_INSTALLED, NOT_RUNNING, PERMISSION_NEEDED, READY }
 
 object ShizukuSetup {
     const val PACKAGE = "moe.shizuku.privileged.api"
-    const val DOWNLOAD_URL = PrivilegeProviders.STELLAR_DOWNLOAD
+    const val DOWNLOAD_URL = PrivilegeProviders.SHIZUKU_NEXT_DOWNLOAD
 
     /** Pure mapping. A live binder without the app (Sui on rooted devices) counts as installed. */
     fun state(installed: Boolean, binderAlive: Boolean, granted: Boolean): ShizukuState = when {

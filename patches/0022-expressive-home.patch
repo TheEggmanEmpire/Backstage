@@ -424,10 +424,10 @@ index 546d820fa9d311813b440983d0d387c4e32ee70a..b620ac89dfa9d76fa9abd79ca9ddcef4
      );
    }
 diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
-index c33dbd521a2d66781bdc471e55f75c89f41d9347..3d3ff2d8079ccc8b0963369ef0b6d46e1134d38a 100644
+index 029e192e626f6c58a0f213997a0e7d0326b2f4ae..0f78fc704a9a9a72c1162c52050e3442234379d0 100644
 --- a/lib/play_desktop_start.dart
 +++ b/lib/play_desktop_start.dart
-@@ -160,37 +160,41 @@ class PlayDesktopStart {
+@@ -140,37 +140,41 @@ class PlayDesktopStart {
      String message,
      String fix,
    ) async =>
@@ -612,7 +612,7 @@ index c1cee4a3f761a31c5cec66b12cc7cb2e191b7e37..371526df3b76d2a82aa1cd9165f7f31e
  
    testWidgets('auto-preview restores on pause and reappears on return', (
 diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
-index 4a89b54590ca605440e8832ffcf687c6ad13de65..06bc4bc8ba87062954ab54e09752309fc79b9f35 100644
+index 6e3643a2c6b092a605b65c279e2ce09d83237984..3b13aa583a7a7a615ebf4ff19df5548efa8ff49b 100644
 --- a/test/play_desktop_start_test.dart
 +++ b/test/play_desktop_start_test.dart
 @@ -1,10 +1,11 @@

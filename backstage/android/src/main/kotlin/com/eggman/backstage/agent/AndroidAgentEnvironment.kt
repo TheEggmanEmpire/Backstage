@@ -266,7 +266,7 @@ class AndroidAgentEnvironment(private val context: Context) : AgentEnvironment {
             if (SessionStop.autoStartBlocked()) throw IllegalStateException(SessionStop.BLOCKED)
             if (!settings.autoStartDesktop) throw IllegalStateException("The desktop is not running and auto-start is off. Start it on the Desktop tab first.")
             check(privileged()) {
-                if (PLAY_DISTRIBUTION) "Connect Stellar or Shizuku Plus to start the desktop."
+                if (PLAY_DISTRIBUTION) "Connect Shizuku Next to start the desktop."
                 else "The desktop cannot start without Dextop's wireless debugging (or Shizuku) connection."
             }
             geo = host.startDesktop(DesktopLockGate.startPresentation(locked, settings.desktopPresentation))

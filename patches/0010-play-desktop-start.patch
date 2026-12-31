@@ -7,12 +7,12 @@ Check desktop prerequisites and report the outcome of Play Home starts.
 ---
  .../kotlin/moe/n4tsu/dextop/MainActivity.kt   |   2 +-
  lib/backstage_shell.dart                      |  17 +-
- lib/home_content.dart                         |  24 +-
- lib/home_screen.dart                          |  24 +-
+ lib/home_content.dart                         |  24 ++-
+ lib/home_screen.dart                          |  24 ++-
  lib/main.dart                                 |   1 +
- lib/play_desktop_start.dart                   | 208 ++++++++++++++++++
- test/play_desktop_start_test.dart             | 129 +++++++++++
- 7 files changed, 391 insertions(+), 14 deletions(-)
+ lib/play_desktop_start.dart                   | 188 ++++++++++++++++++
+ test/play_desktop_start_test.dart             | 125 ++++++++++++
+ 7 files changed, 367 insertions(+), 14 deletions(-)
  create mode 100644 lib/play_desktop_start.dart
  create mode 100644 test/play_desktop_start_test.dart
 
@@ -174,10 +174,10 @@ index 1614dc6ff82c6eb68019418164636656cb2bdb9a..0c0a018b20f235612d346db831a68069
  part 'display_topology.dart';
 diff --git a/lib/play_desktop_start.dart b/lib/play_desktop_start.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7085d8a754e30f9b0b6a3def742afeeb101b4fd
+index 0000000000000000000000000000000000000000..e61a663996c8e17eed70273d61d9bf475684a2fd
 --- /dev/null
 +++ b/lib/play_desktop_start.dart
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,188 @@
 +part of 'main.dart';
 +
 +class PlayDesktopStart {
@@ -270,37 +270,17 @@ index 0000000000000000000000000000000000000000..f7085d8a754e30f9b0b6a3def742afee
 +        if (await _confirm(
 +              context,
 +              'Desktop privilege manager missing',
-+              'Install Stellar or Shizuku Plus to start the desktop.',
-+              'Get a privilege manager',
++              'Install Shizuku Next to start the desktop.',
++              'Get Shizuku Next',
 +            ) &&
 +            context.mounted) {
-+          final manager = await showDialog<String>(
-+            context: context,
-+            builder: (dialog) => SimpleDialog(
-+              title: const Text('Choose a privilege manager'),
-+              children: [
-+                SimpleDialogOption(
-+                  onPressed: () => Navigator.pop(dialog, 'stellar'),
-+                  child: const Text('Get Stellar'),
-+                ),
-+                SimpleDialogOption(
-+                  onPressed: () => Navigator.pop(dialog, 'shizukuPlus'),
-+                  child: const Text('Get Shizuku Plus'),
-+                ),
-+              ],
-+            ),
-+          );
-+          if (manager != null) {
-+            await _channel.invokeMethod<bool>('openDesktopManagerDownload', {
-+              'manager': manager,
-+            });
-+          }
++          await _channel.invokeMethod<bool>('openDesktopManagerDownload');
 +        }
 +      case 'MANAGER_STOPPED':
 +        if (await _confirm(
 +          context,
 +          'Desktop privilege manager stopped',
-+          'Start Stellar or Shizuku Plus, then return and tap Start.',
++          'Start Shizuku, then return and tap Start.',
 +          'Open privilege manager',
 +        )) {
 +          await _channel.invokeMethod<bool>('openDesktopManager');
@@ -309,7 +289,7 @@ index 0000000000000000000000000000000000000000..f7085d8a754e30f9b0b6a3def742afee
 +        if (await _confirm(
 +          context,
 +          'Desktop privilege permission missing',
-+          'Allow Backstage in Stellar or Shizuku Plus, then tap Start.',
++          'Allow Backstage in Shizuku, then tap Start.',
 +          'Request permission',
 +        )) {
 +          await NativeBridge().requestShizuku();
@@ -388,10 +368,10 @@ index 0000000000000000000000000000000000000000..f7085d8a754e30f9b0b6a3def742afee
 +}
 diff --git a/test/play_desktop_start_test.dart b/test/play_desktop_start_test.dart
 new file mode 100644
-index 0000000000000000000000000000000000000000..5bd410e89fbb398d6f0c35f816d4f112f00b9616
+index 0000000000000000000000000000000000000000..200a498d8f53b39a1f98ab07cbc4345adaabae98
 --- /dev/null
 +++ b/test/play_desktop_start_test.dart
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,125 @@
 +import 'dart:async';
 +
 +import 'package:flutter/material.dart';
@@ -453,20 +433,16 @@ index 0000000000000000000000000000000000000000..5bd410e89fbb398d6f0c35f816d4f112
 +    await tester.pump(const Duration(milliseconds: 300));
 +  }
 +
-+  testWidgets('missing manager offers both downloads without launching', (
++  testWidgets('missing manager offers Shizuku Next without launching', (
 +    tester,
 +  ) async {
 +    blocker = 'MANAGER_MISSING';
 +    await tapStart(tester);
 +    expect(find.text('Desktop privilege manager missing'), findsOneWidget);
 +    expect(calls.map((call) => call.method), ['desktopStartPrerequisite']);
-+    await tester.tap(find.text('Get a privilege manager'));
-+    await tester.pumpAndSettle();
-+    expect(find.text('Get Shizuku Plus'), findsOneWidget);
-+    await tester.tap(find.text('Get Stellar'));
++    await tester.tap(find.text('Get Shizuku Next'));
 +    await tester.pumpAndSettle();
 +    expect(calls.last.method, 'openDesktopManagerDownload');
-+    expect(calls.last.arguments, {'manager': 'stellar'});
 +  });
 +
 +  testWidgets('accessibility setup records consent before opening settings', (
